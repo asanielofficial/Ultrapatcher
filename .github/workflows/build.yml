@@ -3,100 +3,36 @@ name: Build
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
-  workflow_dispatch:
-
-permissions:
-  contents: write   # needed to attach files to a release
 
 jobs:
   build:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: windows, os: windows-latest }
-          - { name: macos,   os: macos-latest, extra: '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' }
-          - { name: linux,   os: ubuntu-latest }
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v4
-
-      # Tag v1.2.3 -> 1.2.3. Other builds -> 0.1.<run number>.
-      - name: Work out version
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.1.${GITHUB_RUN_NUMBER}"; fi
-          echo "VERSION=$V" >> "$GITHUB_ENV"
+        with:
+          submodules: recursive
 
       - name: Install Linux dependencies
-        if: matrix.name == 'linux'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libx11-dev libxcomposite-dev libxcursor-dev \
-            libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libfreetype-dev \
-            libfontconfig1-dev mesa-common-dev libglu1-mesa-dev
+          sudo apt-get install -y libasound2-dev libfreetype-dev libfontconfig1-dev \
+            libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+            libxcomposite-dev libxrender-dev libgl1-mesa-dev
 
       - name: Configure
-        shell: bash
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release "${{ matrix.extra }}"
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
 
       - name: Build
-        shell: bash
-        run: cmake --build build --config Release --parallel
-
-      - name: Ad-hoc sign (macOS)
-        if: matrix.name == 'macos'
-        run: codesign --force --deep -s - build/AeroMix_artefacts/Release/AeroMix.app
-
-      - name: Package portable zip
-        shell: bash
-        run: |
-          cd build/AeroMix_artefacts/Release
-          cmake -E tar cf "$GITHUB_WORKSPACE/AeroMix-${{ matrix.name }}.zip" --format=zip .
-
-      - name: Windows installer
-        if: matrix.name == 'windows'
-        shell: pwsh
-        run: |
-          choco install innosetup --no-progress -y
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD\build\AeroMix_artefacts\Release" "/O$PWD" installer\windows\AeroMix.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: macOS installer
-        if: matrix.name == 'macos'
-        shell: bash
-        run: |
-          rm -rf pkgroot && mkdir pkgroot
-          cp -R build/AeroMix_artefacts/Release/AeroMix.app pkgroot/
-          pkgbuild --root pkgroot --component-plist installer/macos/component.plist \
-            --identifier com.aeromix.app --version "$VERSION" --install-location /Applications \
-            AeroMix-component.pkg
-          sed "s/@VERSION@/$VERSION/g" installer/macos/distribution.xml > distribution.xml
-          productbuild --distribution distribution.xml --package-path . "AeroMix-Setup-$VERSION-macOS.pkg"
+        run: cmake --build build --config Release --target Ultrapatcher_VST3 Ultrapatcher_Standalone --parallel
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AeroMix-${{ matrix.name }}
-          path: |
-            AeroMix-${{ matrix.name }}.zip
-            AeroMix-Setup-*
-
-  release:
-    name: Publish release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          generate_release_notes: true
+          name: Ultrapatcher-${{ runner.os }}
+          path: build/Ultrapatcher_artefacts/Release/
