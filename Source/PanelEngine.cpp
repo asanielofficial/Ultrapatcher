@@ -1,0 +1,222 @@
+#include "PluginProcessor.h"
+#include "PoolParameter.h"
+
+//==============================================================================
+// The front panel's model. Widgets keep their order (back to front); every
+// edit marks the preset modified. Moving and resizing is "quiet": it does not
+// broadcast, so dragging stays cheap.
+namespace
+{
+    juce::Rectangle<int> clampToPanel (juce::Rectangle<int> b, const PanelLayout& panel)
+    {
+        b.setSize (juce::jlimit (16, panel.width, b.getWidth()), juce::jlimit (16, panel.height, b.getHeight()));
+        b.setPosition (juce::jlimit (0, panel.width - b.getWidth(), b.getX()),
+                       juce::jlimit (0, panel.height - b.getHeight(), b.getY()));
+        return b;
+    }
+}
+
+int UltrapatcherProcessor::addWidget (PanelWidget w)
+{
+    w.id = panel.nextId++;
+    w.bounds = clampToPanel (w.bounds, panel);
+    panel.widgets.push_back (w);
+    markDirty();
+    sendChangeMessage();
+    return w.id;
+}
+
+void UltrapatcherProcessor::updateWidget (const PanelWidget& w)
+{
+    for (auto& existing : panel.widgets)
+    {
+        if (existing.id == w.id)
+        {
+            existing = w;
+            existing.bounds = clampToPanel (w.bounds, panel);
+            markDirty();
+            sendChangeMessage();
+            return;
+        }
+    }
+}
+
+void UltrapatcherProcessor::setWidgetBounds (int id, juce::Rectangle<int> bounds)
+{
+    for (auto& w : panel.widgets)
+    {
+        if (w.id == id)
+        {
+            w.bounds = clampToPanel (bounds, panel);
+            markDirty();
+            return;
+        }
+    }
+}
+
+void UltrapatcherProcessor::removeWidget (int id)
+{
+    const auto before = panel.widgets.size();
+
+    panel.widgets.erase (std::remove_if (panel.widgets.begin(), panel.widgets.end(),
+                                         [id] (const PanelWidget& w) { return w.id == id; }),
+                         panel.widgets.end());
+
+    if (panel.widgets.size() != before)
+    {
+        markDirty();
+        sendChangeMessage();
+    }
+}
+
+int UltrapatcherProcessor::duplicateWidget (int id)
+{
+    for (const auto& w : panel.widgets)
+    {
+        if (w.id == id)
+        {
+            auto copy = w;
+            copy.bounds = copy.bounds.translated (16, 16);
+            return addWidget (copy);
+        }
+    }
+
+    return 0;
+}
+
+void UltrapatcherProcessor::reorderWidget (int id, bool toFront)
+{
+    auto it = std::find_if (panel.widgets.begin(), panel.widgets.end(), [id] (const PanelWidget& w) { return w.id == id; });
+
+    if (it == panel.widgets.end())
+        return;
+
+    const auto w = *it;
+    panel.widgets.erase (it);
+
+    if (toFront)
+        panel.widgets.push_back (w);
+    else
+        panel.widgets.insert (panel.widgets.begin(), w);
+
+    markDirty();
+    sendChangeMessage();
+}
+
+void UltrapatcherProcessor::setPanelSize (int width, int height)
+{
+    panel.width = juce::jlimit (200, 4000, width);
+    panel.height = juce::jlimit (150, 3000, height);
+
+    for (auto& w : panel.widgets)
+        w.bounds = clampToPanel (w.bounds, panel);
+
+    markDirty();
+    sendChangeMessage();
+}
+
+float UltrapatcherProcessor::getSourceValue (int slot) const
+{
+    if (juce::isPositiveAndBelow (slot, kPoolSize))
+        return pool[(size_t) slot]->get();
+
+    if (juce::isPositiveAndBelow (slot - kPoolSize, kMods))
+        return mods[(size_t) (slot - kPoolSize)]->output.load();
+
+    return 0.0f;
+}
+
+int UltrapatcherProcessor::findFreeKnobSlot() const
+{
+    for (int i = 0; i < kPoolSize; ++i)
+    {
+        if (! knobs[(size_t) i].targets.empty() || knobs[(size_t) i].customName.isNotEmpty())
+            continue;
+
+        bool used = false;
+
+        for (const auto& w : panel.widgets)
+            used = used || w.slot == i || w.slot2 == i;
+
+        if (! used)
+            return i;
+    }
+
+    return -1;
+}
+
+int UltrapatcherProcessor::bindParamToNewWidget (NodeUid uid, int paramIndex, juce::Point<int> position)
+{
+    auto* proc = getNodeProcessor (uid);
+
+    if (proc == nullptr || ! juce::isPositiveAndBelow (paramIndex, proc->getParameters().size()))
+        return 0;
+
+    const int slot = findFreeKnobSlot();
+
+    if (slot < 0)
+    {
+        setError ("All 128 knobs are in use");
+        return 0;
+    }
+
+    if (! addTarget (slot, uid, paramIndex))
+        return 0;
+
+    PanelWidget w;
+    w.type = WidgetType::knob;
+    w.slot = slot;
+    w.caption = proc->getParameters()[paramIndex]->getName (64);
+
+    const auto size = defaultWidgetSize (WidgetType::knob);
+    w.bounds = { position.x - size.x / 2, position.y - size.y / 2, size.x, size.y };
+    return addWidget (w);
+}
+
+bool UltrapatcherProcessor::bindParamToWidget (int widgetId, NodeUid uid, int paramIndex)
+{
+    for (auto& w : panel.widgets)
+    {
+        if (w.id != widgetId)
+            continue;
+
+        if (! widgetHasSource (w.type))
+            return false;
+
+        auto* proc = getNodeProcessor (uid);
+
+        if (proc == nullptr || ! juce::isPositiveAndBelow (paramIndex, proc->getParameters().size()))
+            return false;
+
+        // meters only watch a source; they do not drive anything
+        if (w.type == WidgetType::meter)
+            return false;
+
+        int slot = w.slot;
+
+        if (slot < 0 || slot >= kPoolSize)
+        {
+            slot = findFreeKnobSlot();
+
+            if (slot < 0)
+            {
+                setError ("All 128 knobs are in use");
+                return false;
+            }
+        }
+
+        if (! addTarget (slot, uid, paramIndex))
+            return false;
+
+        w.slot = slot;
+
+        if (w.caption.isEmpty())
+            w.caption = proc->getParameters()[paramIndex]->getName (64);
+
+        markDirty();
+        sendChangeMessage();
+        return true;
+    }
+
+    return false;
+}

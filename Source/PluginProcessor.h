@@ -1,0 +1,407 @@
+#pragma once
+
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "Settings.h"
+#include "ChainStrip.h"
+#include "ModulatorProcessor.h"
+#include "PanelModel.h"
+
+class PoolParameter;
+
+// Ids for patch nodes. 1 and 2 are the fixed Input and Output nodes.
+using NodeUid = uint32_t;
+constexpr NodeUid kInputUid = 1;
+constexpr NodeUid kOutputUid = 2;
+constexpr NodeUid kFirstPluginUid = 3;
+
+// Modulators are not graph nodes, but their parameters are addressed like any
+// node's, so a knob or another modulator can modulate them.
+constexpr NodeUid kModUidBase = 1000000;
+
+// What the canvas needs to draw one node.
+struct PatchNodeInfo
+{
+    NodeUid uid = 0;
+    juce::String name, subtitle;
+    bool isIO = false, bypassed = false;
+    juce::Point<float> pos;
+    int audioIns = 0, audioOuts = 0;
+    bool acceptsMidi = false, producesMidi = false;
+};
+
+// A cable from one node's output to another node's input. Audio cords carry
+// the stereo pair (like the Grid's stereo signals); MIDI cords carry notes and
+// control messages.
+struct Cord
+{
+    NodeUid src = 0, dst = 0;
+    bool midi = false;
+
+    bool operator== (const Cord& o) const noexcept { return src == o.src && dst == o.dst && midi == o.midi; }
+};
+
+// One parameter a knob drives. The knob's 0..1 maps to rangeMin..rangeMax,
+// so a reversed range (min > max) inverts the control.
+struct MapTarget
+{
+    NodeUid uid = 0;
+    int paramIndex = -1;
+    juce::String nodeName, paramName;
+    float rangeMin = 0.0f, rangeMax = 1.0f;
+};
+
+// What the rack view needs to draw one chain.
+struct ChainInfo
+{
+    int id = 0;
+    juce::String name;
+    NodeUid stripUid = 0;
+    std::vector<NodeUid> devices;   // in signal order
+};
+
+// Patcher mode: any number of hosted plugins wired with cords. Eight Surface
+// knobs (out of a pool of 128 DAW parameters) can each drive many hosted
+// parameters, each with its own range. Learn mode maps by touch.
+// Rack mode: the same plugins arranged as parallel chains of serial devices,
+// each chain ending in a mixer strip (volume, pan, mute, solo). The rack
+// generates the cords itself. Converting to Patcher mode keeps the graph.
+enum class RackMode { patcher, rack };
+
+class UltrapatcherProcessor : public juce::AudioProcessor,
+                              public juce::ChangeBroadcaster,
+                              private juce::Timer
+{
+public:
+    static constexpr int kPoolSize = 128;
+    static constexpr int kKnobs = 8;
+    static constexpr int kMods = 8;
+    static constexpr int kTotalSlots = kPoolSize + kMods;   // knobs first, then modulators
+    static constexpr int modSlot (int modulator) { return kPoolSize + modulator; }
+
+    UltrapatcherProcessor();
+    ~UltrapatcherProcessor() override;
+
+    // AudioProcessor
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override;
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return "Ultrapatcher"; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return true; }
+    double getTailLengthSeconds() const override { return 0.0; }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+    //==========================================================================
+    // Patch. Message thread, except where noted.
+    juce::Array<PatchNodeInfo> getPatchNodes() const;   // Input, Output, then plugins
+    std::vector<Cord> getCords() const { return cords; }
+    int getPatchGeneration() const { return patchGeneration.load(); }
+
+    void addPlugin (const juce::PluginDescription&, const juce::MemoryBlock& state = {}); // any thread
+    void loadPluginFromFile (const juce::File&);                                          // any thread
+    void removeNode (NodeUid);
+    void addContainer (RackMode);   // a new nested rack or patch, as a node (any thread)
+    bool addCord (const Cord&);
+    void removeCord (const Cord&);
+    bool insertNodeOnCord (NodeUid, const Cord&);
+    void setNodeBypassed (NodeUid, bool);
+    void setNodePosition (NodeUid, juce::Point<float>);
+
+    juce::AudioProcessor* getNodeProcessor (NodeUid) const;  // null for Input/Output
+    juce::String getNodeName (NodeUid) const;
+
+    // True while nodes are about to be removed. Editors holding a node's
+    // plugin window must destroy it when they see this. A uid of 0 means all.
+    bool isStructureChanging() const { return structureChanging.load(); }
+    NodeUid getChangingUid() const { return changingUid.load(); }
+    juce::String getLastError() const { return lastError; }
+
+    //==========================================================================
+    // Modes and racks (message thread).
+    RackMode getMode() const { return mode; }
+    void setMode (RackMode);      // Patcher to Rack clears the patch; Rack to Patcher keeps it
+
+    std::vector<ChainInfo> getChains() const;
+    int addChain();                                   // returns the new chain's id
+    void removeChain (int chainId);
+    void renameChain (int chainId, const juce::String&);
+    void moveDevice (NodeUid, int chainId, int index);  // index counts devices left in the chain
+    void setActiveChain (int chainId) { activeChainId = chainId; }
+    int getActiveChain() const { return activeChainId; }
+    ChainStripProcessor* getChainStrip (int chainId) const;
+    void updateSoloSuppression();                     // also runs on the 30 Hz timer
+
+    //==========================================================================
+    // Knob mappings.
+    juce::RangedAudioParameter* getPoolParameter (int slot) const;   // knob slots only
+    std::vector<MapTarget> getSlotTargets (int slot) const;
+    juce::String getSlotDisplayName (int slot) const;   // a knob's own name, or empty
+    juce::String getSourceName (int slot) const;        // always something to show: "Knob 3", "Mod 2 LFO"
+
+    // Modulators (message thread, except output).
+    ModulatorProcessor* getModulator (int index) const;
+
+    // Every source mapped to one parameter, for the parameter browser's rings.
+    struct ParamMapping { int slot = 0; int targetIndex = 0; float rangeMin = 0.0f, rangeMax = 1.0f; };
+    std::vector<ParamMapping> getMappingsForParam (NodeUid, int paramIndex) const;
+    void clearMappingsForParam (NodeUid, int paramIndex);
+    void setSlotCustomName (int slot, const juce::String&);
+    bool addTarget (int slot, NodeUid, int paramIndex);
+    void removeTarget (int slot, int targetIndex);
+    void setTargetRange (int slot, int targetIndex, float rangeMin, float rangeMax);
+    void clearSlot (int slot);
+
+    //==========================================================================
+    // The front panel (message thread). Widgets are bound to sources by slot.
+    PanelLayout getPanel() const { return panel; }
+    int addWidget (PanelWidget);                       // returns the new id; the id field is ignored
+    void updateWidget (const PanelWidget&);            // by id
+    void setWidgetBounds (int id, juce::Rectangle<int>);   // quiet: no broadcast, for dragging
+    void removeWidget (int id);
+    int duplicateWidget (int id);                      // returns the copy's id, or 0
+    void reorderWidget (int id, bool toFront);
+    void setPanelSize (int width, int height);
+
+    float getSourceValue (int slot) const;             // a knob's position or a modulator's output
+    int findFreeKnobSlot() const;                      // a knob with no mappings and no widget, or -1
+
+    // Binding by dropping a parameter. On empty panel space this makes a knob
+    // widget on a free knob mapped to the parameter. On a widget it adds the
+    // parameter to that widget's knob (giving it one if it had none).
+    int bindParamToNewWidget (NodeUid, int paramIndex, juce::Point<int> position);   // widget id, or 0
+    bool bindParamToWidget (int widgetId, NodeUid, int paramIndex);
+
+    bool isPanelViewActive() const { return panelViewActive; }
+    void setPanelViewActive (bool active) { panelViewActive = active; }
+
+    //==========================================================================
+    // Presets. A preset is the whole instance: the patch or rack, nested racks,
+    // mappings, modulators and every plugin's state, in a .upatch file.
+    static constexpr const char* presetExtension = ".upatch";
+
+    juce::File getPresetFolder() const;
+    void setPresetFolder (const juce::File&);
+    juce::String getPresetName() const { return presetName; }
+    juce::File getPresetFile() const { return presetFile; }
+
+    void setCurrentPresetFile (const juce::File&);   // after a rename or delete; an empty file keeps the name
+    bool savePreset (const juce::File&);   // writes the file, makes it the current preset, clears the modified mark
+    bool loadPreset (const juce::File&);   // plugins load asynchronously
+    void newPreset();                      // an empty patch and fresh modulators
+
+    // True once the user has edited anything since the last save or load:
+    // touching a control (including in a plugin's own window), or changing
+    // the patch, mappings or names. Modulator motion does not count.
+    bool isModified() const;
+    void markDirty();
+
+    //==========================================================================
+    // Plugin scanning (background thread).
+    void startScan (bool customFoldersOnly = false);
+    bool isScanning() const { return scanning.load(); }
+
+    // Settings (message thread). Changes are saved immediately.
+    juce::StringArray getScanFolders() const { return settings.scanFolders; }
+    void addScanFolder (const juce::File&);
+    void removeScanFolder (int index);
+    bool isWindowAlwaysOnTop() const { return settings.windowAlwaysOnTop; }
+    void setWindowAlwaysOnTop (bool);
+
+    juce::AudioPluginFormatManager formatManager;
+    juce::KnownPluginList knownPlugins;
+
+private:
+    using Node = juce::AudioProcessorGraph::Node;
+    using Conn = juce::AudioProcessorGraph::Connection;
+
+    class ScanThread;
+
+    struct NodeRecord
+    {
+        NodeUid uid = 0;
+        Node::Ptr graphNode;
+        juce::PluginDescription desc;
+        juce::String name;
+        bool bypassed = false;
+        bool isStrip = false;   // a rack chain's mixer, not a hosted plugin
+        bool isContainer = false;   // a nested Ultrapatcher (a rack or a patch used as a node)
+        juce::Point<float> pos;
+    };
+
+    struct ChainRecord
+    {
+        int id = 0;
+        juce::String name;
+        NodeUid stripUid = 0;
+        std::vector<NodeUid> devices;
+    };
+
+    // A patch as stored in the project, before plugins are loaded.
+    struct SavedNode { NodeUid uid = 0; juce::PluginDescription desc; juce::MemoryBlock state; bool bypassed = false; bool isStrip = false; bool isContainer = false; juce::Point<float> pos; };
+    struct SavedChain { int id = 0; juce::String name; NodeUid stripUid = 0; std::vector<NodeUid> devices; };
+    struct SavedKnob { int slot = 0; juce::String name; float value = -1.0f; std::vector<MapTarget> targets; };   // value < 0: not saved
+    struct SavedPatch
+    {
+        std::vector<SavedNode> nodes;
+        std::vector<Cord> cords;
+        std::vector<SavedKnob> knobs;
+        juce::Point<float> inputPos { 24.0f, 40.0f }, outputPos { -1.0f, 40.0f };   // x < 0: right-aligned
+        NodeUid nextUid = kFirstPluginUid;
+        bool migrated = false;  // saved by an older version: wire automatically
+        RackMode mode = RackMode::patcher;
+        std::vector<SavedChain> chains;
+        int nextChainId = 1;
+        std::vector<std::pair<int, juce::MemoryBlock>> mods;   // modulator index and state
+        juce::String presetName, presetPath;
+        bool modified = false;
+        PanelLayout panel;
+        bool panelView = false;
+    };
+    struct RestoreJob;
+
+    // Live mapping state, shared with the audio thread under mappingLock.
+    struct LiveTarget { juce::AudioProcessorParameter* param = nullptr; float rangeMin = 0.0f, rangeMax = 1.0f; };
+    struct SlotState
+    {
+        std::vector<LiveTarget> targets;
+        bool twoWay = false;           // one identity target: hosted changes flow back to the knob
+        float lastPoolApplied = 0.0f;
+        float lastHostedSeen = 0.0f;
+    };
+    struct KnobMeta { juce::String customName; std::vector<MapTarget> targets; };
+
+    // patch (patch.cpp)
+    NodeRecord* findNode (NodeUid);
+    const NodeRecord* findNode (NodeUid) const;
+    int audioInputsOf (NodeUid) const;
+    int audioOutputsOf (NodeUid) const;
+    bool midiInOf (NodeUid) const;
+    bool midiOutOf (NodeUid) const;
+    juce::AudioProcessorGraph::NodeID graphIdFor (NodeUid, bool midi) const;
+    std::vector<Conn> connectionsFor (const Cord&) const;
+    bool cordIsValid (const Cord&, juce::String& why) const;
+    bool addCordInternal (const Cord&);
+    void removeCordInternal (const Cord&);
+    NodeUid installNode (std::unique_ptr<juce::AudioProcessor>, const juce::PluginDescription&,
+                         NodeUid fixedUid, juce::Point<float> pos, bool bypassed, bool autoWire);
+    void autoWireNode (NodeUid);
+    void doAddPlugin (const juce::PluginDescription&, const juce::MemoryBlock&);
+    void doLoadFromFile (const juce::File&);
+    void clearPatch (bool addDefaultCords);
+    void restorePatch (SavedPatch);
+    void finishRestore (SavedPatch&, std::map<NodeUid, std::unique_ptr<juce::AudioPluginInstance>>&);
+    static SavedPatch parsePatch (const juce::XmlElement&);
+    void patchChanged (bool userEdit = true);   // false: an automatic rebuild, not something to save
+    std::unique_ptr<juce::XmlElement> createStateXml();
+    int nestedChangeSum() const;
+    void markClean();
+    void beginStructureChange (NodeUid);
+    void endStructureChange();
+    void setError (const juce::String&);
+    void createDefaultCords();
+    void removeNodeCore (NodeUid);
+
+    // rack (RackEngine.cpp)
+    ChainRecord* findChain (int chainId);
+    ChainRecord* chainOfDevice (NodeUid);
+    NodeUid installStrip (NodeUid fixedUid = 0, const juce::MemoryBlock& state = {});
+    NodeUid installIntoChain (std::unique_ptr<juce::AudioProcessor>, const juce::PluginDescription&, int chainId);
+
+    // nesting (PatchEngine.cpp)
+    void doAddContainer (RackMode);
+    NodeUid installContainer (RackMode, const juce::String& name, const juce::MemoryBlock& state, NodeUid fixedUid,
+                              juce::Point<float> pos, bool bypassed, bool placeInChain, bool autoWire);
+    void markContainer (NodeUid);
+    void rebuildRackWiring();
+    void layoutRackAsPatch();
+
+    // mapping (mapping.cpp)
+    void rebuildSlot (int slot);
+    void refreshSlotName (int slot);
+    void dropTargetsForNode (NodeUid);
+    void applyPoolToHosted();
+    void timerCallback() override;
+    void advanceModulators (const juce::AudioBuffer<float>&);
+    void resetModulators();
+
+    // scanning & settings (PluginProcessor.cpp)
+    void scanFinished();
+    void savePluginList();
+    void saveSettings();
+    juce::File getSupportDirectory() const;
+
+    UltrapatcherSettings settings;
+
+    // Watches processors for two things. A node that reports new latency makes this
+    // graph rebuild, so delay compensation (and this instance's own reported
+    // latency) stay right. Any control a person starts touching, in a plugin's own
+    // window or ours, marks the preset modified. Automation and modulation move
+    // parameters without a touch, so they never do.
+    class Watcher : public juce::AudioProcessorListener
+    {
+    public:
+        Watcher (UltrapatcherProcessor& o, bool latency) : owner (o), watchLatency (latency) {}
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+        void audioProcessorChanged (juce::AudioProcessor*, const juce::AudioProcessor::ChangeDetails&) override;
+        void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int) override { owner.markDirty(); }
+
+    private:
+        UltrapatcherProcessor& owner;
+        bool watchLatency;
+    };
+
+    std::unique_ptr<Watcher> nodeWatcher, paramWatcher;   // outlive the graph and its nodes
+
+    juce::AudioProcessorGraph graph;
+    Node::Ptr audioInNode, audioOutNode, midiInNode, midiOutNode;
+    std::vector<NodeRecord> nodes;
+    std::vector<Cord> cords;
+    juce::Point<float> inputPos { 24.0f, 40.0f }, outputPos { -1.0f, 40.0f };   // x < 0: right-aligned
+    NodeUid nextUid = kFirstPluginUid;
+
+    PanelLayout panel;
+    bool panelViewActive = false;
+
+    RackMode mode = RackMode::patcher;
+    std::vector<ChainRecord> chains;
+    int nextChainId = 1;
+    int activeChainId = 0;
+
+    std::array<PoolParameter*, kPoolSize> pool {};
+    std::array<KnobMeta, kTotalSlots> knobs;
+    std::array<SlotState, kTotalSlots> slots;
+    std::array<std::unique_ptr<ModulatorProcessor>, kMods> mods;
+    juce::SpinLock mappingLock;
+
+    double currentSampleRate = 44100.0;   // as last prepared, whatever the host reports
+
+    std::atomic<bool> dirty { false };
+    std::atomic<int> changeCount { 0 };
+    int cleanNestedSum = 0;
+    bool restoring = false;
+    juce::String presetName;
+    juce::File presetFile;
+    std::atomic<int> patchGeneration { 0 };
+    std::atomic<bool> structureChanging { false };
+    std::atomic<NodeUid> changingUid { 0 };
+    std::atomic<bool> scanning { false };
+    int restoreGeneration = 0;
+    juce::String lastError;
+    std::unique_ptr<ScanThread> scanThread;
+
+    JUCE_DECLARE_WEAK_REFERENCEABLE (UltrapatcherProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UltrapatcherProcessor)
+};
