@@ -17,6 +17,9 @@ permissions:
 
 env:
   BUILD_TYPE: Release
+  # The JUCE commit the project is built and tested against. Used only if the
+  # repository does not already contain JUCE as a submodule.
+  JUCE_COMMIT: 454fe891acc8204f99f4ef1e3a28c84b1a4da145
 
 jobs:
   build:
@@ -42,6 +45,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      # The build needs JUCE in external/JUCE. It normally comes from the git
+      # submodule. If the repository does not contain one, fetch the same
+      # commit directly so the build still works, and say so in the log.
+      - name: Make sure JUCE is present
+        shell: bash
+        run: |
+          if [ -f external/JUCE/CMakeLists.txt ]; then
+            echo "Using the JUCE submodule at $(git -C external/JUCE rev-parse --short HEAD)"
+          else
+            echo "::warning::external/JUCE is not in the repository, so JUCE ${JUCE_COMMIT} was fetched instead. Add JUCE as a git submodule to keep it pinned in the repo."
+            rm -rf external/JUCE
+            mkdir -p external/JUCE
+            git -C external/JUCE init -q
+            git -C external/JUCE remote add origin https://github.com/juce-framework/JUCE.git
+            git -C external/JUCE fetch -q --depth 1 origin "${JUCE_COMMIT}"
+            git -C external/JUCE checkout -q FETCH_HEAD
+          fi
 
       # What JUCE needs on Linux. The VST3 and Standalone targets do not use
       # the web browser or curl modules, so those packages are left out.
