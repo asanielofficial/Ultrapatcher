@@ -87,23 +87,27 @@ public:
     {
         auto r = getLocalBounds().toFloat().reduced (2.0f, 1.0f);
 
-        g.setColour (juce::Colour (dragOver ? 0xff33404f : 0xff22262b));
-        g.fillRoundedRectangle (r, 5.0f);
+        const auto& p = theme::pal();
+        g.fillAll (p.window);
+        g.setColour (p.text.withAlpha (0.12f));
+        g.fillRect (0, getHeight() - 1, getWidth(), 1);
 
         if (dragOver)
         {
-            g.setColour (juce::Colour (0xff4c8dff));
-            g.drawRoundedRectangle (r, 5.0f, 1.5f);
+            g.setColour (p.selection.withAlpha (0.25f));
+            g.fillRect (r);
+            g.setColour (theme::readableOn (p.selection, p.window));
+            g.drawRect (r, 1.5f);
         }
 
         auto text = getLocalBounds().reduced (8, 4);
         text.removeFromLeft (kKnobSize + 16);
 
-        g.setColour (juce::Colours::white);
+        g.setColour (p.text);
         g.setFont (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)));
         g.drawText (name, text.removeFromTop (20), juce::Justification::centredLeft, true);
 
-        g.setColour (juce::Colour (0xffc9ced6));
+        g.setColour (p.text.interpolatedWith (p.window, 0.2f));
         g.setFont (juce::Font (juce::FontOptions (13.0f)));
         g.drawText (valueText, text.removeFromTop (18), juce::Justification::centredLeft, true);
     }
@@ -126,7 +130,7 @@ public:
 
             juce::Path arc;
             arc.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, a0, juce::jmax (a1, a0 + 0.04f), true);
-            g.setColour (sourceColour (m.slot));
+            g.setColour (theme::readableOn (sourceColour (m.slot), theme::pal().window, 2.0f));
             g.strokePath (arc, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
     }
@@ -201,13 +205,15 @@ private:
     void showMenu()
     {
         juce::PopupMenu knobMenu, modMenu;
+        const auto menuColour = getLookAndFeel().findColour (juce::PopupMenu::backgroundColourId);
 
         for (int k = 0; k < UltrapatcherProcessor::kKnobs; ++k)
-            knobMenu.addColouredItem (100 + k, proc.getSourceName (k), sourceColour (k), true, isMappedFrom (k));
+            knobMenu.addColouredItem (100 + k, proc.getSourceName (k), theme::readableOn (sourceColour (k), menuColour, 4.5f),
+                                      true, isMappedFrom (k));
 
         for (int m = 0; m < UltrapatcherProcessor::kMods; ++m)
             modMenu.addColouredItem (200 + m, proc.getSourceName (UltrapatcherProcessor::modSlot (m)),
-                                     sourceColour (UltrapatcherProcessor::modSlot (m)), true,
+                                     theme::readableOn (sourceColour (UltrapatcherProcessor::modSlot (m)), menuColour, 4.5f), true,
                                      isMappedFrom (UltrapatcherProcessor::modSlot (m)));
 
         juce::PopupMenu menu;
@@ -277,7 +283,6 @@ ParameterBrowser::ParameterBrowser (UltrapatcherProcessor& p) : proc (p)
 
     title.setFont (juce::Font (juce::FontOptions (13.0f)));
     title.setJustificationType (juce::Justification::centredRight);
-    title.setColour (juce::Label::textColourId, juce::Colours::grey);
     title.setMinimumHorizontalScale (1.0f);
 
     nodeBox.setTextWhenNothingSelected ("Choose a node...");
@@ -287,7 +292,6 @@ ParameterBrowser::ParameterBrowser (UltrapatcherProcessor& p) : proc (p)
         setNode (id <= 1 ? 0 : (NodeUid) (id - 10));
     };
 
-    searchBox.setTextToShowWhenEmpty ("Search parameters...", juce::Colours::grey);
     searchBox.setFont (juce::Font (juce::FontOptions (15.0f)));
     searchBox.onTextChange = [this] { rebuild(); listBox.scrollToEnsureRowIsOnscreen (0); };
     searchBox.onEscapeKey  = [this] { searchBox.clear(); };
@@ -296,6 +300,13 @@ ParameterBrowser::ParameterBrowser (UltrapatcherProcessor& p) : proc (p)
     listBox.setOutlineThickness (1);
 
     rebuild();
+    lookAndFeelChanged();
+}
+
+void ParameterBrowser::lookAndFeelChanged()
+{
+    title.setColour (juce::Label::textColourId, theme::muted());
+    theme::refreshEditor (searchBox, "Search parameters...");
 }
 
 ParameterBrowser::~ParameterBrowser()
@@ -409,17 +420,21 @@ juce::Component* ParameterBrowser::refreshComponentForRow (int row, bool, juce::
     return r;
 }
 
-void ParameterBrowser::paint (juce::Graphics& g)
+void ParameterBrowser::paintOverChildren (juce::Graphics& g)
 {
-    g.fillAll (getLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId));
-
     if (node == 0)
     {
-        g.setColour (juce::Colours::grey);
+        g.setColour (theme::pal().text.interpolatedWith (theme::pal().window, 0.35f));
         g.setFont (juce::Font (juce::FontOptions (13.0f)));
         g.drawFittedText ("Pick a node above, or click one in the patch, to see its parameters.",
                           listBox.getBounds().reduced (24), juce::Justification::centred, 4);
     }
+}
+
+void ParameterBrowser::paint (juce::Graphics& g)
+{
+    g.fillAll (theme::pal().face);
+    theme::frame (g, listBox);
 }
 
 void ParameterBrowser::resized()
@@ -431,7 +446,7 @@ void ParameterBrowser::resized()
     area.removeFromTop (4);
     searchBox.setBounds (area.removeFromTop (28));
     area.removeFromTop (6);
-    listBox.setBounds (area);
+    listBox.setBounds (area.reduced (2));
 }
 
 void ParameterBrowser::visibilityChanged()

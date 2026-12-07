@@ -20,7 +20,6 @@ public:
 
         title.setText ("Mod " + juce::String (index + 1), juce::dontSendNotification);
         title.setFont (juce::Font (juce::FontOptions (12.5f, juce::Font::bold)));
-        title.setColour (juce::Label::textColourId, colour);
 
         menuButton.onClick = [this] { showMenu(); };
 
@@ -49,6 +48,12 @@ public:
 
         history.fill (0.0f);
         updateVisibility();
+        lookAndFeelChanged();
+    }
+
+    void lookAndFeelChanged() override
+    {
+        title.setColour (juce::Label::textColourId, theme::readableOn (colour, theme::pal().face, 4.5f));
     }
 
     void pushValue()
@@ -62,17 +67,16 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        auto b = getLocalBounds().toFloat().reduced (3.0f);
-        g.setColour (juce::Colour (0xff23262b));
-        g.fillRoundedRectangle (b, 6.0f);
+        auto b = getLocalBounds().reduced (3);
+        theme::panel (g, b);
 
         g.setColour (colour.withAlpha (hover ? 1.0f : 0.85f));
-        g.fillRoundedRectangle (b.removeFromTop (hover ? 8.0f : 3.0f), 1.5f);
+        g.fillRect (b.reduced (2).removeFromTop (hover ? 8 : 4));
 
         // output history
         const auto r = scopeArea.toFloat();
-        g.setColour (juce::Colour (0xff17191d));
-        g.fillRoundedRectangle (r, 4.0f);
+        theme::field (g, scopeArea);
+        const auto trace = theme::readableOn (colour, theme::pal().window);
 
         if (mod.type->getIndex() != ModulatorProcessor::off)
         {
@@ -88,7 +92,7 @@ public:
                 else        path.lineTo (x, y);
             }
 
-            g.setColour (colour);
+            g.setColour (trace);
             g.strokePath (path, juce::PathStrokeType (1.6f));
 
             const float level = mod.output.load();
@@ -96,7 +100,7 @@ public:
         }
         else
         {
-            g.setColour (juce::Colours::grey);
+            g.setColour (theme::muted());
             g.setFont (juce::Font (juce::FontOptions (11.0f)));
             g.drawText ("off", r, juce::Justification::centred);
         }
@@ -246,7 +250,7 @@ void ModulatorPanel::refresh()
 
 void ModulatorPanel::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff1c1e22));
+    g.fillAll (theme::pal().face);
 }
 
 void ModulatorPanel::resized()

@@ -234,18 +234,16 @@ void RackView::resized()
 //==============================================================================
 void RackView::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff17191d));
-
-    g.setColour (juce::Colours::grey);
-    g.setFont (juce::Font (juce::FontOptions (13.0f)));
-    g.drawText ("Chains run in parallel and sum at the output. Devices in a chain run in order.",
-                juce::Rectangle<int> (130, 8, getWidth() - 140, 28), juce::Justification::centredLeft);
+    const auto& p = theme::pal();
+    g.fillAll (p.window);
 
     if (chains.empty())
     {
+        g.setColour (p.text.interpolatedWith (p.window, 0.35f));
         g.setFont (juce::Font (juce::FontOptions (15.0f)));
         g.drawFittedText ("The rack is empty.\nPress Add chain, then add plugins to it.",
                           getLocalBounds().withTrimmedTop (kTopBar).reduced (40), juce::Justification::centred, 3);
+        paintTopBar (g);
         return;
     }
 
@@ -258,16 +256,13 @@ void RackView::paint (juce::Graphics& g)
 
         const bool active = chains[(size_t) c].id == proc.getActiveChain();
 
-        g.setColour (juce::Colour (active ? 0xff22262c : 0xff1d2025));
-        g.fillRoundedRectangle (row.toFloat().reduced (4.0f, 0.0f), 7.0f);
-
-        g.setColour (juce::Colour (0xff2a2e35));
-        g.fillRoundedRectangle (juce::Rectangle<float> (4.0f, (float) row.getY(), (float) kHeaderW, (float) row.getHeight()), 7.0f);
+        theme::panel (g, row.reduced (4, 0));
+        classic::bevel (g, row.reduced (4, 0).withWidth (kHeaderW), false);
 
         if (active)
         {
-            g.setColour (juce::Colour (0xff4c8dff));
-            g.fillRect (juce::Rectangle<int> (4, row.getY() + 8, 3, row.getHeight() - 16));
+            g.setColour (theme::readableOn (p.selection, p.face));
+            g.fillRect (juce::Rectangle<int> (7, row.getY() + 8, 4, row.getHeight() - 16));
         }
 
         const auto& devices = chains[(size_t) c].devices;
@@ -284,27 +279,34 @@ void RackView::paint (juce::Graphics& g)
             const bool beingDragged = dragging && devices[(size_t) d] == dragUid;
             const float alpha = (info->bypassed ? 0.5f : 1.0f) * (beingDragged ? 0.35f : 1.0f);
 
-            g.setColour (juce::Colour (0xff30353d).withAlpha (alpha));
-            g.fillRoundedRectangle (r, 6.0f);
-            g.setColour ((selectedCard ? juce::Colours::white : juce::Colour (0xff4a5059)).withAlpha (selectedCard ? 0.95f : alpha));
-            g.drawRoundedRectangle (r, 6.0f, selectedCard ? 2.0f : 1.0f);
+            g.beginTransparencyLayer (alpha);
+            classic::raised (g, cardRect (c, d), false, false);
+
+            if (selectedCard)
+            {
+                g.setColour (theme::readableOn (p.selection, p.face));
+                g.drawRect (cardRect (c, d).expanded (2), 2);
+            }
 
             // power dot: lit when the device is active
-            g.setColour ((info->bypassed ? juce::Colour (0xff666b73) : juce::Colour (0xff46c37b)).withAlpha (beingDragged ? 0.35f : 1.0f));
+            g.setColour (info->bypassed ? p.shadow : juce::Colour (0xff46c37b));
             g.fillEllipse (r.getX() + 9.0f, r.getY() + 9.0f, 12.0f, 12.0f);
+            g.setColour (p.dark);
+            g.drawEllipse (r.getX() + 9.0f, r.getY() + 9.0f, 12.0f, 12.0f, 1.0f);
 
             auto text = r.reduced (8.0f, 6.0f);
             text.removeFromLeft (20.0f);
-            g.setColour (juce::Colours::white.withAlpha (alpha));
+            g.setColour (p.text);
             g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
             g.drawText (info->name, text.removeFromTop (18.0f), juce::Justification::centredLeft, true);
 
             auto sub = r.reduced (10.0f, 0.0f);
             sub.removeFromTop (30.0f);
-            g.setColour (juce::Colours::grey.withAlpha (alpha));
+            g.setColour (theme::muted());
             g.setFont (juce::Font (juce::FontOptions (11.0f)));
             g.drawText (info->bypassed ? "bypassed" : info->subtitle, sub.removeFromTop (16.0f),
                         juce::Justification::centredLeft, true);
+            g.endTransparencyLayer();
         }
 
         // the "+" slot
@@ -313,15 +315,30 @@ void RackView::paint (juce::Graphics& g)
         juce::Path outline, dashed;
         outline.addRoundedRectangle (plus, 6.0f);
         juce::PathStrokeType (1.2f).createDashedStroke (dashed, outline, dashes, 2);
-        g.setColour (juce::Colour (0xff5a616b));
+        g.setColour (theme::muted());
         g.fillPath (dashed);
         g.setFont (juce::Font (juce::FontOptions (22.0f)));
         g.drawText ("+", plus, juce::Justification::centred);
     }
+
+    paintTopBar (g);
+}
+
+// Painted last, so rows scrolled under it are covered.
+void RackView::paintTopBar (juce::Graphics& g)
+{
+    const auto bar = juce::Rectangle<int> (0, 0, getWidth(), kTopBar - 2);
+    theme::panel (g, bar);
+    g.setColour (theme::muted());
+    g.setFont (juce::Font (juce::FontOptions (13.0f)));
+    g.drawText ("Chains run in parallel and sum at the output. Devices in a chain run in order.",
+                juce::Rectangle<int> (130, 7, getWidth() - 140, 28), juce::Justification::centredLeft);
 }
 
 void RackView::paintOverChildren (juce::Graphics& g)
 {
+    classic::bevel (g, getLocalBounds(), true);
+
     if (! dragging || dragUid == 0)
         return;
 
@@ -329,7 +346,7 @@ void RackView::paintOverChildren (juce::Graphics& g)
     if (dropChain >= 0 && dropChain < (int) chains.size())
     {
         const auto r = cardRect (dropChain, dropIndex);
-        g.setColour (juce::Colour (0xff4c8dff));
+        g.setColour (theme::readableOn (theme::pal().selection, theme::pal().face));
         g.fillRoundedRectangle ((float) r.getX() - 6.0f, (float) r.getY(), 3.0f, (float) r.getHeight(), 1.5f);
     }
 
@@ -338,10 +355,8 @@ void RackView::paintOverChildren (juce::Graphics& g)
     {
         const auto r = juce::Rectangle<float> ((float) dragPos.x - kCardW * 0.5f, (float) dragPos.y - kCardH * 0.5f,
                                                (float) kCardW, (float) kCardH);
-        g.setColour (juce::Colour (0xff3a4048).withAlpha (0.92f));
-        g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.9f));
-        g.drawRoundedRectangle (r, 6.0f, 1.5f);
+        classic::raised (g, r.toNearestInt(), false, true);
+        g.setColour (theme::pal().text);
         g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
         g.drawText (info->name, r.reduced (10.0f, 0.0f), juce::Justification::centredLeft, true);
     }

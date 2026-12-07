@@ -8,6 +8,7 @@
 #include "PresetBrowser.h"
 #include "PanelView.h"
 #include "SurfacePanel.h"
+#include "Theme.h"
 
 class HostedPluginWindow;
 class SettingsWindow;
@@ -34,6 +35,7 @@ public:
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    void lookAndFeelChanged() override;
 
     // FileDragAndDropTarget
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
@@ -88,6 +90,9 @@ private:
     void updateVisibility();
     void openSettings();
     void openNodeWindow (NodeUid);
+
+    // First, so it outlives every child component.
+    juce::SharedResourcePointer<theme::Shared> sharedTheme;
 
     UltrapatcherProcessor& proc;
 

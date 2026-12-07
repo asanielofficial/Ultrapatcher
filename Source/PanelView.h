@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "Theme.h"
 
 class WidgetView;
 class PanelContent;
@@ -27,6 +28,7 @@ public:
     PanelContent& getContent() { return *content; }
 
     void paint (juce::Graphics&) override;
+    void lookAndFeelChanged() override;
     void resized() override;
 
 private:

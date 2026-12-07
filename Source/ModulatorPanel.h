@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "Theme.h"
 
 // The modulators: eight sources that run on their own. Each one can be an LFO
 // (free or tempo-synced), a random sample and hold, or an envelope follower

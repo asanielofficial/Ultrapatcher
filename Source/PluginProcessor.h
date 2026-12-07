@@ -219,6 +219,8 @@ public:
     void removeScanFolder (int index);
     bool isWindowAlwaysOnTop() const { return settings.windowAlwaysOnTop; }
     void setWindowAlwaysOnTop (bool);
+    // The theme has its own file, so instances saving other settings never overwrite it.
+    juce::File getThemeFile() const { return getSupportDirectory().getChildFile ("theme.settings"); }
 
     juce::AudioPluginFormatManager formatManager;
     juce::KnownPluginList knownPlugins;

@@ -33,9 +33,8 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat().reduced (1.0f);
-        g.setColour (juce::Colour (0xff17191d));
-        g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (juce::Colour (0x14ffffff));
+        theme::field (g, getLocalBounds());
+        g.setColour (theme::pal().text.withAlpha (0.1f));
 
         for (int i = 1; i < 4; ++i)
         {
@@ -51,11 +50,11 @@ public:
         g.drawHorizontalLine ((int) y, r.getX(), r.getRight());
         g.setColour (colour);
         g.fillEllipse (x - 8.0f, y - 8.0f, 16.0f, 16.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.8f));
+        g.setColour (theme::pal().text.withAlpha (0.8f));
         g.drawEllipse (x - 8.0f, y - 8.0f, 16.0f, 16.0f, 1.2f);
-        g.setColour (juce::Colour (0xff3a3f47));
-        g.drawRoundedRectangle (r, 6.0f, 1.0f);
     }
+
+    void setColourOfThumb (juce::Colour c) { colour = c; repaint(); }
 
     void mouseDown (const juce::MouseEvent& e) override
     {
@@ -146,7 +145,13 @@ public:
         if (widget.colour != 0)
             return juce::Colour (widget.colour);
 
-        return widget.slot >= 0 ? sourceColour (widget.slot) : juce::Colour (0xffe8eaed);
+        return widget.slot >= 0 ? sourceColour (widget.slot) : theme::pal().wave;
+    }
+
+    void lookAndFeelChanged() override
+    {
+        applyColour();
+        repaint();
     }
 
     void paint (juce::Graphics& g) override
@@ -157,11 +162,11 @@ public:
         {
             case WidgetType::box:
             {
-                g.setColour (juce::Colour (0xff262a30));
-                g.fillRoundedRectangle (b.reduced (1.0f), 8.0f);
+                // a group box in the widget's colour
+                classic::bevel (g, getLocalBounds().reduced (1), true);
                 g.setColour (colour().withAlpha (0.55f));
-                g.drawRoundedRectangle (b.reduced (1.0f), 8.0f, 1.5f);
-                g.setColour (colour());
+                g.drawRect (getLocalBounds().reduced (3), 1);
+                g.setColour (theme::readableOn (colour(), theme::pal().face, 4.5f));
                 g.setFont (fontOf (13.0f, juce::Font::bold));
                 g.drawText (widget.caption, getLocalBounds().reduced (12, 6).removeFromTop (20), juce::Justification::centredLeft, true);
                 break;
@@ -169,7 +174,7 @@ public:
 
             case WidgetType::label:
             {
-                g.setColour (widget.colour != 0 ? colour() : juce::Colours::white);
+                g.setColour (widget.colour != 0 ? theme::readableOn (colour(), theme::pal().face) : theme::pal().text);
                 g.setFont (fontOf ((float) juce::jlimit (10, 48, getHeight() - 8), juce::Font::bold));
                 g.drawText (widget.caption.isNotEmpty() ? widget.caption : "Label", getLocalBounds().reduced (4, 0),
                             juce::Justification::centredLeft, true);
@@ -183,14 +188,14 @@ public:
                 const float v = juce::jlimit (0.0f, 1.0f, widget.slot >= 0 ? proc.getSourceValue (widget.slot) : 0.0f);
                 auto track = area.toFloat();
 
-                g.setColour (juce::Colour (0xff17191d));
-                g.fillRoundedRectangle (track, 4.0f);
+                theme::field (g, area);
+                track = track.reduced (2.0f);
                 g.setColour (colour());
 
                 if (getWidth() >= getHeight())
-                    g.fillRoundedRectangle (track.withWidth (juce::jmax (4.0f, track.getWidth() * v)), 4.0f);
+                    g.fillRect (track.withWidth (juce::jmax (4.0f, track.getWidth() * v)));
                 else
-                    g.fillRoundedRectangle (track.withTop (track.getBottom() - juce::jmax (4.0f, track.getHeight() * v)), 4.0f);
+                    g.fillRect (track.withTop (track.getBottom() - juce::jmax (4.0f, track.getHeight() * v)));
 
                 g.setFont (fontOf (12.0f));
 
@@ -204,7 +209,7 @@ public:
                 }
                 else
                 {
-                    g.setColour (juce::Colour (0xffc9ced6));
+                    g.setColour (theme::pal().text);
                     g.drawText (widget.caption, cap, juce::Justification::centred, true);
                 }
 
@@ -221,7 +226,7 @@ public:
 
         if (editing)
         {
-            g.setColour (juce::Colour (0x30ffffff));
+            g.setColour (theme::pal().text.withAlpha (0.25f));
             g.drawRect (getLocalBounds(), 1);
 
             // an interactive control with nothing behind it
@@ -291,11 +296,14 @@ private:
         if (button != nullptr)
         {
             button->setColour (juce::TextButton::buttonOnColourId, c);
-            button->setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+            button->setColour (juce::TextButton::textColourOnId, theme::blackOrWhiteOn (c));
         }
 
         if (captionLabel != nullptr)
-            captionLabel->setColour (juce::Label::textColourId, juce::Colour (0xffc9ced6));
+            captionLabel->setColour (juce::Label::textColourId, theme::pal().text);
+
+        if (xy != nullptr)
+            xy->setColourOfThumb (c);
     }
 
     void rebuildChildren()
@@ -520,20 +528,17 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.setColour (juce::Colour (0xff1b1e22));
-        g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
+        theme::panel (g, getLocalBounds());
 
         if (editing)
         {
-            g.setColour (juce::Colour (0x18ffffff));
+            g.setColour (theme::pal().text.withAlpha (0.3f));
 
             for (int x = kGrid * 4; x < getWidth(); x += kGrid * 4)
                 for (int y = kGrid * 4; y < getHeight(); y += kGrid * 4)
                     g.fillRect (x, y, 1, 1);
         }
 
-        g.setColour (juce::Colour (0xff3a3f47));
-        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 6.0f, 1.0f);
     }
 
     void paintOverChildren (juce::Graphics& g) override
@@ -547,7 +552,7 @@ public:
 
             if (isSelected (id))
             {
-                g.setColour (juce::Colour (0xff4c8dff));
+                g.setColour (theme::readableOn (theme::pal().selection, theme::pal().face));
                 g.drawRect (v->getBounds().expanded (1), 2);
 
                 if (selection.size() == 1)
@@ -566,9 +571,9 @@ public:
         if (marquee)
         {
             const auto r = juce::Rectangle<int> (marqueeStart, marqueeEnd);
-            g.setColour (juce::Colours::dodgerblue.withAlpha (0.14f));
+            g.setColour (theme::pal().selection.withAlpha (0.18f));
             g.fillRect (r);
-            g.setColour (juce::Colours::dodgerblue.withAlpha (0.9f));
+            g.setColour (theme::readableOn (theme::pal().selection, theme::pal().face));
             g.drawRect (r, 1);
         }
 
@@ -914,11 +919,9 @@ public:
         {
             addAndMakeVisible (l);
             l->setFont (fontOf (12.5f));
-            l->setColour (juce::Label::textColourId, juce::Colour (0xffc9ced6));
         }
 
         title.setFont (fontOf (14.0f, juce::Font::bold));
-        title.setColour (juce::Label::textColourId, juce::Colours::white);
         captionL.setText ("Caption", juce::dontSendNotification);
         sourceL.setText ("Source", juce::dontSendNotification);
         source2L.setText ("Vertical source", juce::dontSendNotification);
@@ -955,6 +958,12 @@ public:
             colourBox.addItem (kSwatchNames[i], 2 + i);
 
         refresh();
+    }
+
+    void lookAndFeelChanged() override
+    {
+        for (auto* t : { &caption, &xEdit, &yEdit, &wEdit, &hEdit })
+            theme::refreshEditor (*t);
     }
 
     void refresh()
@@ -1038,7 +1047,7 @@ public:
         resized();
     }
 
-    void paint (juce::Graphics& g) override { g.fillAll (juce::Colour (0xff1f2227)); }
+    void paint (juce::Graphics& g) override { theme::panel (g, getLocalBounds()); }
 
     void resized() override
     {
@@ -1167,7 +1176,6 @@ PanelView::PanelView (UltrapatcherProcessor& p) : proc (p)
     snapButton.onClick = [this] { content->snap = snapButton.getToggleState(); };
 
     hint.setFont (fontOf (12.5f));
-    hint.setColour (juce::Label::textColourId, juce::Colours::grey);
     hint.setMinimumHorizontalScale (1.0f);
 
     for (auto type : { WidgetType::knob, WidgetType::sliderV, WidgetType::sliderH, WidgetType::button,
@@ -1180,9 +1188,15 @@ PanelView::PanelView (UltrapatcherProcessor& p) : proc (p)
 
     content->onSelectionChanged = [this] { inspector->refresh(); };
     setEditing (false);
+    lookAndFeelChanged();
 }
 
 PanelView::~PanelView() = default;
+
+void PanelView::lookAndFeelChanged()
+{
+    hint.setColour (juce::Label::textColourId, theme::muted());
+}
 
 void PanelView::setEditing (bool shouldEdit)
 {
@@ -1232,7 +1246,7 @@ void PanelView::addWidgetOfType (WidgetType type)
 
 void PanelView::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff17191d));
+    g.fillAll (theme::pal().face);
 }
 
 void PanelView::resized()

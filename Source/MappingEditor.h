@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include "SourceColours.h"
+#include "Theme.h"
 
 struct MappingRow
 {
@@ -27,8 +28,8 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0xff23262b));
-        g.setColour (juce::Colours::grey);
+        g.fillAll (theme::pal().face);
+        g.setColour (theme::muted());
         g.setFont (juce::Font (juce::FontOptions (12.0f)));
 
         if (rows.isEmpty())

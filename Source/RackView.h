@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "Theme.h"
 
 // Rack mode view: one row per chain, each with a mixer header (name, mute,
 // solo, volume, pan) and its devices as cards, in signal order.
@@ -48,6 +49,7 @@ private:
     struct CardHit { int chain = -1, device = -1; bool power = false; };
 
     int cardWidth (int chainIndex) const;
+    void paintTopBar (juce::Graphics&);
     const PatchNodeInfo* infoFor (NodeUid) const;
     CardHit hitCard (juce::Point<int>) const;
     int hitPlus (juce::Point<int>) const;

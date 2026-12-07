@@ -8,7 +8,6 @@ PresetBrowser::PresetBrowser (UltrapatcherProcessor& p, Action action)
                                                               &newButton, &folderButton })
         addAndMakeVisible (c);
 
-    searchBox.setTextToShowWhenEmpty ("Search presets...", juce::Colours::grey);
     searchBox.setFont (juce::Font (juce::FontOptions (15.0f)));
     searchBox.onTextChange = [this] { rebuild(); };
     searchBox.onEscapeKey  = [this] { searchBox.clear(); };
@@ -30,6 +29,12 @@ PresetBrowser::PresetBrowser (UltrapatcherProcessor& p, Action action)
             listBox.selectRow (i, false, true);
 
     setSize (420, 480);
+    lookAndFeelChanged();
+}
+
+void PresetBrowser::lookAndFeelChanged()
+{
+    theme::refreshEditor (searchBox, "Search presets...");
 }
 
 void PresetBrowser::setSearchText (const juce::String& text)
@@ -71,11 +76,16 @@ void PresetBrowser::report (const juce::String& action, const juce::File& file)
 
 void PresetBrowser::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff23262b));
+    g.fillAll (theme::pal().face);
+    theme::frame (g, listBox);
+}
 
+// Over the list, which would otherwise hide the message.
+void PresetBrowser::paintOverChildren (juce::Graphics& g)
+{
     if (shown.empty())
     {
-        g.setColour (juce::Colours::grey);
+        g.setColour (theme::pal().text.interpolatedWith (theme::pal().window, 0.35f));
         g.setFont (juce::Font (juce::FontOptions (13.0f)));
         g.drawFittedText (all.empty() ? "No presets yet.\nPress Save in the toolbar to make the first one.\n\n" + root.getFullPathName()
                                       : "Nothing matches that search.",
@@ -97,7 +107,7 @@ void PresetBrowser::resized()
     folderButton.setBounds (buttons);
 
     area.removeFromBottom (8);
-    listBox.setBounds (area);
+    listBox.setBounds (area.reduced (2));
 }
 
 void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool selected)
@@ -109,26 +119,28 @@ void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int width, int
     const bool current = e.file == proc.getPresetFile();
 
     if (selected)
-        g.fillAll (juce::Colour (0xff33404f));
+        g.fillAll (theme::pal().selection);
+
+    const auto textColour = selected ? theme::pal().selectionText : theme::pal().text;
 
     auto area = juce::Rectangle<int> (0, 0, width, height).reduced (10, 0);
 
     if (current)
     {
-        g.setColour (juce::Colour (0xff46c37b));
+        g.setColour (theme::readableOn (juce::Colour (0xff46c37b), selected ? theme::pal().selection : theme::pal().window, 2.0f));
         g.fillEllipse ((float) area.getX(), (float) height * 0.5f - 4.0f, 8.0f, 8.0f);
     }
 
     area.removeFromLeft (16);
 
-    g.setColour (juce::Colours::white);
+    g.setColour (textColour);
     g.setFont (juce::Font (juce::FontOptions (14.5f, current ? juce::Font::bold : juce::Font::plain)));
 
     if (e.folder.isNotEmpty())
     {
         auto right = area.removeFromRight (juce::jmin (150, area.getWidth() / 2));
         g.drawText (e.name, area, juce::Justification::centredLeft, true);
-        g.setColour (juce::Colours::grey);
+        g.setColour (textColour.withAlpha (0.7f));
         g.setFont (juce::Font (juce::FontOptions (12.0f)));
         g.drawText (e.folder, right, juce::Justification::centredRight, true);
     }
