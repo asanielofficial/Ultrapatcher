@@ -3,6 +3,7 @@
 #include <map>
 #include <set>
 #include "PluginProcessor.h"
+#include "Theme.h"
 
 // The Patcher canvas: nodes you drag around, cords you pull between ports.
 //  - Drag from an output port to an input port to connect (audio or MIDI).

@@ -5,6 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_subdirectory(external/JUCE)
+add_subdirectory(external/classic-look)
 
 juce_add_plugin(Ultrapatcher
     COMPANY_NAME "Ultrapatcher"
@@ -44,6 +45,7 @@ target_compile_definitions(Ultrapatcher PUBLIC
 target_link_libraries(Ultrapatcher
     PRIVATE
         juce::juce_audio_utils
+        classic::classic_look
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags

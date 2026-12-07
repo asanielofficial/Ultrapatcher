@@ -14,7 +14,7 @@ class HostedPluginWindow : public juce::DocumentWindow
 public:
     HostedPluginWindow (juce::AudioProcessorEditor* editor, const juce::String& name,
                         bool alwaysOnTop, std::function<void()> onClose)
-        : juce::DocumentWindow (name, juce::Colours::darkgrey, juce::DocumentWindow::closeButton),
+        : juce::DocumentWindow (name, theme::pal().face, juce::DocumentWindow::closeButton),
           onCloseFn (std::move (onClose))
     {
         setUsingNativeTitleBar (true);
@@ -69,6 +69,7 @@ public:
                       "Scan Now covers only these folders.", juce::dontSendNotification);
         hint.setFont (makeFont (12.5f));
         hint.setJustificationType (juce::Justification::topLeft);
+        hint.setMinimumHorizontalScale (1.0f);
 
         folderList.setModel (this);
         folderList.setRowHeight (24);
@@ -96,7 +97,8 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (getLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId));
+        g.fillAll (theme::pal().face);
+        theme::frame (g, folderList);
     }
 
     void resized() override
@@ -186,11 +188,11 @@ private:
     void paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool selected) override
     {
         if (selected)
-            g.fillAll (getLookAndFeel().findColour (juce::TextEditor::highlightColourId).withAlpha (0.6f));
+            g.fillAll (theme::pal().selection);
 
         if (juce::isPositiveAndBelow (row, folders.size()))
         {
-            g.setColour (getLookAndFeel().findColour (juce::ListBox::textColourId));
+            g.setColour (selected ? theme::pal().selectionText : theme::pal().text);
             g.setFont (makeFont (14.0f));
             g.drawText (folders[row], 8, 0, width - 16, height, juce::Justification::centredLeft, true);
         }
@@ -211,17 +213,64 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
+// The Themes page: Classic Look's picker, applied with the button below it.
+class ThemesPage : public juce::Component
+{
+public:
+    explicit ThemesPage (UltrapatcherProcessor& p)
+        : proc (p), edited (sharedTheme->get()), picker (edited, { "Reverb", "Delay", "Compressor" })
+    {
+        addAndMakeVisible (picker);
+        addAndMakeVisible (applyButton);
+        applyButton.onClick = [this] { sharedTheme->set (edited, proc.getThemeFile()); };
+    }
+
+    void paint (juce::Graphics& g) override { g.fillAll (theme::pal().face); }
+
+    void resized() override
+    {
+        auto area = getLocalBounds();
+        picker.setBounds (area.removeFromTop (picker.getPreferredHeight()));
+        applyButton.setBounds (area.removeFromTop (28).reduced (12, 0).removeFromRight (90));
+    }
+
+private:
+    juce::SharedResourcePointer<theme::Shared> sharedTheme;
+    UltrapatcherProcessor& proc;
+    classic::ThemeChoice edited;
+    classic::ThemeTab picker;
+    juce::TextButton applyButton { "Apply" };
+};
+
 class SettingsWindow : public juce::DocumentWindow
 {
 public:
     SettingsWindow (UltrapatcherProcessor& p, std::function<void()> onClose)
-        : juce::DocumentWindow ("Ultrapatcher Settings", juce::Colours::darkgrey, juce::DocumentWindow::closeButton),
+        : juce::DocumentWindow ("Ultrapatcher Settings", theme::pal().face, juce::DocumentWindow::closeButton, false),
           onCloseFn (std::move (onClose))
     {
-        setUsingNativeTitleBar (true);
-        setContentOwned (new SettingsComponent (p), true);
+        // Our own caption bar, so the window matches the theme.
+        setUsingNativeTitleBar (false);
+        setTitleBarHeight (22);
+
+        auto* tabs = new juce::TabbedComponent (juce::TabbedButtonBar::TabsAtTop);
+        tabs->setTabBarDepth (26);
+        tabs->addTab ("General", theme::pal().face, new SettingsComponent (p), true);
+        tabs->addTab ("Themes", theme::pal().face, new ThemesPage (p), true);
+        tabs->setSize (500, 476);
+
+        // Sized before it goes on screen: added at zero size, a window with its
+        // own caption bar can stay collapsed on some window managers.
+        setContentOwned (tabs, true);
         centreWithSize (getWidth(), getHeight());
+        addToDesktop();
         setVisible (true);
+    }
+
+    void lookAndFeelChanged() override
+    {
+        juce::DocumentWindow::lookAndFeelChanged();
+        setBackgroundColour (theme::pal().face);
     }
 
     void closeButtonPressed() override
@@ -243,6 +292,8 @@ static bool isVst3Path (const juce::String& path)
 UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
     : juce::AudioProcessorEditor (&p), proc (p), canvas (p), rackView (p), surface (p), paramBrowser (p), modPanel (p), panelView (p)
 {
+    sharedTheme->load (proc.getThemeFile());
+
     for (auto* c : std::initializer_list<juce::Component*> { &patcherButton, &rackButton, &panelButton, &panelView, &scanButton, &addButton,
                                                               &removeButton, &openButton, &bypassButton, &pinButton,
                                                               &nodeButton, &presetPrev, &presetNameButton, &presetNext,
@@ -284,13 +335,9 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
     presetNameButton.onClick = [this] { showPresetBrowser(); };
     presetSave.onClick       = [this] { savePresetNow ({}); };
     presetMenuButton.onClick = [this] { showPresetMenu(); };
-    presetSave.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff4c8dff));
-    presetSave.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
-
     bypassButton.onClick = [this] { toggleBypassOnSelection(); };
 
     // Search and list
-    searchBox.setTextToShowWhenEmpty ("Search plugins...", juce::Colours::grey);
     searchBox.setFont (makeFont (15.0f));
     searchBox.onTextChange = [this] { applyFilter(); };
     searchBox.onEscapeKey  = [this] { searchBox.clear(); };
@@ -325,6 +372,16 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
     showLeftTab (false);
     showBottomTab (false);
     refresh();
+    sendLookAndFeelChange();   // lets every child pick up the theme's colours
+}
+
+void UltrapatcherEditor::lookAndFeelChanged()
+{
+    presetSave.setColour (juce::TextButton::buttonOnColourId, theme::pal().selection);
+    presetSave.setColour (juce::TextButton::textColourOnId, theme::pal().selectionText);
+    theme::refreshEditor (searchBox, "Search plugins...");
+    updateStatus();
+    repaint();
 }
 
 UltrapatcherEditor::~UltrapatcherEditor()
@@ -338,7 +395,8 @@ UltrapatcherEditor::~UltrapatcherEditor()
 //==============================================================================
 void UltrapatcherEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (getLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId));
+    g.fillAll (theme::pal().face);
+    theme::frame (g, listBox);
 }
 
 void UltrapatcherEditor::paintOverChildren (juce::Graphics& g)
@@ -346,14 +404,17 @@ void UltrapatcherEditor::paintOverChildren (juce::Graphics& g)
     if (! dragHover)
         return;
 
-    auto r = getLocalBounds().toFloat().reduced (3.0f);
-    g.setColour (juce::Colours::dodgerblue.withAlpha (0.18f));
-    g.fillRoundedRectangle (r, 8.0f);
-    g.setColour (juce::Colours::dodgerblue);
-    g.drawRoundedRectangle (r, 8.0f, 2.5f);
-    g.setColour (juce::Colours::white);
-    g.setFont (makeFont (20.0f, juce::Font::bold));
-    g.drawText ("Drop a VST3 plugin to add it", getLocalBounds(), juce::Justification::centred);
+    const auto r = getLocalBounds().reduced (3);
+    g.setColour (theme::pal().selection.withAlpha (0.25f));
+    g.fillRect (r);
+    g.setColour (theme::pal().selection);
+    g.drawRect (r, 3);
+
+    const auto message = r.withSizeKeepingCentre (360, 56);
+    theme::panel (g, message);
+    g.setColour (theme::pal().text);
+    g.setFont (makeFont (18.0f, juce::Font::bold));
+    g.drawText ("Drop a VST3 plugin to add it", message, juce::Justification::centred);
 }
 
 void UltrapatcherEditor::resized()
@@ -408,7 +469,7 @@ void UltrapatcherEditor::resized()
 
     searchBox.setBounds (left.removeFromTop (28));
     left.removeFromTop (8);
-    listBox.setBounds (left);
+    listBox.setBounds (left.reduced (2));
 
     if (showingPanel)
     {
@@ -484,13 +545,13 @@ int UltrapatcherEditor::getNumRows()
 void UltrapatcherEditor::paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool selected)
 {
     if (selected)
-        g.fillAll (getLookAndFeel().findColour (juce::TextEditor::highlightColourId).withAlpha (0.6f));
+        g.fillAll (theme::pal().selection);
 
     if (! juce::isPositiveAndBelow (row, shownTypes.size()))
         return;
 
     const auto& d = shownTypes.getReference (row);
-    const auto textColour = getLookAndFeel().findColour (juce::ListBox::textColourId);
+    const auto textColour = selected ? theme::pal().selectionText : theme::pal().text;
 
     auto area = juce::Rectangle<int> (0, 0, width, height).reduced (8, 0);
 
@@ -498,7 +559,7 @@ void UltrapatcherEditor::paintListBoxItem (int row, juce::Graphics& g, int width
     g.setFont (makeFont (14.5f));
     g.drawText (d.name, area.removeFromTop (height * 11 / 20), juce::Justification::bottomLeft, true);
 
-    g.setColour (textColour.withAlpha (0.55f));
+    g.setColour (textColour.withAlpha (selected ? 0.85f : 0.65f));
     g.setFont (makeFont (11.0f));
     g.drawText (d.manufacturerName + "  |  " + d.pluginFormatName, area, juce::Justification::topLeft, true);
 }
@@ -625,6 +686,7 @@ void UltrapatcherEditor::applyFilter()
         listBox.deselectAllRows();
 
     listBox.repaint();
+    repaint();
     updateButtons();
     updateStatus();
 }
@@ -710,8 +772,8 @@ void UltrapatcherEditor::updateStatus()
 
     statusLabel.setText (text, juce::dontSendNotification);
     statusLabel.setColour (juce::Label::textColourId,
-                           isError ? juce::Colours::orange
-                                   : getLookAndFeel().findColour (juce::Label::textColourId));
+                           isError ? theme::readableOn (juce::Colours::orange, theme::pal().face, 4.5f)
+                                   : theme::pal().text);
 }
 
 //==============================================================================
@@ -961,6 +1023,7 @@ void UltrapatcherEditor::updateVisibility()
     paramsTab.setToggleState (showingParameters, juce::dontSendNotification);
     surfaceTab.setToggleState (! showingModulators, juce::dontSendNotification);
     modsTab.setToggleState (showingModulators, juce::dontSendNotification);
+    repaint();   // the plugin list's frame
 }
 
 void UltrapatcherEditor::selectionChanged()

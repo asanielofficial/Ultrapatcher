@@ -43,22 +43,23 @@ public:
     {
         const auto name = proc.getSlotDisplayName (slot);
         nameLabel.setText (name.isNotEmpty() ? name : defaultName(), juce::dontSendNotification);
-        nameLabel.setColour (juce::Label::textColourId, name.isNotEmpty() ? juce::Colours::white : juce::Colours::grey);
+        nameLabel.setColour (juce::Label::textColourId, name.isNotEmpty() ? theme::pal().text : theme::muted());
 
         const int count = (int) proc.getSlotTargets (slot).size();
         mappingsButton.setButtonText (count == 0 ? "Not mapped" : juce::String (count) + (count == 1 ? " target" : " targets"));
         mappingsButton.setEnabled (count > 0);
     }
 
+    void lookAndFeelChanged() override { refresh(); }
+
     void paint (juce::Graphics& g) override
     {
-        auto b = getLocalBounds().toFloat().reduced (3.0f);
-        g.setColour (juce::Colour (0xff23262b));
-        g.fillRoundedRectangle (b, 6.0f);
+        auto b = getLocalBounds().reduced (3);
+        theme::panel (g, b);
 
         // the strip is the drag handle
         g.setColour (colour.withAlpha (hover ? 1.0f : 0.85f));
-        g.fillRoundedRectangle (b.removeFromTop (hover ? 8.0f : 3.0f), 1.5f);
+        g.fillRect (b.reduced (2).removeFromTop (hover ? 8 : 4));
     }
 
     void resized() override
@@ -149,7 +150,7 @@ void SurfacePanel::refresh()
 
 void SurfacePanel::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff1c1e22));
+    g.fillAll (theme::pal().face);
 }
 
 void SurfacePanel::resized()

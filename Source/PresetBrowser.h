@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "Theme.h"
 #include "PresetStore.h"
 
 // A list of the presets in the preset folder, with search. Shown in a popup
@@ -25,6 +26,8 @@ public:
     std::vector<PresetEntry> getShown() const { return shown; }
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void lookAndFeelChanged() override;
     void resized() override;
 
     // ListBoxModel (public so the list can be driven in tests)

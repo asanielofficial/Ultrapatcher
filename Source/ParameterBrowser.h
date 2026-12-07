@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "Theme.h"
 
 // Every parameter of one node, in a list you can search, after Bitwig's device
 // parameter view. A picker at the top chooses which node (or modulator) to show. Each row has the parameter's knob, its name and value, and a
@@ -26,6 +27,8 @@ public:
     void setSearchText (const juce::String&);
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void lookAndFeelChanged() override;
     void resized() override;
     void visibilityChanged() override;
 

@@ -239,10 +239,13 @@ juce::Rectangle<float> PatchCanvas::marqueeRect() const
 //==============================================================================
 void PatchCanvas::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff17191d));
+    const auto& p = theme::pal();
+    g.fillAll (p.window);
+    const auto audioColour = theme::readableOn (kAudioColour, p.window);
+    const auto midiColour = theme::readableOn (kMidiColour, p.window);
 
     // faint grid
-    g.setColour (juce::Colour (0x10ffffff));
+    g.setColour (p.text.withAlpha (0.07f));
     for (float x = 0.0f; x < (float) getWidth(); x += 32.0f) g.drawVerticalLine ((int) x, 0.0f, (float) getHeight());
     for (float y = 0.0f; y < (float) getHeight(); y += 32.0f) g.drawHorizontalLine ((int) y, 0.0f, (float) getWidth());
 
@@ -258,10 +261,10 @@ void PatchCanvas::paint (juce::Graphics& g)
 
         const auto path = cordPath (portPos (*s, cord.midi, true), portPos (*d, cord.midi, false));
         const bool cordSelected = c == selectedCord, hinted = c == insertHint;
-        auto colour = cord.midi ? kMidiColour : kAudioColour;
+        auto colour = cord.midi ? midiColour : audioColour;
 
         if (hinted)
-            colour = juce::Colours::white;
+            colour = p.text;
 
         g.setColour (colour.withAlpha (cordSelected || hinted ? 1.0f : 0.8f));
         g.strokePath (path, juce::PathStrokeType ((cord.midi ? 1.8f : 2.6f) + (cordSelected || hinted ? 1.6f : 0.0f)));
@@ -274,7 +277,7 @@ void PatchCanvas::paint (juce::Graphics& g)
         juce::Path dashed;
         const float dashes[] = { 6.0f, 5.0f };
         juce::PathStrokeType (2.0f).createDashedStroke (dashed, path, dashes, 2);
-        g.setColour ((cordFrom.midi ? kMidiColour : kAudioColour).withAlpha (0.9f));
+        g.setColour ((cordFrom.midi ? midiColour : audioColour).withAlpha (0.9f));
         g.fillPath (dashed);
     }
 
@@ -285,23 +288,33 @@ void PatchCanvas::paint (juce::Graphics& g)
         const bool isSelected = selected.count (i.uid) > 0;
         const float alpha = i.bypassed ? 0.55f : 1.0f;
 
-        g.setColour (juce::Colour (i.isIO ? 0xff23303f : 0xff2b2f36).withAlpha (alpha));
-        g.fillRoundedRectangle (b, 7.0f);
-        g.setColour ((isSelected ? juce::Colours::white : juce::Colour (0xff4a5059)).withAlpha (isSelected ? 0.95f : alpha));
-        g.drawRoundedRectangle (b, 7.0f, isSelected ? 2.0f : 1.0f);
+        // each node is a small window: a caption bar over a raised body
+        const auto box = b.toNearestInt();
+        g.beginTransparencyLayer (alpha);
+        classic::raised (g, box, false, false);
 
-        auto text = b.reduced (12.0f, 8.0f);
-        g.setColour (juce::Colours::white.withAlpha (alpha));
-        g.setFont (juce::Font (juce::FontOptions (13.5f, juce::Font::bold)));
-        g.drawText (i.name, text.removeFromTop (16.0f), juce::Justification::centredLeft, true);
+        auto inside = box.reduced (3);
+        const auto bar = inside.removeFromTop (19);
+        theme::caption (g, bar, isSelected);
+        g.setColour (p.titleText);
+        g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+        g.drawText (i.name, bar.reduced (6, 0), juce::Justification::centredLeft, true);
 
-        g.setColour (juce::Colours::grey.withAlpha (alpha));
+        g.setColour (theme::muted());
         g.setFont (juce::Font (juce::FontOptions (11.0f)));
-        g.drawText (i.bypassed ? "bypassed" : i.subtitle, text.removeFromTop (14.0f), juce::Justification::centredLeft, true);
+        g.drawText (i.bypassed ? "bypassed" : i.subtitle, inside.removeFromTop (16).reduced (7, 0),
+                    juce::Justification::centredLeft, true);
+        g.endTransparencyLayer();
+
+        if (isSelected)
+        {
+            g.setColour (theme::readableOn (p.selection, p.window));
+            g.drawRect (box.expanded (2), 2);
+        }
 
         // port labels
         g.setFont (juce::Font (juce::FontOptions (10.0f)));
-        g.setColour (juce::Colours::grey.withAlpha (0.8f));
+        g.setColour (theme::muted());
 
         for (bool midi : { false, true })
         {
@@ -324,15 +337,15 @@ void PatchCanvas::paint (juce::Graphics& g)
                     continue;
 
                 const auto pos = portPos (i, midi, output);
-                const auto colour = midi ? kMidiColour : kAudioColour;
+                const auto colour = midi ? midiColour : audioColour;
                 bool compatible = false;
 
                 if (dragMode == DragMode::cord && cordFrom.valid)
                     compatible = ! output && midi == cordFrom.midi && i.uid != cordFrom.uid;
 
-                g.setColour (juce::Colour (0xff17191d));
+                g.setColour (p.dark);
                 g.fillEllipse (pos.x - kPortRadius - 1.5f, pos.y - kPortRadius - 1.5f, (kPortRadius + 1.5f) * 2, (kPortRadius + 1.5f) * 2);
-                g.setColour (compatible ? juce::Colours::white : colour);
+                g.setColour (compatible ? p.text : colour);
                 g.fillEllipse (pos.x - kPortRadius, pos.y - kPortRadius, kPortRadius * 2, kPortRadius * 2);
             }
     }
@@ -340,20 +353,22 @@ void PatchCanvas::paint (juce::Graphics& g)
     if (dragMode == DragMode::marquee)
     {
         const auto r = marqueeRect();
-        g.setColour (juce::Colours::dodgerblue.withAlpha (0.14f));
+        g.setColour (p.selection.withAlpha (0.18f));
         g.fillRect (r);
-        g.setColour (juce::Colours::dodgerblue.withAlpha (0.9f));
+        g.setColour (theme::readableOn (p.selection, p.window));
         g.drawRect (r, 1.0f);
     }
 
     if (infos.size() <= 2)
     {
-        g.setColour (juce::Colours::grey);
+        g.setColour (p.text.interpolatedWith (p.window, 0.35f));
         g.setFont (juce::Font (juce::FontOptions (14.0f)));
         g.drawFittedText ("Pick a plugin in the list and press Add, or drop a .vst3 here.\n"
                           "Drag from a port to connect. Drop a node on a cord to splice it in.",
                           getLocalBounds().reduced (60), juce::Justification::centred, 3);
     }
+
+    classic::bevel (g, getLocalBounds(), true);
 }
 
 //==============================================================================

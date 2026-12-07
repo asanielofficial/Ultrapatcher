@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "Theme.h"
 
 // The Surface: eight knobs, colour-coded in rainbow order (after Bitwig's soft
 // controls). Each knob is a DAW-automatable parameter that can drive many
