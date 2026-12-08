@@ -9,14 +9,49 @@
 #include "PanelView.h"
 #include "SurfacePanel.h"
 #include "Theme.h"
+#include "UiOptions.h"
 
 class HostedPluginWindow;
 class SettingsWindow;
 
+// A thin bar between two panes that can be dragged to resize them.
+class Splitter : public juce::Component
+{
+public:
+    explicit Splitter (bool isVertical) : vertical (isVertical)
+    {
+        setMouseCursor (vertical ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::UpDownResizeCursor);
+    }
+
+    std::function<void()> onStart, onEnd;
+    std::function<void (int distance)> onDrag;
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto grip = getLocalBounds().withSizeKeepingCentre (vertical ? 3 : 40, vertical ? 40 : 3);
+        classic::bevel (g, grip, false);
+    }
+
+    void mouseDown (const juce::MouseEvent&) override { if (onStart) onStart(); }
+    void mouseUp (const juce::MouseEvent&) override   { if (onEnd) onEnd(); }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        // in the parent's coordinates, because the splitter moves as it is dragged
+        const auto in = e.getEventRelativeTo (getParentComponent());
+
+        if (onDrag)
+            onDrag (vertical ? in.getDistanceFromDragStartX() : in.getDistanceFromDragStartY());
+    }
+
+private:
+    const bool vertical;
+};
+
 // Toolbar; on the left the plugin list or the selected node's parameters; the
 // patch canvas (Patcher mode) or the rack view (Rack mode) in the middle; the
 // Surface or the Modulators along the bottom.
-class UltrapatcherEditor : public juce::AudioProcessorEditor,
+class UltrapatcherEditor : public juce::Component,
                            public juce::DragAndDropContainer,
                            public juce::FileDragAndDropTarget,
                            private juce::Timer,
@@ -89,6 +124,9 @@ private:
     void showPanelView (bool show);
     void updateVisibility();
     void openSettings();
+    void applyOptions();
+    void showViewMenu();
+    void changeOptions (std::function<void (UiOptions&)>);
     void openNodeWindow (NodeUid);
 
     // First, so it outlives every child component.
@@ -117,11 +155,17 @@ private:
     juce::TextButton surfaceTab     { "Surface" };
     juce::TextButton modsTab        { "Modulators" };
     juce::TextButton settingsButton { "Settings" };
+    juce::TextButton viewButton     { "View" };
+
+    Splitter leftSplitter { true }, bottomSplitter { false };
+    UiOptions options;
+    int dragStartSize = 0;
 
     // Plugin list
     juce::TextEditor searchBox;
     juce::ListBox    listBox { "plugins", this };
     juce::Label      statusLabel;
+    bool errorStrip = false;
 
     PatchCanvas  canvas;
     RackView     rackView;
@@ -140,4 +184,29 @@ private:
     bool dragHover = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UltrapatcherEditor)
+};
+
+// What the host sees: holds the editor and scales it to the chosen zoom.
+class UltrapatcherShell : public juce::AudioProcessorEditor,
+                          private juce::ChangeListener
+{
+public:
+    explicit UltrapatcherShell (UltrapatcherProcessor&);
+    ~UltrapatcherShell() override;
+
+    UltrapatcherEditor& getEditor() { return *editor; }
+    void resized() override;
+
+private:
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void applyZoom (int percent);
+
+    juce::SharedResourcePointer<theme::Shared> sharedTheme;
+    UltrapatcherProcessor& proc;
+    std::unique_ptr<UltrapatcherEditor> editor;
+    float zoom = 1.0f;
+    int baseWidth = 1240, baseHeight = 700;   // the size before zoom
+    bool ready = false;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UltrapatcherShell)
 };

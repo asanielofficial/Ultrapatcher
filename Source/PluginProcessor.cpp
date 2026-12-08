@@ -139,7 +139,7 @@ void UltrapatcherProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
 
 juce::AudioProcessorEditor* UltrapatcherProcessor::createEditor()
 {
-    return new UltrapatcherEditor (*this);
+    return new UltrapatcherShell (*this);
 }
 
 //==============================================================================

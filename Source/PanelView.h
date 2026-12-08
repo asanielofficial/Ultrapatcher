@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include "Theme.h"
+#include "UiOptions.h"
 
 class WidgetView;
 class PanelContent;
@@ -26,25 +27,28 @@ public:
     std::function<void()> onEditingChanged;
 
     PanelContent& getContent() { return *content; }
+    void applyOptions();                  // snap and grid, after Settings changes them
 
     void paint (juce::Graphics&) override;
     void lookAndFeelChanged() override;
     void resized() override;
 
 private:
-    void addWidgetOfType (WidgetType);
     void layoutContent();
+    void layoutInspector();
+    void showGridMenu();
+    void updateUndoButtons();
 
     UltrapatcherProcessor& proc;
     bool editing = false;
     juce::Rectangle<int> contentArea;
 
-    juce::TextButton editButton { "Edit" };
-    juce::TextButton snapButton { "Snap" };
-    juce::OwnedArray<juce::TextButton> paletteButtons;
+    juce::TextButton editButton { "Edit" }, addButton { "Add control" }, undoButton { "Undo" }, redoButton { "Redo" },
+                     arrangeButton { "Arrange" }, snapButton { "Snap" }, gridButton { "Grid" };
     juce::Label hint;
     std::unique_ptr<PanelContent> content;
     std::unique_ptr<PanelInspector> inspector;
+    juce::Viewport inspectorView;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PanelView)
 };

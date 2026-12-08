@@ -1019,6 +1019,7 @@ void UltrapatcherProcessor::restorePatch (SavedPatch patch)
     restoring = true;   // loading is not an edit, here or in a nested instance
     clearPatch (false);
     panel = patch.panel;
+    forgetPanelHistory();
     panelViewActive = patch.panelView;
 
     inputPos = patch.inputPos;
@@ -1396,6 +1397,7 @@ void UltrapatcherProcessor::newPreset()
     presetName = juce::String();
     presetFile = juce::File();
     panel = PanelLayout();
+    forgetPanelHistory();
     restoring = false;
     markClean();
     sendChangeMessage();

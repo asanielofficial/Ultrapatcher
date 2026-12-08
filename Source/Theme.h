@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_gui_extra/juce_gui_extra.h>
 #include <classic_look/classic_look.h>
 
 // Ultrapatcher's side of Classic Look: the drawing helpers its own views use,
@@ -75,6 +76,35 @@ namespace theme
 
         if (placeholder.isNotEmpty())
             editor.setTextToShowWhenEmpty (placeholder, pal().text.interpolatedWith (pal().window, 0.4f));
+    }
+
+    // A colour picker in a popup. The callback runs on every change.
+    inline void pickColour (juce::Component& anchor, juce::Colour initial, std::function<void (juce::Colour)> onChange)
+    {
+        struct Picker : juce::Component, private juce::ChangeListener
+        {
+            Picker (juce::Colour c, std::function<void (juce::Colour)> fn)
+                : selector (juce::ColourSelector::showColourAtTop | juce::ColourSelector::editableColour
+                            | juce::ColourSelector::showSliders | juce::ColourSelector::showColourspace),
+                  callback (std::move (fn))
+            {
+                selector.setColour (juce::ColourSelector::backgroundColourId, pal().face);
+                selector.setColour (juce::ColourSelector::labelTextColourId, pal().text);
+                selector.setCurrentColour (c, juce::dontSendNotification);
+                selector.addChangeListener (this);
+                addAndMakeVisible (selector);
+                setSize (280, 320);
+            }
+
+            void resized() override { selector.setBounds (getLocalBounds()); }
+            void changeListenerCallback (juce::ChangeBroadcaster*) override { callback (selector.getCurrentColour()); }
+
+            juce::ColourSelector selector;
+            std::function<void (juce::Colour)> callback;
+        };
+
+        juce::CallOutBox::launchAsynchronously (std::make_unique<Picker> (initial.withAlpha (1.0f), std::move (onChange)),
+                                                anchor.getScreenBounds(), nullptr);
     }
 
     //==========================================================================
@@ -160,11 +190,12 @@ namespace theme
                                float startAngle, float endAngle, juce::Slider& s) override
         {
             const auto& p = pal();
+            const int variant = s.getProperties().getWithDefault ("knobStyle", 0);   // 0 classic, 1 arc, 2 dot
             const auto area = juce::Rectangle<int> (x, y, w, h).toFloat();
             const float radius = juce::jmin (area.getWidth(), area.getHeight()) * 0.5f - 2.0f;
             const auto centre = area.getCentre();
             const float angle = startAngle + proportion * (endAngle - startAngle);
-            const float thickness = juce::jmax (2.0f, radius * 0.14f);
+            const float thickness = juce::jmax (2.0f, radius * (variant == 1 ? 0.3f : 0.14f));
 
             auto arc = [&] (float to, juce::Colour c)
             {
@@ -175,10 +206,18 @@ namespace theme
                 g.strokePath (path, juce::PathStrokeType (thickness));
             };
 
-            arc (endAngle, p.window);
+            const auto fill = readableOn (s.findColour (juce::Slider::rotarySliderFillColourId), p.window, 2.0f);
 
-            if (s.isEnabled())
-                arc (angle, readableOn (s.findColour (juce::Slider::rotarySliderFillColourId), p.window, 2.0f));
+            if (variant != 2)
+            {
+                arc (endAngle, p.window);
+
+                if (s.isEnabled())
+                    arc (angle, fill);
+            }
+
+            if (variant == 1)
+                return;
 
             const float body = juce::jmax (3.0f, radius - thickness - 2.0f);
             const auto knob = juce::Rectangle<float> (body * 2.0f, body * 2.0f).withCentre (centre);
@@ -198,11 +237,27 @@ namespace theme
                 g.drawEllipse (knob, 1.0f);
             }
 
+            if (variant == 2)
+            {
+                const float dot = juce::jmax (4.0f, body * 0.26f);
+                g.setColour (fill.withMultipliedAlpha (s.isEnabled() ? 1.0f : 0.4f));
+                g.fillEllipse (juce::Rectangle<float> (dot, dot).withCentre (centre.getPointOnCircumference (body * 0.65f, angle)));
+                return;
+            }
+
             juce::Path pointer;
             pointer.startNewSubPath (centre.getPointOnCircumference (body * 0.25f, angle));
             pointer.lineTo (centre.getPointOnCircumference (body * 0.85f, angle));
             g.setColour (p.text.withMultipliedAlpha (s.isEnabled() ? 1.0f : 0.4f));
             g.strokePath (pointer, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
+        // A panel button can ask for its own text size.
+        juce::Font getTextButtonFont (juce::TextButton& b, int height) override
+        {
+            const auto f = classic::Look::getTextButtonFont (b, height);
+            const int size = b.getProperties().getWithDefault ("textSize", 0);
+            return size > 0 ? f.withHeight ((float) size) : f;
         }
 
         // As in the module, but the title starts after any button on the left,
@@ -259,19 +314,43 @@ namespace theme
             juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
         }
 
-        // Reads the saved choice and applies it to every open window.
-        void load (const juce::File& file)
+        // Editors listen here for changes to the interface options.
+        juce::ChangeBroadcaster optionsChanged;
+
+        // Reads the saved choice and applies it to every open window. Theme
+        // files in themeFolder are read first, so the choice can name them.
+        void load (const juce::File& file, const juce::File& themeFolder)
         {
+            for (const auto& themeFile : themeFolder.findChildFiles (juce::File::findFiles, false, "*.json"))
+                classic::loadThemes (themeFile);   // a broken file is skipped
+
             juce::PropertiesFile properties (file, juce::PropertiesFile::Options());
             choice.load (properties);
+
+            if (properties.containsKey ("customColour"))
+                setCustomColour (juce::Colour::fromString (properties.getValue ("customColour")));
+
             apply();
         }
+
+        // The "Custom" entry of the Color list.
+        void setCustomColour (juce::Colour c)
+        {
+            custom = c.withAlpha (1.0f);
+            classic::addColourChoice ({ "custom", "Custom", custom });
+        }
+
+        juce::Colour getCustomColour() const { return custom; }
 
         void set (const classic::ThemeChoice& newChoice, const juce::File& file)
         {
             choice = newChoice;
             juce::PropertiesFile properties (file, juce::PropertiesFile::Options());
             choice.save (properties);
+
+            if (custom != juce::Colour())
+                properties.setValue ("customColour", custom.toString());
+
             properties.saveIfNeeded();
             apply();
         }
@@ -293,5 +372,6 @@ namespace theme
 
         Look look;
         classic::ThemeChoice choice;
+        juce::Colour custom;
     };
 }

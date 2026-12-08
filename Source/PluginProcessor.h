@@ -174,6 +174,15 @@ public:
     int duplicateWidget (int id);                      // returns the copy's id, or 0
     void reorderWidget (int id, bool toFront);
     void setPanelSize (int width, int height);
+    void setPanelBackground (juce::uint32 colour, const juce::String& image, int fit);
+
+    // Panel undo. Call rememberPanel before a change; repeated calls with the
+    // same non-empty tag in quick succession (typing, nudging) make one step.
+    void rememberPanel (const juce::String& tag = {});
+    bool canUndoPanel() const { return ! panelUndo.empty(); }
+    bool canRedoPanel() const { return ! panelRedo.empty(); }
+    void undoPanel();
+    void redoPanel();
 
     float getSourceValue (int slot) const;             // a knob's position or a modulator's output
     int findFreeKnobSlot() const;                      // a knob with no mappings and no widget, or -1
@@ -219,6 +228,8 @@ public:
     void removeScanFolder (int index);
     bool isWindowAlwaysOnTop() const { return settings.windowAlwaysOnTop; }
     void setWindowAlwaysOnTop (bool);
+    juce::File getUiFile() const     { return getSupportDirectory().getChildFile ("ui.settings"); }
+    juce::File getThemeFolder() const { return getSupportDirectory().getChildFile ("themes"); }
     // The theme has its own file, so instances saving other settings never overwrite it.
     juce::File getThemeFile() const { return getSupportDirectory().getChildFile ("theme.settings"); }
 
@@ -376,6 +387,11 @@ private:
 
     PanelLayout panel;
     bool panelViewActive = false;
+    std::vector<PanelLayout> panelUndo, panelRedo;
+    juce::String panelUndoTag;
+    juce::uint32 panelUndoTime = 0;
+    void restorePanel (const PanelLayout&);
+    void forgetPanelHistory();
 
     RackMode mode = RackMode::patcher;
     std::vector<ChainRecord> chains;

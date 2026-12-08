@@ -3,7 +3,6 @@
 
 namespace
 {
-    constexpr int kGrid = 8;
     constexpr int kHandle = 14;
 
     const juce::Colour kSwatches[] = {
@@ -14,6 +13,98 @@ namespace
     const char* kSwatchNames[] = { "Red", "Orange", "Yellow", "Green", "Cyan", "Blue", "Violet", "Pink", "White", "Grey" };
 
     juce::Font fontOf (float h, int style = juce::Font::plain) { return juce::Font (juce::FontOptions (h, style)); }
+
+    // Pictures live in the preset as base64 PNGs.
+    juce::Image decodePicture (const juce::String& text)
+    {
+        juce::MemoryOutputStream bytes;
+
+        if (text.isEmpty() || ! juce::Base64::convertFromBase64 (bytes, text))
+            return {};
+
+        return juce::ImageFileFormat::loadFrom (bytes.getData(), bytes.getDataSize());
+    }
+
+    // Large pictures are scaled down so presets and host projects stay small.
+    juce::String encodePicture (const juce::File& file)
+    {
+        auto picture = juce::ImageFileFormat::loadFrom (file);
+
+        if (picture.isNull())
+            return {};
+
+        const int longest = juce::jmax (picture.getWidth(), picture.getHeight());
+
+        if (longest > 1600)
+            picture = picture.rescaled (juce::jmax (1, picture.getWidth() * 1600 / longest),
+                                        juce::jmax (1, picture.getHeight() * 1600 / longest),
+                                        juce::Graphics::highResamplingQuality);
+
+        juce::MemoryOutputStream png;
+        juce::PNGImageFormat().writeImageToStream (picture, png);
+        return juce::Base64::toBase64 (png.getData(), png.getDataSize());
+    }
+
+    // fit: 0 fit, 1 stretch, 2 fill and crop, 3 tile
+    void drawPicture (juce::Graphics& g, const juce::Image& picture, juce::Rectangle<int> area, int fit)
+    {
+        const juce::Graphics::ScopedSaveState save (g);
+        g.reduceClipRegion (area);
+        g.setOpacity (1.0f);
+
+        if (fit == 3)
+        {
+            g.setTiledImageFill (picture, area.getX(), area.getY(), 1.0f);
+            g.fillRect (area);
+            return;
+        }
+
+        g.drawImage (picture, area.toFloat(), fit == 0 ? juce::RectanglePlacement (juce::RectanglePlacement::centred)
+                                              : fit == 1 ? juce::RectanglePlacement (juce::RectanglePlacement::stretchToFit)
+                                                         : juce::RectanglePlacement (juce::RectanglePlacement::fillDestination));
+    }
+
+    juce::StringArray dropdownItems (const juce::String& text)
+    {
+        auto items = juce::StringArray::fromTokens (text.isNotEmpty() ? text : juce::String ("One, Two, Three"), ",", "");
+        items.trim();
+        items.removeEmptyStrings();
+        return items;
+    }
+
+    // An on/off switch with its caption beside it.
+    class SwitchButton : public juce::Button
+    {
+    public:
+        SwitchButton() : juce::Button ({}) { setClickingTogglesState (true); }
+
+        juce::Colour onColour, textColour;
+        float textSize = 13.0f;
+
+        void paintButton (juce::Graphics& g, bool over, bool) override
+        {
+            const float alpha = isEnabled() ? 1.0f : 0.5f;
+            auto area = getLocalBounds().reduced (2);
+            const int height = juce::jmin (22, area.getHeight());
+            auto track = area.removeFromLeft (juce::jmin (area.getWidth(), height * 2)).withSizeKeepingCentre (height * 2, height);
+
+            theme::field (g, track);
+
+            if (getToggleState())
+            {
+                g.setColour (onColour.withMultipliedAlpha (alpha));
+                g.fillRect (track.reduced (2));
+            }
+
+            auto thumb = track.reduced (2);
+            thumb = getToggleState() ? thumb.removeFromRight (height - 2) : thumb.removeFromLeft (height - 2);
+            classic::raised (g, thumb, false, over);
+
+            g.setColour (textColour.withMultipliedAlpha (alpha));
+            g.setFont (fontOf (textSize));
+            g.drawText (getButtonText(), area.withTrimmedLeft (8), juce::Justification::centredLeft, true);
+        }
+    };
 }
 
 //==============================================================================
@@ -42,8 +133,9 @@ public:
             g.drawHorizontalLine ((int) (r.getY() + r.getHeight() * (float) i / 4.0f), r.getX(), r.getRight());
         }
 
-        const float x = r.getX() + r.getWidth() * value (sx);
-        const float y = r.getBottom() - r.getHeight() * value (sy);
+        const auto travel = r.reduced (9.0f);
+        const float x = travel.getX() + travel.getWidth() * value (sx);
+        const float y = travel.getBottom() - travel.getHeight() * value (sy);
 
         g.setColour (colour.withAlpha (0.45f));
         g.drawVerticalLine ((int) x, r.getY(), r.getBottom());
@@ -79,8 +171,8 @@ private:
 
     void set (const juce::MouseEvent& e)
     {
-        const float px = juce::jlimit (0.0f, 1.0f, (float) e.x / (float) juce::jmax (1, getWidth()));
-        const float py = juce::jlimit (0.0f, 1.0f, 1.0f - (float) e.y / (float) juce::jmax (1, getHeight()));
+        const float px = juce::jlimit (0.0f, 1.0f, (float) (e.x - 10) / (float) juce::jmax (1, getWidth() - 20));
+        const float py = juce::jlimit (0.0f, 1.0f, 1.0f - (float) (e.y - 10) / (float) juce::jmax (1, getHeight() - 20));
 
         if (auto* p = proc.getPoolParameter (sx)) p->setValueNotifyingHost (px);
         if (auto* p = proc.getPoolParameter (sy)) p->setValueNotifyingHost (py);
@@ -107,21 +199,13 @@ public:
 
     void update (const PanelWidget& w)
     {
-        const bool rebuild = w.type != widget.type || w.slot != widget.slot || w.slot2 != widget.slot2;
+        const bool rebuild = ! widget.sameContent (w);
         widget = w;
 
         if (rebuild)
             rebuildChildren();
 
-        if (captionLabel != nullptr)
-            captionLabel->setText (widget.caption, juce::dontSendNotification);
-
-        if (button != nullptr)
-            button->setButtonText (widget.caption.isNotEmpty() ? widget.caption : "Button");
-
-        applyColour();
         setBounds (w.bounds);
-        resized();
         repaint();
     }
 
@@ -134,7 +218,7 @@ public:
 
     void tick()
     {
-        if (widget.type == WidgetType::meter)
+        if (widgetOnlyWatches (widget.type))
             repaint();
     }
 
@@ -148,6 +232,13 @@ public:
         return widget.slot >= 0 ? sourceColour (widget.slot) : theme::pal().wave;
     }
 
+    juce::Colour textColour() const
+    {
+        return widget.textColour != 0 ? juce::Colour (widget.textColour) : theme::pal().text;
+    }
+
+    float textSize (float fallback) const { return widget.textSize > 0 ? (float) widget.textSize : fallback; }
+
     void lookAndFeelChanged() override
     {
         applyColour();
@@ -156,40 +247,64 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const auto b = getLocalBounds().toFloat();
+        const auto& p = theme::pal();
 
         switch (widget.type)
         {
             case WidgetType::box:
             {
-                // a group box in the widget's colour
-                classic::bevel (g, getLocalBounds().reduced (1), true);
-                g.setColour (colour().withAlpha (0.55f));
-                g.drawRect (getLocalBounds().reduced (3), 1);
-                g.setColour (theme::readableOn (colour(), theme::pal().face, 4.5f));
-                g.setFont (fontOf (13.0f, juce::Font::bold));
-                g.drawText (widget.caption, getLocalBounds().reduced (12, 6).removeFromTop (20), juce::Justification::centredLeft, true);
+                const auto area = getLocalBounds().reduced (1);
+
+                if (widget.style == 0)
+                {
+                    classic::bevel (g, area, true);
+
+                    if (widget.colour != 0 || widget.slot >= 0)
+                    {
+                        g.setColour (colour().withAlpha (0.55f));
+                        g.drawRect (area.reduced (2), 1);
+                    }
+                }
+                else
+                {
+                    g.setColour (widget.colour != 0 ? colour() : widget.style == 2 ? p.window : p.face);
+                    g.fillRect (area);
+                    classic::bevel (g, area, widget.style == 2);
+                }
+
+                const auto behind = widget.style != 0 && widget.colour != 0 ? colour() : widget.style == 2 ? p.window : p.face;
+                g.setColour (widget.textColour != 0 ? textColour()
+                             : widget.style == 0 && widget.colour != 0 ? theme::readableOn (colour(), behind, 4.5f)
+                             : theme::readableOn (p.text, behind, 4.5f));
+                const float size = textSize (13.0f);
+                g.setFont (fontOf (size, juce::Font::bold));
+                g.drawText (widget.caption, getLocalBounds().reduced (12, 6).removeFromTop (juce::roundToInt (size) + 7),
+                            juce::Justification::centredLeft, true);
                 break;
             }
 
             case WidgetType::label:
             {
-                g.setColour (widget.colour != 0 ? theme::readableOn (colour(), theme::pal().face) : theme::pal().text);
-                g.setFont (fontOf ((float) juce::jlimit (10, 48, getHeight() - 8), juce::Font::bold));
+                g.setColour (widget.textColour != 0 ? textColour()
+                             : widget.colour != 0 ? theme::readableOn (colour(), p.face) : p.text);
+                g.setFont (fontOf (textSize ((float) juce::jlimit (10, 48, getHeight() - 8)), juce::Font::bold));
                 g.drawText (widget.caption.isNotEmpty() ? widget.caption : "Label", getLocalBounds().reduced (4, 0),
-                            juce::Justification::centredLeft, true);
+                            widget.style == 1 ? juce::Justification::centred
+                            : widget.style == 2 ? juce::Justification::centredRight
+                                                : juce::Justification::centredLeft, true);
                 break;
             }
 
             case WidgetType::meter:
             {
                 auto area = getLocalBounds().reduced (2);
-                const auto cap = area.removeFromBottom (widget.caption.isNotEmpty() && getHeight() > 36 ? 16 : 0);
+                const float size = textSize (12.0f);
+                const int capHeight = juce::roundToInt (size) + 4;
+                const auto cap = area.removeFromBottom (widget.caption.isNotEmpty() && getHeight() > capHeight + 20 ? capHeight : 0);
                 const float v = juce::jlimit (0.0f, 1.0f, widget.slot >= 0 ? proc.getSourceValue (widget.slot) : 0.0f);
-                auto track = area.toFloat();
 
                 theme::field (g, area);
-                track = track.reduced (2.0f);
+                const auto track = area.toFloat().reduced (2.0f);
                 g.setColour (colour());
 
                 if (getWidth() >= getHeight())
@@ -197,20 +312,57 @@ public:
                 else
                     g.fillRect (track.withTop (track.getBottom() - juce::jmax (4.0f, track.getHeight() * v)));
 
-                g.setFont (fontOf (12.0f));
+                g.setFont (fontOf (size));
 
                 if (cap.isEmpty())
                 {
                     // too short for a caption underneath: put it inside the bar
                     g.setColour (juce::Colour (0xcc000000));
-                    g.drawText (widget.caption, track.reduced (9.0f, 0.0f).translated (1.0f, 1.0f), juce::Justification::centredLeft, true);
+                    g.drawText (widget.caption, track.reduced (7.0f, 0.0f).translated (1.0f, 1.0f), juce::Justification::centredLeft, true);
                     g.setColour (juce::Colours::white);
-                    g.drawText (widget.caption, track.reduced (9.0f, 0.0f), juce::Justification::centredLeft, true);
+                    g.drawText (widget.caption, track.reduced (7.0f, 0.0f), juce::Justification::centredLeft, true);
                 }
                 else
                 {
-                    g.setColour (theme::pal().text);
+                    g.setColour (textColour());
                     g.drawText (widget.caption, cap, juce::Justification::centred, true);
+                }
+
+                break;
+            }
+
+            case WidgetType::readout:
+            {
+                auto area = getLocalBounds().reduced (2);
+                const int capHeight = juce::roundToInt (textSize (12.0f)) + 4;
+                const auto cap = area.removeFromBottom (widget.caption.isNotEmpty() ? capHeight : 0);
+                theme::field (g, area);
+
+                const float v = widget.slot >= 0 ? proc.getSourceValue (widget.slot) : 0.0f;
+                g.setColour (theme::readableOn (colour(), p.window, 4.5f));
+                g.setFont (fontOf (juce::jmax (11.0f, (float) area.getHeight() * 0.55f), juce::Font::bold));
+                g.drawText (widget.style == 1 ? juce::String (v, 2) : juce::String (juce::roundToInt (v * 100.0f)) + "%",
+                            area, juce::Justification::centred, true);
+
+                g.setColour (textColour());
+                g.setFont (fontOf (textSize (12.0f)));
+                g.drawText (widget.caption, cap, juce::Justification::centred, true);
+                break;
+            }
+
+            case WidgetType::image:
+            {
+                if (picture.isValid())
+                {
+                    drawPicture (g, picture, getLocalBounds(), widget.style);
+                }
+                else
+                {
+                    theme::field (g, getLocalBounds());
+                    g.setColour (p.text.interpolatedWith (p.window, 0.35f));
+                    g.setFont (fontOf (12.0f));
+                    g.drawFittedText ("Choose a picture in the inspector", getLocalBounds().reduced (8),
+                                      juce::Justification::centred, 3);
                 }
 
                 break;
@@ -220,13 +372,15 @@ public:
             case WidgetType::sliderV:
             case WidgetType::sliderH:
             case WidgetType::button:
+            case WidgetType::toggle:
+            case WidgetType::dropdown:
             case WidgetType::xy:
                 break;   // drawn by their child controls
         }
 
         if (editing)
         {
-            g.setColour (theme::pal().text.withAlpha (0.25f));
+            g.setColour (p.text.withAlpha (0.25f));
             g.drawRect (getLocalBounds(), 1);
 
             // an interactive control with nothing behind it
@@ -241,32 +395,43 @@ public:
     void resized() override
     {
         auto area = getLocalBounds();
+        const int captionHeight = juce::roundToInt (textSize (13.0f)) + 7;
 
         switch (widget.type)
         {
             case WidgetType::knob:
             case WidgetType::sliderV:
-                if (captionLabel != nullptr) captionLabel->setBounds (area.removeFromBottom (20));
+                if (captionLabel != nullptr) captionLabel->setBounds (area.removeFromBottom (captionHeight));
                 if (slider != nullptr)       slider->setBounds (area);
                 break;
 
             case WidgetType::sliderH:
-                if (captionLabel != nullptr) captionLabel->setBounds (area.removeFromTop (20));
+                if (captionLabel != nullptr) captionLabel->setBounds (area.removeFromTop (captionHeight));
                 if (slider != nullptr)       slider->setBounds (area);
                 break;
 
             case WidgetType::button:
+            case WidgetType::toggle:
                 if (button != nullptr) button->setBounds (area.reduced (2));
                 break;
 
+            case WidgetType::dropdown:
+                if (captionLabel != nullptr)
+                    captionLabel->setBounds (area.removeFromTop (widget.caption.isNotEmpty() ? captionHeight : 0));
+
+                if (combo != nullptr) combo->setBounds (area.withSizeKeepingCentre (area.getWidth() - 4, juce::jmin (26, area.getHeight())));
+                break;
+
             case WidgetType::xy:
-                if (captionLabel != nullptr) captionLabel->setBounds (area.removeFromBottom (20));
+                if (captionLabel != nullptr) captionLabel->setBounds (area.removeFromBottom (captionHeight));
                 if (xy != nullptr)           xy->setBounds (area);
                 break;
 
             case WidgetType::label:
             case WidgetType::box:
             case WidgetType::meter:
+            case WidgetType::readout:
+            case WidgetType::image:
                 break;   // no child controls
         }
     }
@@ -276,10 +441,13 @@ private:
     {
         sliderAttachment.reset();
         buttonAttachment.reset();
+        valueAttachment.reset();
         slider.reset();
         button.reset();
+        combo.reset();
         xy.reset();
         captionLabel.reset();
+        picture = {};
     }
 
     void applyColour()
@@ -293,14 +461,23 @@ private:
             slider->setColour (juce::Slider::trackColourId, c.withAlpha (0.55f));
         }
 
-        if (button != nullptr)
+        if (auto* sw = dynamic_cast<SwitchButton*> (button.get()))
+        {
+            sw->onColour = c;
+            sw->textColour = textColour();
+            sw->textSize = textSize (13.0f);
+        }
+        else if (button != nullptr)
         {
             button->setColour (juce::TextButton::buttonOnColourId, c);
             button->setColour (juce::TextButton::textColourOnId, theme::blackOrWhiteOn (c));
+
+            if (widget.textColour != 0)
+                button->setColour (juce::TextButton::textColourOffId, textColour());
         }
 
         if (captionLabel != nullptr)
-            captionLabel->setColour (juce::Label::textColourId, theme::pal().text);
+            captionLabel->setColour (juce::Label::textColourId, textColour());
 
         if (xy != nullptr)
             xy->setColourOfThumb (c);
@@ -315,7 +492,7 @@ private:
         {
             captionLabel = std::make_unique<juce::Label>();
             captionLabel->setJustificationType (juce::Justification::centred);
-            captionLabel->setFont (fontOf (13.0f));
+            captionLabel->setFont (fontOf (textSize (13.0f)));
             captionLabel->setText (widget.caption, juce::dontSendNotification);
             captionLabel->setInterceptsMouseClicks (false, false);
             addAndMakeVisible (*captionLabel);
@@ -328,11 +505,23 @@ private:
             case WidgetType::sliderH:
             {
                 slider = std::make_unique<juce::Slider>();
-                slider->setSliderStyle (widget.type == WidgetType::knob    ? juce::Slider::RotaryHorizontalVerticalDrag
-                                        : widget.type == WidgetType::sliderV ? juce::Slider::LinearVertical
-                                                                             : juce::Slider::LinearHorizontal);
-                slider->setTextBoxStyle (widget.type == WidgetType::sliderH ? juce::Slider::TextBoxRight : juce::Slider::TextBoxBelow,
-                                         false, 60, 16);
+                const bool bar = widget.type != WidgetType::knob && widget.style == 1;
+                slider->setSliderStyle (widget.type == WidgetType::knob      ? juce::Slider::RotaryHorizontalVerticalDrag
+                                        : widget.type == WidgetType::sliderV ? (bar ? juce::Slider::LinearBarVertical : juce::Slider::LinearVertical)
+                                                                             : (bar ? juce::Slider::LinearBar : juce::Slider::LinearHorizontal));
+
+                if (widget.type == WidgetType::knob)
+                    slider->getProperties().set ("knobStyle", widget.style);
+
+                // a bar shows its number inside itself
+                if (bar)
+                    slider->setTextBoxStyle (widget.showValue ? juce::Slider::TextBoxLeft : juce::Slider::NoTextBox, false, 60, 16);
+                else
+                    slider->setTextBoxStyle (! widget.showValue ? juce::Slider::NoTextBox
+                                             : widget.type == WidgetType::sliderH ? juce::Slider::TextBoxRight
+                                                                                  : juce::Slider::TextBoxBelow,
+                                             false, 60, 16);
+
                 slider->setNumDecimalPlacesToDisplay (2);
                 addAndMakeVisible (*slider);
                 makeCaption();
@@ -348,7 +537,43 @@ private:
             case WidgetType::button:
             {
                 button = std::make_unique<juce::TextButton> (widget.caption.isNotEmpty() ? widget.caption : "Button");
-                button->setClickingTogglesState (true);
+                button->getProperties().set ("textSize", widget.textSize);
+                addAndMakeVisible (*button);
+
+                if (param == nullptr)
+                {
+                    button->setEnabled (false);
+                }
+                else if (widget.style == 1)   // momentary: on only while held
+                {
+                    valueAttachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float v)
+                    {
+                        button->setToggleState (v > 0.5f, juce::dontSendNotification);
+                    });
+                    held = false;
+                    button->onStateChange = [this]
+                    {
+                        if (button->isDown() != held)
+                        {
+                            held = button->isDown();
+                            valueAttachment->setValueAsCompleteGesture (held ? 1.0f : 0.0f);
+                        }
+                    };
+                    valueAttachment->sendInitialUpdate();
+                }
+                else
+                {
+                    button->setClickingTogglesState (true);
+                    buttonAttachment = std::make_unique<juce::ButtonParameterAttachment> (*param, *button, nullptr);
+                }
+
+                break;
+            }
+
+            case WidgetType::toggle:
+            {
+                button = std::make_unique<SwitchButton>();
+                button->setButtonText (widget.caption.isNotEmpty() ? widget.caption : "Switch");
                 addAndMakeVisible (*button);
 
                 if (param != nullptr)
@@ -359,15 +584,48 @@ private:
                 break;
             }
 
+            case WidgetType::dropdown:
+            {
+                combo = std::make_unique<juce::ComboBox>();
+                const auto items = dropdownItems (widget.items);
+                combo->addItemList (items, 1);
+                addAndMakeVisible (*combo);
+                makeCaption();
+
+                if (param == nullptr)
+                {
+                    combo->setEnabled (false);
+                    break;
+                }
+
+                // the choices are spread evenly over the knob's travel
+                const int last = juce::jmax (1, items.size() - 1);
+                valueAttachment = std::make_unique<juce::ParameterAttachment> (*param, [this, last] (float v)
+                {
+                    combo->setSelectedItemIndex (juce::roundToInt (v * (float) last), juce::dontSendNotification);
+                });
+                combo->onChange = [this, last]
+                {
+                    valueAttachment->setValueAsCompleteGesture ((float) combo->getSelectedItemIndex() / (float) last);
+                };
+                valueAttachment->sendInitialUpdate();
+                break;
+            }
+
             case WidgetType::xy:
                 xy = std::make_unique<XYPad> (proc, widget.slot, widget.slot2, colour());
                 addAndMakeVisible (*xy);
                 makeCaption();
                 break;
 
+            case WidgetType::image:
+                picture = decodePicture (widget.image);
+                break;
+
             case WidgetType::label:
             case WidgetType::box:
             case WidgetType::meter:
+            case WidgetType::readout:
                 break;   // drawn directly, no child controls
         }
 
@@ -378,14 +636,17 @@ private:
 
     UltrapatcherProcessor& proc;
     PanelWidget widget;
-    bool editing = false;
+    bool editing = false, held = false;
 
     std::unique_ptr<juce::Slider> slider;
-    std::unique_ptr<juce::TextButton> button;
+    std::unique_ptr<juce::Button> button;
+    std::unique_ptr<juce::ComboBox> combo;
     std::unique_ptr<XYPad> xy;
     std::unique_ptr<juce::Label> captionLabel;
+    juce::Image picture;
     std::unique_ptr<juce::SliderParameterAttachment> sliderAttachment;
     std::unique_ptr<juce::ButtonParameterAttachment> buttonAttachment;
+    std::unique_ptr<juce::ParameterAttachment> valueAttachment;
 };
 
 //==============================================================================
@@ -403,7 +664,8 @@ public:
     }
 
     std::function<void()> onSelectionChanged;
-    bool snap = true;
+    bool snap = true, showGrid = true;
+    int grid = 8;
 
     void refresh()
     {
@@ -433,6 +695,15 @@ public:
         }
 
         views = std::move (ordered);   // anything left in the old list is destroyed here
+
+        background = layout.background;
+        backgroundFit = layout.backgroundFit;
+
+        if (layout.backgroundImage != backgroundData)
+        {
+            backgroundData = layout.backgroundImage;
+            backgroundPicture = decodePicture (backgroundData);
+        }
 
         for (auto& v : views)
             v->toFront (false);        // z order follows the model
@@ -504,7 +775,12 @@ public:
     void deleteSelection()
     {
         const auto doomed = getSelection();
+
+        if (doomed.empty())
+            return;
+
         selection.clear();
+        proc.rememberPanel();
 
         for (int id : doomed)
             proc.removeWidget (id);
@@ -516,7 +792,12 @@ public:
     void duplicateSelection()
     {
         const auto source = getSelection();
+
+        if (source.empty())
+            return;
+
         selection.clear();
+        proc.rememberPanel();
 
         for (int id : source)
             if (const int copy = proc.duplicateWidget (id); copy != 0)
@@ -526,19 +807,273 @@ public:
         changed();
     }
 
-    void paint (juce::Graphics& g) override
+    // The clipboard holds panel XML, so controls can be pasted into another
+    // preset or instance.
+    void copySelection()
     {
-        theme::panel (g, getLocalBounds());
+        PanelLayout copied;
 
-        if (editing)
+        for (const auto& w : proc.getPanel().widgets)
+            if (isSelected (w.id))
+                copied.widgets.push_back (w);
+
+        if (copied.widgets.empty())
+            return;
+
+        juce::XmlElement holder ("UltrapatcherPanel");
+        panelToXml (copied, holder);
+        juce::SystemClipboard::copyTextToClipboard (holder.toString());
+    }
+
+    void cutSelection()
+    {
+        copySelection();
+        deleteSelection();
+    }
+
+    void paste()
+    {
+        const auto xml = juce::parseXML (juce::SystemClipboard::getTextFromClipboard());
+
+        if (xml == nullptr || ! xml->hasTagName ("UltrapatcherPanel"))
+            return;
+
+        const auto pasted = panelFromXml (xml->getChildByName ("PANEL"));
+
+        if (pasted.widgets.empty())
+            return;
+
+        const auto existing = proc.getPanel().widgets;
+        auto taken = [&existing] (juce::Point<int> position)
         {
-            g.setColour (theme::pal().text.withAlpha (0.3f));
+            return std::any_of (existing.begin(), existing.end(),
+                                [position] (const PanelWidget& w) { return w.bounds.getPosition() == position; });
+        };
 
-            for (int x = kGrid * 4; x < getWidth(); x += kGrid * 4)
-                for (int y = kGrid * 4; y < getHeight(); y += kGrid * 4)
-                    g.fillRect (x, y, 1, 1);
+        int offset = 0;
+
+        while (offset < 160 && taken (pasted.widgets.front().bounds.getPosition().translated (offset, offset)))
+            offset += 16;
+
+        selection.clear();
+        proc.rememberPanel();
+
+        for (auto w : pasted.widgets)
+        {
+            w.bounds = w.bounds.translated (offset, offset);
+            selection.insert (proc.addWidget (w));
         }
 
+        refresh();
+        changed();
+    }
+
+    void reorderSelection (bool toFront)
+    {
+        if (selection.empty())
+            return;
+
+        proc.rememberPanel();
+
+        // in their current stacking order, so they keep it among themselves
+        std::vector<int> ordered;
+
+        for (const auto& w : proc.getPanel().widgets)
+            if (isSelected (w.id))
+                ordered.push_back (w.id);
+
+        if (! toFront)
+            std::reverse (ordered.begin(), ordered.end());
+
+        for (int id : ordered)
+            proc.reorderWidget (id, toFront);
+
+        refresh();
+    }
+
+    enum class Arrange { left, centre, right, top, middle, bottom, spreadH, spreadV, sameWidth, sameHeight };
+
+    void arrange (Arrange how)
+    {
+        std::vector<std::pair<int, juce::Rectangle<int>>> items;
+        juce::Rectangle<int> all;
+        int widest = 0, tallest = 0;
+
+        for (int id : selection)
+            if (auto* v = findView (id))
+            {
+                items.emplace_back (id, v->getBounds());
+                all = all.isEmpty() ? v->getBounds() : all.getUnion (v->getBounds());
+                widest = juce::jmax (widest, v->getWidth());
+                tallest = juce::jmax (tallest, v->getHeight());
+            }
+
+        if (items.size() < 2)
+            return;
+
+        proc.rememberPanel();
+        const bool horizontal = how == Arrange::spreadH;
+
+        if (how == Arrange::spreadH || how == Arrange::spreadV)
+        {
+            std::sort (items.begin(), items.end(), [horizontal] (const auto& a, const auto& b)
+            {
+                return horizontal ? a.second.getX() < b.second.getX() : a.second.getY() < b.second.getY();
+            });
+
+            int used = 0;
+
+            for (auto& item : items)
+                used += horizontal ? item.second.getWidth() : item.second.getHeight();
+
+            const float gap = (float) ((horizontal ? all.getWidth() : all.getHeight()) - used) / (float) (items.size() - 1);
+            float at = (float) (horizontal ? all.getX() : all.getY());
+
+            for (auto& item : items)
+            {
+                auto b = item.second;
+
+                if (horizontal) b.setX (juce::roundToInt (at));
+                else            b.setY (juce::roundToInt (at));
+
+                at += (float) (horizontal ? b.getWidth() : b.getHeight()) + gap;
+                applyBounds (item.first, b);
+            }
+        }
+        else
+        {
+            for (auto& item : items)
+            {
+                auto b = item.second;
+
+                switch (how)
+                {
+                    case Arrange::left:       b.setX (all.getX()); break;
+                    case Arrange::centre:     b.setX (all.getCentreX() - b.getWidth() / 2); break;
+                    case Arrange::right:      b.setX (all.getRight() - b.getWidth()); break;
+                    case Arrange::top:        b.setY (all.getY()); break;
+                    case Arrange::middle:     b.setY (all.getCentreY() - b.getHeight() / 2); break;
+                    case Arrange::bottom:     b.setY (all.getBottom() - b.getHeight()); break;
+                    case Arrange::sameWidth:  b.setWidth (widest); break;
+                    case Arrange::sameHeight: b.setHeight (tallest); break;
+                    case Arrange::spreadH:
+                    case Arrange::spreadV:    break;
+                }
+
+                applyBounds (item.first, b);
+            }
+        }
+
+        changed();
+    }
+
+    juce::PopupMenu arrangeMenu()
+    {
+        juce::PopupMenu menu;
+        juce::Component::SafePointer<PanelContent> safe (this);
+        const bool several = selection.size() > 1;
+
+        auto add = [&] (const char* name, Arrange how, bool enabled)
+        {
+            menu.addItem (name, enabled, false, [safe, how] { if (safe != nullptr) safe->arrange (how); });
+        };
+
+        add ("Align left", Arrange::left, several);
+        add ("Align centres", Arrange::centre, several);
+        add ("Align right", Arrange::right, several);
+        add ("Align tops", Arrange::top, several);
+        add ("Align middles", Arrange::middle, several);
+        add ("Align bottoms", Arrange::bottom, several);
+        menu.addSeparator();
+        add ("Space evenly across", Arrange::spreadH, selection.size() > 2);
+        add ("Space evenly down", Arrange::spreadV, selection.size() > 2);
+        add ("Same width", Arrange::sameWidth, several);
+        add ("Same height", Arrange::sameHeight, several);
+        menu.addSeparator();
+        menu.addItem ("Bring to front", ! selection.empty(), false, [safe] { if (safe != nullptr) safe->reorderSelection (true); });
+        menu.addItem ("Send to back", ! selection.empty(), false, [safe] { if (safe != nullptr) safe->reorderSelection (false); });
+        return menu;
+    }
+
+    void addWidgetOfType (WidgetType type, juce::Point<int> position)
+    {
+        PanelWidget w;
+        w.type = type;
+        const auto size = defaultWidgetSize (type);
+        w.bounds = { position.x, position.y, size.x, size.y };
+
+        if (type == WidgetType::label)
+            w.caption = "Label";
+
+        if (type == WidgetType::dropdown)
+            w.items = "One, Two, Three";
+
+        proc.rememberPanel();
+        const int id = proc.addWidget (w);
+        refresh();
+        selectOnly (id);
+    }
+
+    juce::PopupMenu addMenu (juce::Point<int> position)
+    {
+        juce::PopupMenu menu;
+        juce::Component::SafePointer<PanelContent> safe (this);
+
+        for (auto type : kWidgetTypes)
+            menu.addItem (widgetTypeLabel (type), [safe, type, position]
+            {
+                if (safe != nullptr)
+                    safe->addWidgetOfType (type, position);
+            });
+
+        return menu;
+    }
+
+    void showContextMenu (juce::Point<int> position)
+    {
+        juce::PopupMenu menu;
+        juce::Component::SafePointer<PanelContent> safe (this);
+        const bool any = ! selection.empty();
+
+        auto add = [&] (const char* name, bool enabled, void (PanelContent::*action)())
+        {
+            menu.addItem (name, enabled, false, [safe, action] { if (safe != nullptr) (safe.getComponent()->*action)(); });
+        };
+
+        menu.addSubMenu ("Add control", addMenu (position));
+        menu.addSeparator();
+        add ("Cut", any, &PanelContent::cutSelection);
+        add ("Copy", any, &PanelContent::copySelection);
+        add ("Paste", true, &PanelContent::paste);
+        add ("Duplicate", any, &PanelContent::duplicateSelection);
+        add ("Delete", any, &PanelContent::deleteSelection);
+        menu.addSeparator();
+        menu.addSubMenu ("Arrange", arrangeMenu(), any);
+        menu.showMenuAsync (juce::PopupMenu::Options());
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& p = theme::pal();
+        const auto behind = background != 0 ? juce::Colour (background) : p.face;
+        g.setColour (behind);
+        g.fillRect (getLocalBounds());
+
+        if (backgroundPicture.isValid())
+            drawPicture (g, backgroundPicture, getLocalBounds(), backgroundFit);
+
+        classic::bevel (g, getLocalBounds(), false);
+
+        if (editing && showGrid)
+        {
+            // dots on every grid line, thinned out when the grid is fine
+            const int step = grid < 16 ? grid * 4 : grid;
+            g.setColour (theme::blackOrWhiteOn (behind).withAlpha (0.35f));
+
+            for (int x = step; x < getWidth(); x += step)
+                for (int y = step; y < getHeight(); y += step)
+                    g.fillRect (x, y, 1, 1);
+        }
     }
 
     void paintOverChildren (juce::Graphics& g) override
@@ -594,6 +1129,23 @@ public:
             grabKeyboardFocus();
 
         const auto p = e.getPosition();
+
+        if (e.mods.isPopupMenu())
+        {
+            if (auto* v = hitWidget (p))
+            {
+                if (! isSelected (v->getWidget().id))
+                    selectOnly (v->getWidget().id);
+            }
+            else
+            {
+                selectOnly (0);
+            }
+
+            showContextMenu (p);
+            return;
+        }
+
         const bool additive = e.mods.isShiftDown() || e.mods.isCommandDown() || e.mods.isCtrlDown();
         moved = false;
 
@@ -678,6 +1230,9 @@ public:
         if (mode == Mode::none || (! moved && p.getDistanceFrom (mouseStart) < 3))
             return;
 
+        if (! moved)
+            proc.rememberPanel();   // one undo step for the whole drag
+
         moved = true;
         auto delta = p - mouseStart;
 
@@ -689,8 +1244,8 @@ public:
 
             if (snap)
             {
-                w = juce::jmax (kGrid * 2, (w + kGrid / 2) / kGrid * kGrid);
-                h = juce::jmax (kGrid * 2, (h + kGrid / 2) / kGrid * kGrid);
+                w = juce::jmax (16, (w + grid / 2) / grid * grid);
+                h = juce::jmax (16, (h + grid / 2) / grid * grid);
             }
 
             applyBounds (active, { b.getX(), b.getY(), juce::jmin (w, designW - b.getX()), juce::jmin (h, designH - b.getY()) });
@@ -702,7 +1257,7 @@ public:
         {
             const auto origin = startBounds[active].getPosition();
             const auto target = origin + delta;
-            delta = juce::Point<int> ((target.x + kGrid / 2) / kGrid * kGrid, (target.y + kGrid / 2) / kGrid * kGrid) - origin;
+            delta = juce::Point<int> ((target.x + grid / 2) / grid * grid, (target.y + grid / 2) / grid * grid) - origin;
         }
 
         int minX = 1 << 30, minY = 1 << 30, maxR = 0, maxB = 0;
@@ -757,6 +1312,18 @@ public:
 
         if (command && letter == 'A') { selectAll(); return true; }
         if (command && letter == 'D') { duplicateSelection(); return true; }
+        if (command && letter == 'C') { copySelection(); return true; }
+        if (command && letter == 'X') { cutSelection(); return true; }
+        if (command && letter == 'V') { paste(); return true; }
+        if (command && letter == 'Y') { proc.redoPanel(); return true; }
+
+        if (command && letter == 'Z')
+        {
+            if (key.getModifiers().isShiftDown()) proc.redoPanel();
+            else                                  proc.undoPanel();
+
+            return true;
+        }
 
         if (key == juce::KeyPress::escapeKey)
         {
@@ -764,14 +1331,17 @@ public:
             return true;
         }
 
-        const int step = key.getModifiers().isShiftDown() ? kGrid : 1;
+        const int step = key.getModifiers().isShiftDown() ? grid : 1;
         juce::Point<int> nudge;
 
-        if (key == juce::KeyPress::leftKey)       nudge = { -step, 0 };
-        else if (key == juce::KeyPress::rightKey) nudge = { step, 0 };
-        else if (key == juce::KeyPress::upKey)    nudge = { 0, -step };
-        else if (key == juce::KeyPress::downKey)  nudge = { 0, step };
+        if (key.isKeyCode (juce::KeyPress::leftKey))       nudge = { -step, 0 };
+        else if (key.isKeyCode (juce::KeyPress::rightKey)) nudge = { step, 0 };
+        else if (key.isKeyCode (juce::KeyPress::upKey))    nudge = { 0, -step };
+        else if (key.isKeyCode (juce::KeyPress::downKey))  nudge = { 0, step };
         else return false;
+
+        if (! selection.empty())
+            proc.rememberPanel ("nudge");
 
         for (int sel : selection)
             if (auto* v = findView (sel))
@@ -794,8 +1364,7 @@ public:
     void itemDragMove (const SourceDetails& details) override
     {
         auto* v = hitWidget (details.localPosition);
-        const int target = v != nullptr && widgetHasSource (v->getWidget().type) && v->getWidget().type != WidgetType::meter
-                               ? v->getWidget().id : 0;
+        const int target = v != nullptr && widgetIsInteractive (v->getWidget().type) ? v->getWidget().id : 0;
 
         if (target != dropTarget)
         {
@@ -822,6 +1391,9 @@ public:
 
         if (! ok)
             return;
+
+        if (target != 0 || hitWidget (details.localPosition) == nullptr)
+            proc.rememberPanel();
 
         if (target != 0)
         {
@@ -906,65 +1478,129 @@ private:
 
     int dropTarget = 0;
     bool dropActive = false;
+
+    juce::uint32 background = 0;
+    int backgroundFit = 0;
+    juce::String backgroundData;
+    juce::Image backgroundPicture;
 };
 
 //==============================================================================
-// Properties of the selected widget, or of the panel when nothing is selected.
+// Properties of the selected widget, of several at once (their shared looks),
+// or of the panel when nothing is selected.
 class PanelInspector : public juce::Component
 {
 public:
     PanelInspector (UltrapatcherProcessor& p, PanelContent& c) : proc (p), content (c)
     {
-        for (auto* l : { &title, &captionL, &sourceL, &source2L, &colourL, &xL, &yL, &wL, &hL })
+        addAndMakeVisible (title);
+        title.setFont (fontOf (14.0f, juce::Font::bold));
+
+        for (auto* row : { &captionRow, &sourceRow, &source2Row, &styleRow, &itemsRow, &pictureRow, &colourRow,
+                           &textColourRow, &textSizeRow, &valueRow, &positionRow, &sizeRow, &backgroundRow,
+                           &backgroundPictureRow, &backgroundFitRow })
         {
-            addAndMakeVisible (l);
-            l->setFont (fontOf (12.5f));
+            addChildComponent (row->label);
+            row->label.setFont (fontOf (12.5f));
+
+            for (auto* control : row->controls)
+                addChildComponent (control);
         }
 
-        title.setFont (fontOf (14.0f, juce::Font::bold));
-        captionL.setText ("Caption", juce::dontSendNotification);
-        sourceL.setText ("Source", juce::dontSendNotification);
-        source2L.setText ("Vertical source", juce::dontSendNotification);
-        colourL.setText ("Colour", juce::dontSendNotification);
-        xL.setText ("X", juce::dontSendNotification);
-        yL.setText ("Y", juce::dontSendNotification);
-        wL.setText ("W", juce::dontSendNotification);
-        hL.setText ("H", juce::dontSendNotification);
-
-        for (auto* c2 : std::initializer_list<juce::Component*> { &caption, &source, &source2, &colourBox, &xEdit, &yEdit, &wEdit, &hEdit,
-                                                                   &duplicateButton, &deleteButton, &frontButton, &backButton })
-            addAndMakeVisible (c2);
+        for (auto* b : { &duplicateButton, &deleteButton, &frontButton, &backButton })
+            addChildComponent (b);
 
         for (auto* t : { &xEdit, &yEdit, &wEdit, &hEdit })
         {
             t->setInputRestrictions (5, "0123456789");
-            t->onReturnKey = [this] { apply(); };
-            t->onFocusLost = [this] { apply(); };
+            t->onReturnKey = [this] { applyGeometry(); };
+            t->onFocusLost = [this] { applyGeometry(); };
         }
 
-        caption.onTextChange = [this] { apply(); };
-        source.onChange = [this] { apply(); };
-        source2.onChange = [this] { apply(); };
-        colourBox.onChange = [this] { apply(); };
+        caption.onTextChange = [this] { change ("caption", [this] (PanelWidget& w) { w.caption = caption.getText(); }); };
+        items.onTextChange   = [this] { change ("items", [this] (PanelWidget& w) { w.items = items.getText(); }); };
+        source.onChange = [this]
+        {
+            change ("source", [this] (PanelWidget& w)
+            {
+                w.slot = source.getSelectedId() <= 1 ? -1 : source.getSelectedId() - 2;
+            });
+        };
+        source2.onChange = [this]
+        {
+            change ("source2", [this] (PanelWidget& w)
+            {
+                w.slot2 = source2.getSelectedId() <= 1 ? -1 : source2.getSelectedId() - 2;
+            });
+        };
+        styleBox.onChange = [this]
+        {
+            if (styleBox.getSelectedId() > 0)
+                change ("style", [this] (PanelWidget& w) { w.style = styleBox.getSelectedId() - 1; });
+        };
+        textSizeBox.onChange = [this]
+        {
+            if (textSizeBox.getSelectedId() > 0)
+                change ("textSize", [this] (PanelWidget& w) { w.textSize = textSizeBox.getSelectedId() == 1 ? 0 : textSizeBox.getSelectedId(); });
+        };
+        valueToggle.onClick = [this] { change ("value", [this] (PanelWidget& w) { w.showValue = valueToggle.getToggleState(); }); };
+
+        setUpColourBox (colourBox, "Auto (follow the source)", [this] (juce::uint32 argb)
+        {
+            change ("colour", [argb] (PanelWidget& w) { w.colour = argb; });
+        });
+        setUpColourBox (textColourBox, "Auto (follow the theme)", [this] (juce::uint32 argb)
+        {
+            change ("textColour", [argb] (PanelWidget& w) { w.textColour = argb; });
+        });
+        setUpColourBox (backgroundBox, "Theme", [this] (juce::uint32 argb)
+        {
+            proc.rememberPanel ("background");
+            const auto layout = proc.getPanel();
+            proc.setPanelBackground (argb, layout.backgroundImage, layout.backgroundFit);
+            content.refresh();
+        });
+
+        textSizeBox.addItem ("Auto", 1);
+
+        for (int size : { 10, 12, 14, 18, 24, 32, 48 })
+            textSizeBox.addItem (juce::String (size), size);
+
+        backgroundFitBox.addItemList (pictureFitNames(), 1);
+        backgroundFitBox.onChange = [this]
+        {
+            const auto layout = proc.getPanel();
+            const int fit = backgroundFitBox.getSelectedId() - 1;
+
+            if (fit >= 0 && fit != layout.backgroundFit)
+            {
+                proc.rememberPanel();
+                proc.setPanelBackground (layout.background, layout.backgroundImage, fit);
+                content.refresh();
+            }
+        };
+
+        pictureButton.onClick = [this]
+        {
+            choosePicture ([this] (const juce::String& data)
+            {
+                change ("picture", [&data] (PanelWidget& w) { w.image = data; });
+            });
+        };
+        backgroundChoose.onClick = [this] { choosePicture ([this] (const juce::String& data) { setBackgroundPicture (data); }); };
+        backgroundClear.onClick = [this] { setBackgroundPicture ({}); };
 
         duplicateButton.onClick = [this] { content.duplicateSelection(); };
         deleteButton.onClick    = [this] { content.deleteSelection(); };
-        frontButton.onClick     = [this] { for (int id : content.getSelection()) proc.reorderWidget (id, true);  content.refresh(); };
-        backButton.onClick      = [this] { for (int id : content.getSelection()) proc.reorderWidget (id, false); content.refresh(); };
-
-        colourBox.addItem ("Auto (follow the source)", 1);
-
-        for (int i = 0; i < 10; ++i)
-            colourBox.addItem (kSwatchNames[i], 2 + i);
+        frontButton.onClick     = [this] { content.reorderSelection (true); };
+        backButton.onClick      = [this] { content.reorderSelection (false); };
 
         refresh();
     }
 
-    void lookAndFeelChanged() override
-    {
-        for (auto* t : { &caption, &xEdit, &yEdit, &wEdit, &hEdit })
-            theme::refreshEditor (*t);
-    }
+    std::function<void()> onHeightChanged;
+
+    int getPreferredHeight() const { return preferredHeight; }
 
     void refresh()
     {
@@ -975,15 +1611,17 @@ public:
         current = {};
         mode = selection.empty() ? Mode::panel : selection.size() == 1 ? Mode::single : Mode::multi;
 
-        if (mode == Mode::single)
-            for (const auto& w : layout.widgets)
-                if (w.id == selection.front())
-                    current = w;
+        for (const auto& w : layout.widgets)
+            if (! selection.empty() && w.id == selection.front())
+                current = w;
 
-        if (current.id == 0 && mode == Mode::single)
+        if (current.id == 0)
             mode = Mode::panel;
 
-        // sources: knobs by name, and modulators for a meter
+        const bool single = mode == Mode::single, panelMode = mode == Mode::panel;
+        const auto type = current.type;
+
+        // sources: knobs by name, and modulators for a control that only watches
         source.clear (juce::dontSendNotification);
         source2.clear (juce::dontSendNotification);
         source.addItem ("(none)", 1);
@@ -996,151 +1634,298 @@ public:
             source2.addItem (name, 2 + i);
         }
 
-        if (mode == Mode::single && current.type == WidgetType::meter)
+        if (single && widgetOnlyWatches (type))
             for (int m = 0; m < UltrapatcherProcessor::kMods; ++m)
                 source.addItem (proc.getSourceName (UltrapatcherProcessor::modSlot (m)), 2 + UltrapatcherProcessor::modSlot (m));
 
-        if (mode == Mode::single)
+        const auto styles = single ? widgetStyleNames (type) : juce::StringArray();
+        styleBox.clear (juce::dontSendNotification);
+        styleBox.addItemList (styles, 1);
+        styleRow.label.setText (type == WidgetType::label ? "Alignment" : type == WidgetType::image ? "Picture size" : "Style",
+                                juce::dontSendNotification);
+
+        if (panelMode)
         {
-            title.setText (widgetTypeLabel (current.type), juce::dontSendNotification);
-            caption.setText (current.caption, juce::dontSendNotification);
+            title.setText ("Panel", juce::dontSendNotification);
+            wEdit.setText (juce::String (layout.width), false);
+            hEdit.setText (juce::String (layout.height), false);
+            showColour (backgroundBox, layout.background);
+            backgroundFitBox.setSelectedId (layout.backgroundFit + 1, juce::dontSendNotification);
+            backgroundClear.setEnabled (layout.backgroundImage.isNotEmpty());
+        }
+        else
+        {
+            title.setText (single ? widgetTypeLabel (type) : juce::String ((int) selection.size()) + " controls selected",
+                           juce::dontSendNotification);
+            caption.setText (current.caption, false);
+
+            if (items.getText() != current.items)
+                items.setText (current.items, false);
+
             source.setSelectedId (current.slot < 0 ? 1 : 2 + current.slot, juce::dontSendNotification);
             source2.setSelectedId (current.slot2 < 0 ? 1 : 2 + current.slot2, juce::dontSendNotification);
+            styleBox.setSelectedId (juce::jmin (current.style, styles.size() - 1) + 1, juce::dontSendNotification);
+            showColour (colourBox, current.colour);
+            showColour (textColourBox, current.textColour);
+            textSizeBox.setSelectedId (current.textSize == 0 ? 1 : current.textSize, juce::dontSendNotification);
 
-            int colourId = 1;
-
-            for (int i = 0; i < 10; ++i)
-                if (current.colour == kSwatches[i].getARGB())
-                    colourId = 2 + i;
-
-            colourBox.setSelectedId (colourId, juce::dontSendNotification);
+            // a size from another preset that the list does not offer
+            if (current.textSize != 0 && textSizeBox.getSelectedId() == 0)
+                textSizeBox.setText (juce::String (current.textSize), juce::dontSendNotification);
+            valueToggle.setToggleState (current.showValue, juce::dontSendNotification);
             xEdit.setText (juce::String (current.bounds.getX()), false);
             yEdit.setText (juce::String (current.bounds.getY()), false);
             wEdit.setText (juce::String (current.bounds.getWidth()), false);
             hEdit.setText (juce::String (current.bounds.getHeight()), false);
         }
-        else if (mode == Mode::panel)
-        {
-            title.setText ("Panel", juce::dontSendNotification);
-            wEdit.setText (juce::String (layout.width), false);
-            hEdit.setText (juce::String (layout.height), false);
-        }
-        else
-        {
-            title.setText (juce::String ((int) selection.size()) + " widgets selected", juce::dontSendNotification);
-        }
 
-        const bool single = mode == Mode::single;
-        const bool hasSource = single && widgetHasSource (current.type);
+        const bool picture = single && type == WidgetType::image;
+        captionRow.setVisible (single && ! picture);
+        sourceRow.setVisible (single && widgetHasSource (type));
+        source2Row.setVisible (single && type == WidgetType::xy);
+        styleRow.setVisible (! styles.isEmpty());
+        itemsRow.setVisible (single && type == WidgetType::dropdown);
+        pictureRow.setVisible (picture);
+        colourRow.setVisible (! panelMode && ! picture);
+        textColourRow.setVisible (! panelMode && ! picture);
+        textSizeRow.setVisible (! panelMode && ! picture);
+        valueRow.setVisible (single && (type == WidgetType::knob || type == WidgetType::sliderV || type == WidgetType::sliderH));
+        positionRow.setVisible (single);
+        sizeRow.setVisible (single || panelMode);
+        backgroundRow.setVisible (panelMode);
+        backgroundPictureRow.setVisible (panelMode);
+        backgroundFitRow.setVisible (panelMode);
 
-        captionL.setVisible (single);    caption.setVisible (single);
-        sourceL.setVisible (hasSource);  source.setVisible (hasSource);
-        source2L.setVisible (single && current.type == WidgetType::xy);
-        source2.setVisible (single && current.type == WidgetType::xy);
-        colourL.setVisible (single);     colourBox.setVisible (single);
-        xL.setVisible (single);          xEdit.setVisible (single);
-        yL.setVisible (single);          yEdit.setVisible (single);
-        wL.setVisible (single || mode == Mode::panel);  wEdit.setVisible (single || mode == Mode::panel);
-        hL.setVisible (single || mode == Mode::panel);  hEdit.setVisible (single || mode == Mode::panel);
-        duplicateButton.setVisible (mode != Mode::panel);  deleteButton.setVisible (mode != Mode::panel);
-        frontButton.setVisible (mode != Mode::panel);      backButton.setVisible (mode != Mode::panel);
+        for (auto* b : { &duplicateButton, &deleteButton, &frontButton, &backButton })
+            b->setVisible (! panelMode);
+
+        const int before = preferredHeight;
         resized();
+
+        if (preferredHeight != before && onHeightChanged)
+            onHeightChanged();
+    }
+
+    void lookAndFeelChanged() override
+    {
+        for (auto* t : { &caption, &items, &xEdit, &yEdit, &wEdit, &hEdit })
+            theme::refreshEditor (*t);
     }
 
     void paint (juce::Graphics& g) override { theme::panel (g, getLocalBounds()); }
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced (10);
+        auto area = getLocalBounds().reduced (10).withHeight (2000);
         title.setBounds (area.removeFromTop (24));
         area.removeFromTop (6);
 
-        auto row = [&] (juce::Label& l, juce::Component& c)
+        for (auto* row : { &captionRow, &sourceRow, &source2Row, &styleRow, &itemsRow, &pictureRow, &colourRow,
+                           &textColourRow, &textSizeRow, &valueRow, &positionRow, &sizeRow, &backgroundRow,
+                           &backgroundPictureRow, &backgroundFitRow })
         {
-            if (! l.isVisible())
-                return;
+            if (! row->visible)
+                continue;
 
-            l.setBounds (area.removeFromTop (18));
-            c.setBounds (area.removeFromTop (26));
+            row->label.setBounds (area.removeFromTop (18));
+            auto line = area.removeFromTop (26);
+            const int count = (int) row->controls.size();
+            const int width = (line.getWidth() - (count - 1) * 6) / count;
+
+            for (auto* control : row->controls)
+            {
+                control->setBounds (line.removeFromLeft (width));
+                line.removeFromLeft (6);
+            }
+
             area.removeFromTop (6);
-        };
-
-        row (captionL, caption);
-        row (sourceL, source);
-        row (source2L, source2);
-        row (colourL, colourBox);
-
-        if (xL.isVisible())
-        {
-            auto r1 = area.removeFromTop (18);
-            xL.setBounds (r1.removeFromLeft (r1.getWidth() / 2));
-            yL.setBounds (r1);
-            auto r2 = area.removeFromTop (26);
-            xEdit.setBounds (r2.removeFromLeft (r2.getWidth() / 2 - 3));
-            r2.removeFromLeft (6);
-            yEdit.setBounds (r2);
-            area.removeFromTop (6);
-        }
-
-        if (wL.isVisible())
-        {
-            auto r1 = area.removeFromTop (18);
-            wL.setBounds (r1.removeFromLeft (r1.getWidth() / 2));
-            hL.setBounds (r1);
-            auto r2 = area.removeFromTop (26);
-            wEdit.setBounds (r2.removeFromLeft (r2.getWidth() / 2 - 3));
-            r2.removeFromLeft (6);
-            hEdit.setBounds (r2);
-            area.removeFromTop (10);
         }
 
         if (duplicateButton.isVisible())
         {
-            auto r1 = area.removeFromTop (28);
-            duplicateButton.setBounds (r1.removeFromLeft (r1.getWidth() / 2 - 3));
-            r1.removeFromLeft (6);
-            deleteButton.setBounds (r1);
-            area.removeFromTop (6);
-            auto r2 = area.removeFromTop (28);
-            frontButton.setBounds (r2.removeFromLeft (r2.getWidth() / 2 - 3));
-            r2.removeFromLeft (6);
-            backButton.setBounds (r2);
+            area.removeFromTop (4);
+
+            for (auto pair : { std::make_pair (&duplicateButton, &deleteButton), std::make_pair (&frontButton, &backButton) })
+            {
+                auto line = area.removeFromTop (28);
+                pair.first->setBounds (line.removeFromLeft (line.getWidth() / 2 - 3));
+                line.removeFromLeft (6);
+                pair.second->setBounds (line);
+                area.removeFromTop (6);
+            }
         }
+
+        preferredHeight = area.getY() + 6;
     }
 
 private:
     enum class Mode { panel, single, multi };
 
-    void apply()
+    // A caption above one or two controls.
+    struct Row
+    {
+        Row (const char* text, std::initializer_list<juce::Component*> c) : controls (c)
+        {
+            label.setText (text, juce::dontSendNotification);
+        }
+
+        void setVisible (bool shouldShow)
+        {
+            visible = shouldShow;
+            label.setVisible (shouldShow);
+
+            for (auto* control : controls)
+                control->setVisible (shouldShow);
+        }
+
+        juce::Label label;
+        std::vector<juce::Component*> controls;
+        bool visible = false;
+    };
+
+    static constexpr int kCustomId = 100, kPickId = 101;
+
+    // Auto, the named swatches, or any colour from the picker.
+    void setUpColourBox (juce::ComboBox& box, const juce::String& autoName, std::function<void (juce::uint32)> apply)
+    {
+        box.addItem (autoName, 1);
+
+        for (int i = 0; i < 10; ++i)
+            box.addItem (kSwatchNames[i], 2 + i);
+
+        box.addItem ("Custom", kCustomId);
+        box.setItemEnabled (kCustomId, false);
+        box.addItem ("Pick a colour...", kPickId);
+
+        box.onChange = [this, &box, apply]
+        {
+            if (refreshing)
+                return;
+
+            const int id = box.getSelectedId();
+
+            if (id == 1)
+            {
+                apply (0);
+            }
+            else if (id >= 2 && id < 12)
+            {
+                apply (kSwatches[id - 2].getARGB());
+            }
+            else if (id == kPickId)
+            {
+                juce::Component::SafePointer<PanelInspector> safe (this);
+                theme::pickColour (box, juce::Colour (0xff4c8dff), [safe, apply] (juce::Colour c)
+                {
+                    if (safe != nullptr)
+                        apply (c.getARGB());
+                });
+            }
+        };
+    }
+
+    void showColour (juce::ComboBox& box, juce::uint32 argb)
+    {
+        int id = argb == 0 ? 1 : kCustomId;
+
+        for (int i = 0; i < 10; ++i)
+            if (argb == kSwatches[i].getARGB())
+                id = 2 + i;
+
+        box.changeItemText (kCustomId, id == kCustomId ? "Custom #" + juce::Colour (argb).toDisplayString (false)
+                                                       : juce::String ("Custom"));
+        box.setSelectedId (id, juce::dontSendNotification);
+    }
+
+    // Applies one change to every selected control.
+    template <typename Change>
+    void change (const juce::String& what, Change&& apply)
+    {
+        if (refreshing || mode == Mode::panel)
+            return;
+
+        std::vector<PanelWidget> changed;
+
+        for (const auto& original : proc.getPanel().widgets)
+        {
+            if (! content.isSelected (original.id))
+                continue;
+
+            auto w = original;
+            apply (w);
+
+            // an interactive control can only be bound to a knob, never a modulator
+            if (widgetIsInteractive (w.type) && w.slot >= UltrapatcherProcessor::kPoolSize)
+                w.slot = -1;
+
+            if (w != original)
+                changed.push_back (w);
+        }
+
+        if (changed.empty())
+            return;
+
+        proc.rememberPanel (what + juce::String (changed.front().id));
+
+        for (const auto& w : changed)
+            proc.updateWidget (w);
+
+        content.refresh();
+    }
+
+    void applyGeometry()
     {
         if (refreshing)
             return;
 
         if (mode == Mode::panel)
         {
-            proc.setPanelSize (wEdit.getText().getIntValue(), hEdit.getText().getIntValue());
-            content.refresh();
+            const auto layout = proc.getPanel();
+            const int w = wEdit.getText().getIntValue(), h = hEdit.getText().getIntValue();
+
+            if (w != layout.width || h != layout.height)
+            {
+                proc.rememberPanel();
+                proc.setPanelSize (w, h);
+                content.refresh();
+            }
+
             return;
         }
 
-        if (mode != Mode::single)
-            return;
+        if (mode == Mode::single)
+            change ("geometry", [this] (PanelWidget& w)
+            {
+                w.bounds = { xEdit.getText().getIntValue(), yEdit.getText().getIntValue(),
+                             juce::jmax (16, wEdit.getText().getIntValue()), juce::jmax (16, hEdit.getText().getIntValue()) };
+            });
+    }
 
-        auto w = current;
-        w.caption = caption.getText();
-        w.slot = source.getSelectedId() <= 1 ? -1 : source.getSelectedId() - 2;
-        w.slot2 = source2.getSelectedId() <= 1 ? -1 : source2.getSelectedId() - 2;
-        w.colour = colourBox.getSelectedId() <= 1 ? 0 : kSwatches[colourBox.getSelectedId() - 2].getARGB();
-        w.bounds = { xEdit.getText().getIntValue(), yEdit.getText().getIntValue(),
-                     juce::jmax (16, wEdit.getText().getIntValue()), juce::jmax (16, hEdit.getText().getIntValue()) };
-
-        // an interactive control can only be bound to a knob, never a modulator
-        if (widgetIsInteractive (w.type) && w.slot >= UltrapatcherProcessor::kPoolSize)
-            w.slot = -1;
-
-        proc.updateWidget (w);
-        current = w;
+    void setBackgroundPicture (const juce::String& data)
+    {
+        const auto layout = proc.getPanel();
+        proc.rememberPanel();
+        proc.setPanelBackground (layout.background, data, layout.backgroundFit);
         content.refresh();
+        refresh();
+    }
+
+    void choosePicture (std::function<void (const juce::String&)> done)
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Choose a picture", juce::File(), "*.png;*.jpg;*.jpeg;*.gif");
+        juce::Component::SafePointer<PanelInspector> safe (this);
+
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [safe, done] (const juce::FileChooser& fc)
+                              {
+                                  if (safe == nullptr || ! fc.getResult().existsAsFile())
+                                      return;
+
+                                  const auto data = encodePicture (fc.getResult());
+
+                                  if (data.isNotEmpty())
+                                      done (data);
+                              });
     }
 
     UltrapatcherProcessor& proc;
@@ -1148,12 +1933,26 @@ private:
     PanelWidget current;
     Mode mode = Mode::panel;
     bool refreshing = false;
+    int preferredHeight = 0;
 
-    juce::Label title, captionL, sourceL, source2L, colourL, xL, yL, wL, hL;
-    juce::TextEditor caption, xEdit, yEdit, wEdit, hEdit;
-    juce::ComboBox source, source2, colourBox;
+    juce::Label title;
+    juce::TextEditor caption, items, xEdit, yEdit, wEdit, hEdit;
+    juce::ComboBox source, source2, styleBox, colourBox, textColourBox, textSizeBox, backgroundBox, backgroundFitBox;
+    juce::ToggleButton valueToggle { "Show value" };
+    juce::TextButton pictureButton { "Choose picture..." }, backgroundChoose { "Choose..." }, backgroundClear { "Remove" };
     juce::TextButton duplicateButton { "Duplicate" }, deleteButton { "Delete" },
                      frontButton { "To front" }, backButton { "To back" };
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    Row captionRow { "Caption", { &caption } }, sourceRow { "Source", { &source } },
+        source2Row { "Vertical source", { &source2 } }, styleRow { "Style", { &styleBox } },
+        itemsRow { "Choices (comma separated)", { &items } }, pictureRow { "Picture", { &pictureButton } },
+        colourRow { "Colour", { &colourBox } }, textColourRow { "Text colour", { &textColourBox } },
+        textSizeRow { "Text size", { &textSizeBox } }, valueRow { "Number box", { &valueToggle } },
+        positionRow { "Position (X, Y)", { &xEdit, &yEdit } }, sizeRow { "Size (W, H)", { &wEdit, &hEdit } },
+        backgroundRow { "Background colour", { &backgroundBox } },
+        backgroundPictureRow { "Background picture", { &backgroundChoose, &backgroundClear } },
+        backgroundFitRow { "Picture size", { &backgroundFitBox } };
 };
 
 //==============================================================================
@@ -1163,30 +1962,50 @@ PanelView::PanelView (UltrapatcherProcessor& p) : proc (p)
     inspector = std::make_unique<PanelInspector> (proc, *content);
 
     addAndMakeVisible (*content);
-    addAndMakeVisible (*inspector);
+    inspectorView.setViewedComponent (inspector.get(), false);
+    inspectorView.setScrollBarsShown (true, false);
+    addChildComponent (inspectorView);
+
     addAndMakeVisible (editButton);
-    addAndMakeVisible (snapButton);
     addAndMakeVisible (hint);
+
+    for (auto* b : { &addButton, &undoButton, &redoButton, &arrangeButton, &snapButton, &gridButton })
+        addChildComponent (b);
 
     editButton.setClickingTogglesState (false);
     editButton.onClick = [this] { setEditing (! editing); };
 
+    addButton.onClick = [this]
+    {
+        const int offset = ((int) proc.getPanel().widgets.size() % 8) * 24;
+        content->addMenu ({ 32 + offset, 32 + offset })
+            .showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addButton));
+    };
+    arrangeButton.onClick = [this]
+    {
+        content->arrangeMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&arrangeButton));
+    };
+    undoButton.onClick = [this] { proc.undoPanel(); };
+    redoButton.onClick = [this] { proc.redoPanel(); };
+
     snapButton.setClickingTogglesState (true);
-    snapButton.setToggleState (true, juce::dontSendNotification);
-    snapButton.onClick = [this] { content->snap = snapButton.getToggleState(); };
+    snapButton.onClick = [this]
+    {
+        UiOptions::update (proc.getUiFile(), [this] (UiOptions& o) { o.snap = snapButton.getToggleState(); });
+        applyOptions();
+    };
+    gridButton.onClick = [this] { showGridMenu(); };
 
     hint.setFont (fontOf (12.5f));
     hint.setMinimumHorizontalScale (1.0f);
 
-    for (auto type : { WidgetType::knob, WidgetType::sliderV, WidgetType::sliderH, WidgetType::button,
-                       WidgetType::xy, WidgetType::label, WidgetType::box, WidgetType::meter })
+    content->onSelectionChanged = [this]
     {
-        auto* b = paletteButtons.add (new juce::TextButton (widgetTypeLabel (type)));
-        b->onClick = [this, type] { addWidgetOfType (type); };
-        addAndMakeVisible (b);
-    }
-
-    content->onSelectionChanged = [this] { inspector->refresh(); };
+        inspector->refresh();
+        updateUndoButtons();   // dragging and nudging send no change message
+    };
+    inspector->onHeightChanged = [this] { layoutInspector(); };
+    applyOptions();
     setEditing (false);
     lookAndFeelChanged();
 }
@@ -1198,20 +2017,59 @@ void PanelView::lookAndFeelChanged()
     hint.setColour (juce::Label::textColourId, theme::muted());
 }
 
+void PanelView::applyOptions()
+{
+    const auto options = UiOptions::load (proc.getUiFile());
+    content->snap = options.snap;
+    content->showGrid = options.showGrid;
+    content->grid = options.grid;
+    snapButton.setToggleState (options.snap, juce::dontSendNotification);
+    content->repaint();
+}
+
+void PanelView::showGridMenu()
+{
+    juce::PopupMenu menu;
+    juce::Component::SafePointer<PanelView> safe (this);
+    const auto options = UiOptions::load (proc.getUiFile());
+
+    for (int size : { 4, 8, 16, 32 })
+        menu.addItem (juce::String (size) + " px", true, options.grid == size, [safe, size]
+        {
+            if (safe != nullptr)
+            {
+                UiOptions::update (safe->proc.getUiFile(), [size] (UiOptions& o) { o.grid = size; });
+                safe->applyOptions();
+            }
+        });
+
+    menu.addSeparator();
+    menu.addItem ("Show grid dots", true, options.showGrid, [safe]
+    {
+        if (safe != nullptr)
+        {
+            UiOptions::update (safe->proc.getUiFile(), [] (UiOptions& o) { o.showGrid = ! o.showGrid; });
+            safe->applyOptions();
+        }
+    });
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&gridButton));
+}
+
 void PanelView::setEditing (bool shouldEdit)
 {
     editing = shouldEdit;
     content->setEditing (editing);
-    inspector->setVisible (editing);
-    snapButton.setVisible (editing);
+    inspectorView.setVisible (editing);
 
-    for (auto* b : paletteButtons)
+    for (auto* b : { &addButton, &undoButton, &redoButton, &arrangeButton, &snapButton, &gridButton })
         b->setVisible (editing);
 
     editButton.setToggleState (editing, juce::dontSendNotification);
-    hint.setText (editing ? "Drop a parameter from the Parameters list to make a knob for it."
+    hint.setText (editing ? "Right-click for more. Drop a parameter to make a knob."
                           : "Press Edit to design this panel.", juce::dontSendNotification);
 
+    updateUndoButtons();
     inspector->refresh();
     resized();
 
@@ -1219,29 +2077,18 @@ void PanelView::setEditing (bool shouldEdit)
         onEditingChanged();
 }
 
+void PanelView::updateUndoButtons()
+{
+    undoButton.setEnabled (proc.canUndoPanel());
+    redoButton.setEnabled (proc.canRedoPanel());
+}
+
 void PanelView::refresh()
 {
     content->refresh();
     inspector->refresh();
+    updateUndoButtons();
     layoutContent();
-}
-
-void PanelView::addWidgetOfType (WidgetType type)
-{
-    const auto size = defaultWidgetSize (type);
-    const auto layout = proc.getPanel();
-    const int offset = ((int) layout.widgets.size() % 8) * 24;
-
-    PanelWidget w;
-    w.type = type;
-    w.bounds = { 32 + offset, 32 + offset, size.x, size.y };
-
-    if (type == WidgetType::label)
-        w.caption = "Label";
-
-    const int id = proc.addWidget (w);
-    content->refresh();
-    content->selectOnly (id);
 }
 
 void PanelView::paint (juce::Graphics& g)
@@ -1254,38 +2101,49 @@ void PanelView::resized()
     auto area = getLocalBounds().reduced (6);
     auto bar = area.removeFromTop (28);
 
-    editButton.setBounds (bar.removeFromLeft (64));
-    bar.removeFromLeft (8);
+    auto place = [&bar] (juce::Component& c, int width)
+    {
+        c.setBounds (bar.removeFromLeft (width));
+        bar.removeFromLeft (4);
+    };
+
+    place (editButton, 64);
 
     if (editing)
     {
-        snapButton.setBounds (bar.removeFromLeft (56));
-        bar.removeFromLeft (8);
-
-        const int w = juce::jmax (52, juce::jmin (112, (bar.getWidth() - 7 * 4) / 8));
-
-        for (auto* b : paletteButtons)
-        {
-            b->setBounds (bar.removeFromLeft (w));
-            bar.removeFromLeft (4);
-        }
-    }
-    else
-    {
-        hint.setBounds (bar);
+        bar.removeFromLeft (6);
+        place (addButton, 96);
+        place (undoButton, 52);
+        place (redoButton, 52);
+        place (arrangeButton, 72);
+        place (snapButton, 52);
+        place (gridButton, 52);
     }
 
+    bar.removeFromLeft (6);
+    hint.setBounds (bar);
     area.removeFromTop (6);
 
     if (editing)
     {
-        inspector->setBounds (area.removeFromRight (250));
+        inspectorView.setBounds (area.removeFromRight (252));
         area.removeFromRight (8);
-        hint.setBounds (bar);
+        layoutInspector();
     }
 
     contentArea = area;
     layoutContent();
+}
+
+// The inspector scrolls when its rows do not fit.
+void PanelView::layoutInspector()
+{
+    const int width = inspectorView.getWidth();
+    const int height = inspectorView.getHeight();
+    inspector->setSize (width, juce::jmax (height, inspector->getPreferredHeight()));
+
+    if (inspector->getPreferredHeight() > height)
+        inspector->setSize (width - inspectorView.getScrollBarThickness(), inspector->getPreferredHeight());
 }
 
 // The panel keeps its design size and is scaled to fit what room there is.

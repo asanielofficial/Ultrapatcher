@@ -213,16 +213,41 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
-// The Themes page: Classic Look's picker, applied with the button below it.
+// The Themes page: Classic Look's picker, a custom colour, and theme files,
+// applied with the Apply button.
 class ThemesPage : public juce::Component
 {
 public:
-    explicit ThemesPage (UltrapatcherProcessor& p)
-        : proc (p), edited (sharedTheme->get()), picker (edited, { "Reverb", "Delay", "Compressor" })
+    explicit ThemesPage (UltrapatcherProcessor& p) : proc (p), edited (sharedTheme->get())
     {
-        addAndMakeVisible (picker);
-        addAndMakeVisible (applyButton);
+        for (auto* b : { &colourButton, &loadButton, &folderButton, &applyButton })
+            addAndMakeVisible (b);
+
         applyButton.onClick = [this] { sharedTheme->set (edited, proc.getThemeFile()); };
+        colourButton.onClick = [this]
+        {
+            const auto current = sharedTheme->getCustomColour();
+            juce::Component::SafePointer<ThemesPage> safe (this);
+
+            theme::pickColour (colourButton, current != juce::Colour() ? current : juce::Colour (0xff4c8dff),
+                               [safe] (juce::Colour c)
+                               {
+                                   if (safe == nullptr)
+                                       return;
+
+                                   safe->sharedTheme->setCustomColour (c);
+                                   safe->edited.colour = "custom";
+                                   safe->makePicker();
+                               });
+        };
+        loadButton.onClick = [this] { chooseThemeFile(); };
+        folderButton.onClick = [this]
+        {
+            proc.getThemeFolder().createDirectory();
+            proc.getThemeFolder().revealToUser();
+        };
+
+        makePicker();
     }
 
     void paint (juce::Graphics& g) override { g.fillAll (theme::pal().face); }
@@ -230,16 +255,210 @@ public:
     void resized() override
     {
         auto area = getLocalBounds();
-        picker.setBounds (area.removeFromTop (picker.getPreferredHeight()));
+        picker->setBounds (area.removeFromTop (picker->getPreferredHeight()));
+
+        auto row = area.removeFromTop (28).reduced (12, 0);
+        colourButton.setBounds (row.removeFromLeft (130)); row.removeFromLeft (6);
+        loadButton.setBounds (row.removeFromLeft (130));   row.removeFromLeft (6);
+        folderButton.setBounds (row.removeFromLeft (110));
+
+        area.removeFromTop (8);
         applyButton.setBounds (area.removeFromTop (28).reduced (12, 0).removeFromRight (90));
     }
 
 private:
+    // rebuilt when the lists of themes or colours change
+    void makePicker()
+    {
+        picker = std::make_unique<classic::ThemeTab> (edited, juce::StringArray { "Reverb", "Delay", "Compressor" });
+        addAndMakeVisible (*picker);
+        resized();
+    }
+
+    // Whether one theme file defines everything another does, which makes it a
+    // newer version of that file.
+    static bool themeIdsCover (const juce::File& newer, const juce::File& older)
+    {
+        auto ids = [] (const juce::File& file)
+        {
+            juce::StringArray found;
+            const auto root = juce::JSON::parse (file);
+
+            for (const auto* list : { "themes", "colours" })
+                if (const auto* entries = root[list].getArray())
+                    for (const auto& entry : *entries)
+                        found.add (juce::String (list) + "/" + entry["id"].toString());
+
+            return found;
+        };
+
+        const auto offered = ids (newer);
+
+        for (const auto& id : ids (older))
+            if (! offered.contains (id))
+                return false;
+
+        return true;
+    }
+
+    void chooseThemeFile()
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Load a Classic Look theme file", juce::File(), "*.json");
+        juce::Component::SafePointer<ThemesPage> safe (this);
+
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [safe] (const juce::FileChooser& fc)
+                              {
+                                  const auto file = fc.getResult();
+
+                                  if (safe == nullptr || ! file.existsAsFile())
+                                      return;
+
+                                  auto result = classic::loadThemes (file);
+
+                                  if (result.wasOk())
+                                  {
+                                      const auto folder = safe->proc.getThemeFolder();
+                                      folder.createDirectory();
+
+                                      auto copy = folder.getChildFile (file.getFileNameWithoutExtension() + ".json");
+
+                                      // a different file that happens to share the name is kept
+                                      if (copy != file && copy.existsAsFile() && ! themeIdsCover (file, copy))
+                                          copy = copy.getNonexistentSibling();
+
+                                      if (copy != file && ! file.copyFileTo (copy))
+                                          result = juce::Result::fail ("The theme is loaded for now, but could not be saved to " + folder.getFullPathName());
+
+                                      safe->makePicker();
+                                  }
+
+                                  if (result.failed())
+                                      juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Theme file",
+                                                                              result.getErrorMessage(), "OK", safe.getComponent());
+                              });
+    }
+
     juce::SharedResourcePointer<theme::Shared> sharedTheme;
     UltrapatcherProcessor& proc;
     classic::ThemeChoice edited;
-    classic::ThemeTab picker;
-    juce::TextButton applyButton { "Apply" };
+    std::unique_ptr<classic::ThemeTab> picker;
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::TextButton colourButton { "Custom color..." }, loadButton { "Load theme file..." },
+                     folderButton { "Themes folder" }, applyButton { "Apply" };
+};
+
+// How the window is arranged and how it opens. Changes apply at once.
+class OptionsPage : public juce::Component
+{
+public:
+    explicit OptionsPage (UltrapatcherProcessor& p) : proc (p)
+    {
+        for (auto* h : { &viewHeading, &startHeading, &panelHeading })
+        {
+            h->setFont (classic::font (true));
+            addAndMakeVisible (h);
+        }
+
+        for (auto* l : { &zoomLabel, &viewLabel, &gridLabel })
+            addAndMakeVisible (l);
+
+        for (int percent : { 75, 90, 100, 110, 125, 150, 175, 200 })
+            zoomBox.addItem (juce::String (percent) + "%", percent);
+
+        viewBox.addItemList ({ "The view saved in the preset", "Patch or rack", "Front panel" }, 1);
+
+        for (int size : { 4, 8, 16, 32 })
+            gridBox.addItem (juce::String (size) + " px", size);
+
+        for (auto* c : std::initializer_list<juce::Component*> { &zoomBox, &viewBox, &gridBox, &showLeft, &showBottom,
+                                                                  &startParams, &startMods, &rememberSize, &snap, &showGrid })
+            addAndMakeVisible (c);
+
+        zoomBox.onChange = [this] { change ([this] (UiOptions& o) { o.zoom = zoomBox.getSelectedId(); }); };
+        viewBox.onChange = [this] { change ([this] (UiOptions& o) { o.startView = viewBox.getSelectedId() - 1; }); };
+        gridBox.onChange = [this] { change ([this] (UiOptions& o) { o.grid = gridBox.getSelectedId(); }); };
+
+        bind (showLeft,     &UiOptions::showLeft);
+        bind (showBottom,   &UiOptions::showBottom);
+        bind (startParams,  &UiOptions::startOnParameters);
+        bind (startMods,    &UiOptions::startOnModulators);
+        bind (rememberSize, &UiOptions::rememberSize);
+        bind (snap,         &UiOptions::snap);
+        bind (showGrid,     &UiOptions::showGrid);
+
+        show();
+    }
+
+    void visibilityChanged() override { show(); }   // the View menu may have changed things
+
+    void paint (juce::Graphics& g) override { g.fillAll (theme::pal().face); }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (14, 10);
+        auto line = [&area] { auto r = area.removeFromTop (24); area.removeFromTop (3); return r; };
+        auto pair = [&line] (juce::Component& label, juce::Component& box)
+        {
+            auto r = line();
+            label.setBounds (r.removeFromLeft (130));
+            box.setBounds (r.removeFromLeft (220));
+        };
+
+        viewHeading.setBounds (line());
+        pair (zoomLabel, zoomBox);
+        showLeft.setBounds (line());
+        showBottom.setBounds (line());
+        area.removeFromTop (8);
+
+        startHeading.setBounds (line());
+        pair (viewLabel, viewBox);
+        startParams.setBounds (line());
+        startMods.setBounds (line());
+        rememberSize.setBounds (line());
+        area.removeFromTop (8);
+
+        panelHeading.setBounds (line());
+        pair (gridLabel, gridBox);
+        snap.setBounds (line());
+        showGrid.setBounds (line());
+    }
+
+private:
+    void bind (juce::ToggleButton& button, bool UiOptions::* member)
+    {
+        button.onClick = [this, &button, member] { change ([&button, member] (UiOptions& o) { o.*member = button.getToggleState(); }); };
+        bound.emplace_back (&button, member);
+    }
+
+    template <typename Change>
+    void change (Change&& apply)
+    {
+        UiOptions::update (proc.getUiFile(), apply);
+        sharedTheme->optionsChanged.sendChangeMessage();
+    }
+
+    void show()
+    {
+        const auto o = UiOptions::load (proc.getUiFile());
+        zoomBox.setSelectedId (o.zoom, juce::dontSendNotification);
+        viewBox.setSelectedId (o.startView + 1, juce::dontSendNotification);
+        gridBox.setSelectedId (o.grid, juce::dontSendNotification);
+
+        for (auto& [button, member] : bound)
+            button->setToggleState (o.*member, juce::dontSendNotification);
+    }
+
+    juce::SharedResourcePointer<theme::Shared> sharedTheme;
+    UltrapatcherProcessor& proc;
+    juce::Label viewHeading { {}, "Window" }, startHeading { {}, "When the window opens" }, panelHeading { {}, "Panel editor" };
+    juce::Label zoomLabel { {}, "Zoom" }, viewLabel { {}, "Show" }, gridLabel { {}, "Grid size" };
+    juce::ComboBox zoomBox, viewBox, gridBox;
+    juce::ToggleButton showLeft { "Show the plugin and parameter list" }, showBottom { "Show the surface and modulators" },
+                       startParams { "Start on the Parameters list" }, startMods { "Start on Modulators" },
+                       rememberSize { "Remember the window size" }, snap { "Snap controls to the grid" },
+                       showGrid { "Show grid dots" };
+    std::vector<std::pair<juce::ToggleButton*, bool UiOptions::*>> bound;
 };
 
 class SettingsWindow : public juce::DocumentWindow
@@ -256,8 +475,9 @@ public:
         auto* tabs = new juce::TabbedComponent (juce::TabbedButtonBar::TabsAtTop);
         tabs->setTabBarDepth (26);
         tabs->addTab ("General", theme::pal().face, new SettingsComponent (p), true);
+        tabs->addTab ("Options", theme::pal().face, new OptionsPage (p), true);
         tabs->addTab ("Themes", theme::pal().face, new ThemesPage (p), true);
-        tabs->setSize (500, 476);
+        tabs->setSize (500, 540);
 
         // Sized before it goes on screen: added at zero size, a window with its
         // own caption bar can stay collapsed on some window managers.
@@ -290,17 +510,46 @@ static bool isVst3Path (const juce::String& path)
 }
 
 UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
-    : juce::AudioProcessorEditor (&p), proc (p), canvas (p), rackView (p), surface (p), paramBrowser (p), modPanel (p), panelView (p)
+    : proc (p), canvas (p), rackView (p), surface (p), paramBrowser (p), modPanel (p), panelView (p)
 {
-    sharedTheme->load (proc.getThemeFile());
+    sharedTheme->load (proc.getThemeFile(), proc.getThemeFolder());
+    options = UiOptions::load (proc.getUiFile());
 
     for (auto* c : std::initializer_list<juce::Component*> { &patcherButton, &rackButton, &panelButton, &panelView, &scanButton, &addButton,
                                                               &removeButton, &openButton, &bypassButton, &pinButton,
                                                               &nodeButton, &presetPrev, &presetNameButton, &presetNext,
                                                               &presetSave, &presetMenuButton, &settingsButton, &searchBox, &listBox, &statusLabel,
                                                               &canvas, &rackView, &surface, &modPanel, &paramBrowser,
-                                                              &pluginsTab, &paramsTab, &surfaceTab, &modsTab })
+                                                              &pluginsTab, &paramsTab, &surfaceTab, &modsTab,
+                                                              &viewButton, &leftSplitter, &bottomSplitter })
         addAndMakeVisible (c);
+
+    viewButton.onClick = [this] { showViewMenu(); };
+
+    leftSplitter.onStart = [this] { dragStartSize = options.leftWidth; };
+    leftSplitter.onDrag = [this] (int distance)
+    {
+        options.leftWidth = juce::jlimit (220, 480, dragStartSize + distance);
+        resized();
+        repaint();
+    };
+    leftSplitter.onEnd = [this]
+    {
+        const int width = options.leftWidth;
+        changeOptions ([width] (UiOptions& o) { o.leftWidth = width; });
+    };
+
+    bottomSplitter.onStart = [this] { dragStartSize = surface.getHeight(); };
+    bottomSplitter.onDrag = [this] (int distance)
+    {
+        options.bottomHeight = juce::jlimit (180, 420, dragStartSize - distance);
+        resized();
+    };
+    bottomSplitter.onEnd = [this]
+    {
+        const int height = options.bottomHeight;
+        changeOptions ([height] (UiOptions& o) { o.bottomHeight = height; });
+    };
 
     pluginsTab.onClick = [this] { showLeftTab (false); };
     paramsTab.onClick  = [this] { showLeftTab (true); };
@@ -363,14 +612,17 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
 
     proc.addChangeListener (this);
     proc.knownPlugins.addChangeListener (this);
+    sharedTheme->optionsChanged.addChangeListener (this);
 
-    setResizable (true, true);
-    setResizeLimits (1120, 580, 2200, 1400);
-    setSize (1240, 700);
+    setSize (options.width, options.height);
     startTimerHz (4);
+
+    if (options.startView != UiOptions::asSaved)
+        proc.setPanelViewActive (options.startView == UiOptions::panelView);
+
     showingPanel = proc.isPanelViewActive();
-    showLeftTab (false);
-    showBottomTab (false);
+    showLeftTab (options.startOnParameters);
+    showBottomTab (options.startOnModulators);
     refresh();
     sendLookAndFeelChange();   // lets every child pick up the theme's colours
 }
@@ -388,6 +640,7 @@ UltrapatcherEditor::~UltrapatcherEditor()
 {
     proc.removeChangeListener (this);
     proc.knownPlugins.removeChangeListener (this);
+    sharedTheme->optionsChanged.removeChangeListener (this);
     pluginWindows.clear();   // hosted editors must die before anything else
     settingsWindow.reset();
 }
@@ -422,16 +675,17 @@ void UltrapatcherEditor::resized()
     auto area = getLocalBounds().reduced (10);
 
     auto bar = area.removeFromTop (30);
-    settingsButton.setBounds (bar.removeFromRight (90));
-    patcherButton.setBounds (bar.removeFromLeft (80)); bar.removeFromLeft (4);
-    rackButton.setBounds    (bar.removeFromLeft (64)); bar.removeFromLeft (4);
-    panelButton.setBounds   (bar.removeFromLeft (64)); bar.removeFromLeft (18);
-    scanButton.setBounds   (bar.removeFromLeft (80));  bar.removeFromLeft (6);
-    addButton.setBounds    (bar.removeFromLeft (70));  bar.removeFromLeft (6);
-    removeButton.setBounds (bar.removeFromLeft (80));  bar.removeFromLeft (6);
-    openButton.setBounds   (bar.removeFromLeft (70));  bar.removeFromLeft (6);
-    bypassButton.setBounds (bar.removeFromLeft (80));  bar.removeFromLeft (6);
-    pinButton.setBounds    (bar.removeFromLeft (60));  bar.removeFromLeft (6);
+    settingsButton.setBounds (bar.removeFromRight (74)); bar.removeFromRight (4);
+    viewButton.setBounds     (bar.removeFromRight (50));
+    patcherButton.setBounds (bar.removeFromLeft (70)); bar.removeFromLeft (4);
+    rackButton.setBounds    (bar.removeFromLeft (52)); bar.removeFromLeft (4);
+    panelButton.setBounds   (bar.removeFromLeft (56)); bar.removeFromLeft (18);
+    scanButton.setBounds   (bar.removeFromLeft (60));  bar.removeFromLeft (6);
+    addButton.setBounds    (bar.removeFromLeft (50));  bar.removeFromLeft (6);
+    removeButton.setBounds (bar.removeFromLeft (70));  bar.removeFromLeft (6);
+    openButton.setBounds   (bar.removeFromLeft (56));  bar.removeFromLeft (6);
+    bypassButton.setBounds (bar.removeFromLeft (66));  bar.removeFromLeft (6);
+    pinButton.setBounds    (bar.removeFromLeft (44));  bar.removeFromLeft (6);
     nodeButton.setBounds   (bar.removeFromLeft (84));
 
     // The preset controls take whatever room is left between New node and Settings.
@@ -454,8 +708,10 @@ void UltrapatcherEditor::resized()
         return;
     }
 
-    auto left = area.removeFromLeft (290);
-    area.removeFromLeft (8);
+    auto left = area.removeFromLeft (options.showLeft ? options.leftWidth : 0);
+
+    if (options.showLeft)
+        leftSplitter.setBounds (area.removeFromLeft (8));
 
     auto tabs = left.removeFromTop (26);
     pluginsTab.setBounds (tabs.removeFromLeft (tabs.getWidth() / 2 - 2));
@@ -463,7 +719,10 @@ void UltrapatcherEditor::resized()
     paramsTab.setBounds (tabs);
     left.removeFromTop (8);
 
-    statusLabel.setBounds (left.removeFromBottom (44));
+    if (errorStrip)
+        statusLabel.setBounds (getLocalBounds().removeFromBottom (36).reduced (8, 0));
+    else
+        statusLabel.setBounds (left.removeFromBottom (44));
     left.removeFromBottom (6);
     paramBrowser.setBounds (left);
 
@@ -477,7 +736,9 @@ void UltrapatcherEditor::resized()
         return;
     }
 
-    auto bottomTabs = area.removeFromBottom (24 + 4 + 190);
+    // the canvas keeps at least 200 pixels however tall the bottom pane is set
+    const int bottom = options.showBottom ? juce::jlimit (180, juce::jmax (180, area.getHeight() - 236), options.bottomHeight) : 0;
+    auto bottomTabs = area.removeFromBottom (options.showBottom ? 24 + 4 + bottom : 0);
     auto tabRow = bottomTabs.removeFromTop (24);
     surfaceTab.setBounds (tabRow.removeFromLeft (96));
     tabRow.removeFromLeft (4);
@@ -486,7 +747,9 @@ void UltrapatcherEditor::resized()
     surface.setBounds (bottomTabs);
     modPanel.setBounds (bottomTabs);
 
-    area.removeFromBottom (8);
+    if (options.showBottom)
+        bottomSplitter.setBounds (area.removeFromBottom (8));
+
     canvas.setBounds (area);
     rackView.setBounds (area);
 }
@@ -590,6 +853,12 @@ void UltrapatcherEditor::backgroundClicked (const juce::MouseEvent& e)
 //==============================================================================
 void UltrapatcherEditor::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
+    if (source == &sharedTheme->optionsChanged)
+    {
+        applyOptions();
+        return;
+    }
+
     // A node is about to be removed: destroy its plugin window first.
     if (source == &proc && proc.isStructureChanging())
     {
@@ -771,6 +1040,17 @@ void UltrapatcherEditor::updateStatus()
     }
 
     statusLabel.setText (text, juce::dontSendNotification);
+
+    // with the list hidden, errors still need somewhere to show
+    const bool leftShown = listBox.isVisible() || paramBrowser.isVisible();
+    const bool strip = isError && ! leftShown;
+    statusLabel.setVisible (leftShown || strip);
+
+    if (strip != errorStrip)
+    {
+        errorStrip = strip;
+        resized();
+    }
     statusLabel.setColour (juce::Label::textColourId,
                            isError ? theme::readableOn (juce::Colours::orange, theme::pal().face, 4.5f)
                                    : theme::pal().text);
@@ -992,12 +1272,62 @@ void UltrapatcherEditor::showPanelView (bool show)
     panelView.refresh();
 }
 
+void UltrapatcherEditor::applyOptions()
+{
+    options = UiOptions::load (proc.getUiFile());
+    panelView.applyOptions();
+    updateVisibility();
+    resized();
+}
+
+// Saves a change and tells every open editor, this one included.
+void UltrapatcherEditor::changeOptions (std::function<void (UiOptions&)> change)
+{
+    UiOptions::update (proc.getUiFile(), change);
+    sharedTheme->optionsChanged.sendChangeMessage();
+}
+
+void UltrapatcherEditor::showViewMenu()
+{
+    juce::PopupMenu menu, zoomMenu;
+    juce::Component::SafePointer<UltrapatcherEditor> safe (this);
+
+    auto item = [safe] (juce::PopupMenu& m, const juce::String& name, bool ticked, std::function<void (UiOptions&)> change)
+    {
+        m.addItem (name, true, ticked, [safe, change]
+        {
+            if (safe != nullptr)
+                safe->changeOptions (change);
+        });
+    };
+
+    item (menu, "Plugin and parameter list", options.showLeft, [] (UiOptions& o) { o.showLeft = ! o.showLeft; });
+    item (menu, "Surface and modulators", options.showBottom, [] (UiOptions& o) { o.showBottom = ! o.showBottom; });
+
+    for (int percent : { 75, 90, 100, 110, 125, 150, 175, 200 })
+        item (zoomMenu, juce::String (percent) + "%", options.zoom == percent, [percent] (UiOptions& o) { o.zoom = percent; });
+
+    menu.addSubMenu ("Zoom", zoomMenu);
+    menu.addSeparator();
+    item (menu, "Reset layout", false, [] (UiOptions& o)
+    {
+        const UiOptions fresh;
+        o.zoom = fresh.zoom;
+        o.leftWidth = fresh.leftWidth;
+        o.bottomHeight = fresh.bottomHeight;
+        o.showLeft = o.showBottom = true;
+    });
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&viewButton));
+}
+
 void UltrapatcherEditor::updateVisibility()
 {
     const bool rack = proc.getMode() == RackMode::rack;
     const bool playing = showingPanel && ! panelView.isEditing();
-    const bool showLeft = ! playing;
+    const bool showLeft = ! playing && options.showLeft;
     const bool patchView = ! showingPanel;
+    const bool showBottom = patchView && options.showBottom;
 
     canvas.setVisible (patchView && ! rack);
     rackView.setVisible (patchView && rack);
@@ -1005,15 +1335,16 @@ void UltrapatcherEditor::updateVisibility()
 
     pluginsTab.setVisible (showLeft);
     paramsTab.setVisible (showLeft);
-    statusLabel.setVisible (showLeft);
     searchBox.setVisible (showLeft && ! showingParameters);
     listBox.setVisible (showLeft && ! showingParameters);
     paramBrowser.setVisible (showLeft && showingParameters);
 
-    surfaceTab.setVisible (patchView);
-    modsTab.setVisible (patchView);
-    surface.setVisible (patchView && ! showingModulators);
-    modPanel.setVisible (patchView && showingModulators);
+    surfaceTab.setVisible (showBottom);
+    modsTab.setVisible (showBottom);
+    surface.setVisible (showBottom && ! showingModulators);
+    modPanel.setVisible (showBottom && showingModulators);
+    leftSplitter.setVisible (showLeft);
+    bottomSplitter.setVisible (showBottom);
 
     patcherButton.setToggleState (patchView && ! rack, juce::dontSendNotification);
     rackButton.setToggleState (patchView && rack, juce::dontSendNotification);
@@ -1024,6 +1355,7 @@ void UltrapatcherEditor::updateVisibility()
     surfaceTab.setToggleState (! showingModulators, juce::dontSendNotification);
     modsTab.setToggleState (showingModulators, juce::dontSendNotification);
     repaint();   // the plugin list's frame
+    updateStatus();
 }
 
 void UltrapatcherEditor::selectionChanged()
@@ -1355,4 +1687,96 @@ void UltrapatcherEditor::confirmDelete (const juce::File& file)
 
         safeThis->updatePresetLabel();
     }));
+}
+
+//==============================================================================
+UltrapatcherShell::UltrapatcherShell (UltrapatcherProcessor& p)
+    : juce::AudioProcessorEditor (&p), proc (p)
+{
+    editor = std::make_unique<UltrapatcherEditor> (proc);
+    addAndMakeVisible (*editor);
+
+    const auto options = UiOptions::load (proc.getUiFile());
+
+    if (options.rememberSize)
+    {
+        baseWidth = options.width;
+        baseHeight = options.height;
+    }
+
+    setResizable (true, true);
+    applyZoom (options.zoom);
+    sharedTheme->optionsChanged.addChangeListener (this);
+    sendLookAndFeelChange();
+}
+
+UltrapatcherShell::~UltrapatcherShell()
+{
+    sharedTheme->optionsChanged.removeChangeListener (this);
+
+    UiOptions::update (proc.getUiFile(), [this] (UiOptions& o)
+    {
+        if (o.rememberSize)
+        {
+            o.width = baseWidth;
+            o.height = baseHeight;
+        }
+    });
+}
+
+void UltrapatcherShell::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    applyZoom (UiOptions::load (proc.getUiFile()).zoom);
+}
+
+void UltrapatcherShell::applyZoom (int percent)
+{
+    float wanted = (float) percent / 100.0f;
+
+    // never so large that the smallest window would not fit on the screen
+    const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+
+    if (wanted > 1.0f && display != nullptr)
+        wanted = juce::jmax (1.0f, juce::jmin (wanted, (float) display->userBounds.getWidth() / 1120.0f,
+                                               (float) display->userBounds.getHeight() / 580.0f));
+
+    if (ready && juce::approximatelyEqual (wanted, zoom))
+        return;
+
+    const int width = baseWidth, height = baseHeight;
+    auto scaled = [wanted] (int v) { return juce::roundToInt ((float) v * wanted); };
+
+    ready = false;   // the sizes set here are not the user's
+    zoom = wanted;
+    setResizeLimits (scaled (1120), scaled (580), scaled (2200), scaled (1400));
+
+    int newWidth = scaled (width), newHeight = scaled (height);
+
+    // zooming in should not push the window off the screen
+    if (wanted > 1.0f && display != nullptr)
+    {
+        newWidth = juce::jmax (scaled (1120), juce::jmin (newWidth, (int) display->userBounds.getWidth()));
+        newHeight = juce::jmax (scaled (580), juce::jmin (newHeight, (int) display->userBounds.getHeight()));
+    }
+
+    setSize (newWidth, newHeight);
+    resized();
+    ready = true;
+}
+
+void UltrapatcherShell::resized()
+{
+    if (editor == nullptr)
+        return;
+
+    const int width = juce::roundToInt ((float) getWidth() / zoom);
+    const int height = juce::roundToInt ((float) getHeight() / zoom);
+    editor->setTransform (juce::AffineTransform::scale (zoom));
+    editor->setBounds (0, 0, width, height);
+
+    if (ready)
+    {
+        baseWidth = width;
+        baseHeight = height;
+    }
 }

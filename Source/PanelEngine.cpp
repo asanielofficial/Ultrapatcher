@@ -115,6 +115,73 @@ void UltrapatcherProcessor::setPanelSize (int width, int height)
     sendChangeMessage();
 }
 
+void UltrapatcherProcessor::setPanelBackground (juce::uint32 colour, const juce::String& image, int fit)
+{
+    panel.background = colour;
+    panel.backgroundImage = image;
+    panel.backgroundFit = fit;
+    markDirty();
+    sendChangeMessage();
+}
+
+//==============================================================================
+void UltrapatcherProcessor::rememberPanel (const juce::String& tag)
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    const bool sameEdit = tag.isNotEmpty() && tag == panelUndoTag && now - panelUndoTime < 1500;
+
+    panelUndoTag = tag;
+    panelUndoTime = now;
+
+    if (sameEdit)
+        return;
+
+    panelUndo.push_back (panel);
+    panelRedo.clear();
+
+    if (panelUndo.size() > 100)
+        panelUndo.erase (panelUndo.begin());
+}
+
+void UltrapatcherProcessor::undoPanel()
+{
+    if (panelUndo.empty())
+        return;
+
+    panelRedo.push_back (panel);
+    const auto previous = panelUndo.back();
+    panelUndo.pop_back();
+    restorePanel (previous);
+}
+
+void UltrapatcherProcessor::redoPanel()
+{
+    if (panelRedo.empty())
+        return;
+
+    panelUndo.push_back (panel);
+    const auto next = panelRedo.back();
+    panelRedo.pop_back();
+    restorePanel (next);
+}
+
+void UltrapatcherProcessor::restorePanel (const PanelLayout& layout)
+{
+    const int nextId = panel.nextId;
+    panel = layout;
+    panel.nextId = juce::jmax (panel.nextId, nextId);   // ids are never reused
+    panelUndoTag.clear();
+    markDirty();
+    sendChangeMessage();
+}
+
+void UltrapatcherProcessor::forgetPanelHistory()
+{
+    panelUndo.clear();
+    panelRedo.clear();
+    panelUndoTag.clear();
+}
+
 float UltrapatcherProcessor::getSourceValue (int slot) const
 {
     if (juce::isPositiveAndBelow (slot, kPoolSize))
@@ -188,8 +255,8 @@ bool UltrapatcherProcessor::bindParamToWidget (int widgetId, NodeUid uid, int pa
         if (proc == nullptr || ! juce::isPositiveAndBelow (paramIndex, proc->getParameters().size()))
             return false;
 
-        // meters only watch a source; they do not drive anything
-        if (w.type == WidgetType::meter)
+        // meters and readouts only watch a source; they do not drive anything
+        if (widgetOnlyWatches (w.type))
             return false;
 
         int slot = w.slot;
