@@ -1,5 +1,6 @@
 #include "SurfacePanel.h"
 #include "MappingEditor.h"
+#include "Dialogs.h"
 
 //==============================================================================
 class SurfacePanel::KnobCell : public juce::Component
@@ -17,7 +18,7 @@ public:
         knob.setNumDecimalPlacesToDisplay (2);
         knob.setColour (juce::Slider::rotarySliderFillColourId, colour);
         knob.setColour (juce::Slider::thumbColourId, colour);
-        attachment = std::make_unique<juce::SliderParameterAttachment> (*proc.getPoolParameter (slot), knob, nullptr);
+        attach();
 
         nameLabel.setJustificationType (juce::Justification::centred);
         nameLabel.setEditable (false, true);
@@ -47,7 +48,14 @@ public:
 
         const int count = (int) proc.getSlotTargets (slot).size();
         mappingsButton.setButtonText (count == 0 ? "Not mapped" : juce::String (count) + (count == 1 ? " target" : " targets"));
-        mappingsButton.setEnabled (count > 0);
+
+        if (proc.getSlotSteps (slot) != steps || proc.getSlotStepNames (slot) != stepNames)
+            attach();
+
+        icon = proc.getSlotIcon (slot);
+        nameLabel.setAlpha (icon.isSet() && icon.place == 2 ? 0.0f : 1.0f);   // still double-click to rename
+        resized();
+        repaint();
     }
 
     void lookAndFeelChanged() override { refresh(); }
@@ -60,6 +68,15 @@ public:
         // the strip is the drag handle
         g.setColour (colour.withAlpha (hover ? 1.0f : 0.85f));
         g.fillRect (b.reduced (2).removeFromTop (hover ? 8 : 4));
+
+        if (icon.isSet())
+            icons::draw (g, icon, iconArea.toFloat(), theme::pal().text);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu())
+            showMenu();
     }
 
     void resized() override
@@ -68,7 +85,37 @@ public:
         area.removeFromTop (4);
         mappingsButton.setBounds (area.removeFromBottom (22));
         area.removeFromBottom (4);
-        nameLabel.setBounds (area.removeFromBottom (20));
+        auto nameRow = area.removeFromBottom (20);
+        iconArea = {};
+
+        if (icon.isSet())
+        {
+            // a large icon takes room from the knob, but never all of it
+            const int side = juce::jmin (icons::heightFor (icon, 18), area.getHeight() / 2 + 20, nameRow.getWidth());
+
+            if (icon.place == 0)
+            {
+                const int text = juce::jmin (nameRow.getWidth() - side - 4,
+                                             juce::GlyphArrangement::getStringWidthInt (nameLabel.getFont(), nameLabel.getText()) + 12);
+                nameRow = nameRow.withSizeKeepingCentre (side + 4 + text, nameRow.getHeight());
+                iconArea = nameRow.removeFromLeft (side).withSizeKeepingCentre (side, juce::jmin (side, 24));
+                nameRow.removeFromLeft (4);
+            }
+            else if (icon.place == 1)
+            {
+                iconArea = area.removeFromBottom (side).withSizeKeepingCentre (side, side);
+            }
+            else
+            {
+                const int extra = juce::jmax (0, side - nameRow.getHeight());
+                iconArea = area.removeFromBottom (extra).getUnion (nameRow).withSizeKeepingCentre (side, side);
+
+                if (extra == 0)
+                    iconArea = nameRow.withSizeKeepingCentre (side, side);
+            }
+        }
+
+        nameLabel.setBounds (nameRow);
         knob.setBounds (area);
     }
 
@@ -88,6 +135,45 @@ public:
 private:
     juce::String defaultName() const { return "Knob " + juce::String (slot + 1); }
 
+    // the attachment sets the slider's range, so steps go on after it
+    void attach()
+    {
+        attachment.reset();
+        knob.getProperties().remove ("steps");
+        knob.textFromValueFunction = nullptr;
+        knob.valueFromTextFunction = nullptr;
+        attachment = std::make_unique<juce::SliderParameterAttachment> (*proc.getPoolParameter (slot), knob, nullptr);
+        steps = proc.getSlotSteps (slot);
+        stepNames = proc.getSlotStepNames (slot);
+        makeStepped (knob, steps, stepNames);
+        knob.updateText();
+        knob.repaint();
+    }
+
+    void editSteps()
+    {
+        juce::Component::SafePointer<KnobCell> safe (this);
+
+        Overlay::show (*this, std::make_unique<StepsEditor> (steps, stepNames,
+            "The knob's targets snap to these positions, from the mouse, automation and modulation alike.",
+            [safe] (int n, const juce::String& names)
+            {
+                if (safe != nullptr)
+                    safe->proc.setSlotSteps (safe->slot, n, names);
+            }), "Ticks");
+    }
+
+    void editIcon()
+    {
+        juce::Component::SafePointer<KnobCell> safe (this);
+
+        Overlay::show (*this, std::make_unique<IconBrowser> (icon, proc.getIconFolder(), [safe] (const IconSpec& chosen)
+        {
+            if (safe != nullptr)
+                safe->proc.setSlotIcon (safe->slot, chosen);
+        }), "Icon");
+    }
+
     void setHover (bool h)
     {
         if (h != hover)
@@ -101,8 +187,12 @@ private:
     void showMenu()
     {
         juce::PopupMenu menu;
-        menu.addItem (1, "Edit mappings...");
-        menu.addItem (2, "Clear mappings");
+        const bool mapped = ! proc.getSlotTargets (slot).empty();
+        menu.addItem (4, "Ticks...");
+        menu.addItem (5, "Icon...");
+        menu.addSeparator();
+        menu.addItem (1, "Edit mappings...", mapped);
+        menu.addItem (2, "Clear mappings", mapped);
         menu.addItem (3, "Reset name");
 
         juce::Component::SafePointer<KnobCell> safeThis (this);
@@ -119,6 +209,8 @@ private:
             }
             else if (result == 2)  safeThis->proc.clearSlot (safeThis->slot);
             else if (result == 3)  safeThis->proc.setSlotCustomName (safeThis->slot, {});
+            else if (result == 4)  safeThis->editSteps();
+            else if (result == 5)  safeThis->editIcon();
         });
     }
 
@@ -126,6 +218,10 @@ private:
     int slot;
     juce::Colour colour;
     bool hover = false;
+    int steps = 0;
+    juce::String stepNames;
+    IconSpec icon;
+    juce::Rectangle<int> iconArea;
 
     juce::Slider knob;
     juce::Label nameLabel;

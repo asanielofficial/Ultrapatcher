@@ -93,6 +93,50 @@ void UltrapatcherProcessor::setSlotCustomName (int slot, const juce::String& nam
     sendChangeMessage();
 }
 
+int UltrapatcherProcessor::getSlotSteps (int slot) const
+{
+    return juce::isPositiveAndBelow (slot, kPoolSize) ? knobs[(size_t) slot].steps : 0;
+}
+
+juce::String UltrapatcherProcessor::getSlotStepNames (int slot) const
+{
+    return juce::isPositiveAndBelow (slot, kPoolSize) ? knobs[(size_t) slot].stepNames : juce::String();
+}
+
+void UltrapatcherProcessor::setSlotSteps (int slot, int steps, const juce::String& names)
+{
+    if (! juce::isPositiveAndBelow (slot, kPoolSize))
+        return;
+
+    markDirty();
+    knobs[(size_t) slot].steps = steps < 2 ? 0 : juce::jmin (steps, 128);
+    knobs[(size_t) slot].stepNames = steps < 2 ? juce::String() : names;
+    rebuildSlot (slot);
+
+    if (knobs[(size_t) slot].steps > 1)
+    {
+        const juce::SpinLock::ScopedLockType sl (mappingLock);
+        slots[(size_t) slot].lastPoolApplied = -1.0f;   // push the snapped value now
+    }
+
+    sendChangeMessage();
+}
+
+IconSpec UltrapatcherProcessor::getSlotIcon (int slot) const
+{
+    return juce::isPositiveAndBelow (slot, kPoolSize) ? knobs[(size_t) slot].icon : IconSpec();
+}
+
+void UltrapatcherProcessor::setSlotIcon (int slot, const IconSpec& icon)
+{
+    if (! juce::isPositiveAndBelow (slot, kPoolSize))
+        return;
+
+    markDirty();
+    knobs[(size_t) slot].icon = icon;
+    sendChangeMessage();
+}
+
 // Resolves a slot's targets to live parameter pointers for the audio thread.
 // Pointers stay valid because a node's targets are dropped before the node is
 // removed (see dropTargetsForNode).
@@ -119,7 +163,8 @@ void UltrapatcherProcessor::rebuildSlot (int slot)
     {
         const juce::SpinLock::ScopedLockType sl (mappingLock);
         std::swap (slots[(size_t) slot].targets, live);
-        slots[(size_t) slot].twoWay = twoWay;
+        slots[(size_t) slot].twoWay = twoWay && k.steps < 2;   // a stepped knob keeps its own positions
+        slots[(size_t) slot].steps = k.steps;
     }
     // the old vector is freed here, outside the lock
 }
@@ -237,7 +282,8 @@ void UltrapatcherProcessor::clearSlot (int slot)
         return;
 
     markDirty();
-    knobs[(size_t) slot] = {};
+    knobs[(size_t) slot].customName.clear();
+    knobs[(size_t) slot].targets.clear();
     rebuildSlot (slot);
     refreshSlotName (slot);
     sendChangeMessage();
@@ -359,9 +405,11 @@ void UltrapatcherProcessor::applyPoolToHosted()
             continue;
 
         s.lastPoolApplied = value;
+        const float last = (float) (s.steps - 1);
+        const float snapped = s.steps > 1 ? std::round (value * last) / last : value;
 
         for (auto& t : s.targets)
-            t.param->setValue (juce::jlimit (0.0f, 1.0f, t.rangeMin + value * (t.rangeMax - t.rangeMin)));
+            t.param->setValue (juce::jlimit (0.0f, 1.0f, t.rangeMin + snapped * (t.rangeMax - t.rangeMin)));
 
         if (s.twoWay)
             s.lastHostedSeen = s.targets.front().param->getValue(); // read back: stepped params may snap

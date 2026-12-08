@@ -1,16 +1,18 @@
 #pragma once
 
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "Icons.h"
 
 // The front panel: controls you place wherever you like and bind to the
 // instance's sources. The patch lives on its own screen; the panel is what you
 // play. It is part of the preset.
 // New types go at the end: presets store the name, menus list them in this order.
-enum class WidgetType { knob, sliderV, sliderH, button, xy, label, box, meter, toggle, dropdown, readout, image };
+enum class WidgetType { knob, sliderV, sliderH, button, xy, label, box, meter, toggle, dropdown, readout, image, visualizer };
 
 inline constexpr WidgetType kWidgetTypes[] = { WidgetType::knob, WidgetType::sliderV, WidgetType::sliderH, WidgetType::button,
                                                WidgetType::toggle, WidgetType::dropdown, WidgetType::xy, WidgetType::meter,
-                                               WidgetType::readout, WidgetType::label, WidgetType::box, WidgetType::image };
+                                               WidgetType::readout, WidgetType::visualizer, WidgetType::label, WidgetType::box,
+                                               WidgetType::image };
 
 struct PanelWidget
 {
@@ -29,6 +31,16 @@ struct PanelWidget
     bool showValue = true;   // knobs and sliders: the number box
     juce::String items;      // dropdown: the choices, separated by commas
     juce::String image;      // picture: a PNG as base64, kept inside the preset
+    bool showLabel = true;   // the caption or button text
+    int steps = 0;           // knobs and sliders: 0 turns smoothly, otherwise this many positions
+    juce::String stepNames;  // what each position is called, separated by commas
+    IconSpec icon;
+
+    // visualizer (its kind is the style)
+    bool vizInput = false;   // watch the dry input rather than the output
+    int vizSpeed = 1;        // 0 slow, 1 medium, 2 fast
+    int vizSmoothing = 50;   // percent
+    int vizRange = 72;       // decibels from top to bottom
 
     bool operator== (const PanelWidget& o) const { return bounds == o.bounds && sameContent (o) && id == o.id; }
     bool operator!= (const PanelWidget& o) const { return ! operator== (o); }
@@ -38,7 +50,44 @@ struct PanelWidget
     {
         return type == o.type && caption == o.caption && slot == o.slot && slot2 == o.slot2 && colour == o.colour
             && textColour == o.textColour && textSize == o.textSize && style == o.style && showValue == o.showValue
-            && items == o.items && image == o.image;
+            && items == o.items && image == o.image && showLabel == o.showLabel && steps == o.steps
+            && stepNames == o.stepNames && icon == o.icon && vizInput == o.vizInput && vizSpeed == o.vizSpeed
+            && vizSmoothing == o.vizSmoothing && vizRange == o.vizRange;
+    }
+};
+
+// What a link changes on its target.
+enum class LinkProperty { visibility, style, colour, textColour, caption, source };
+
+inline const char* linkPropertyName (LinkProperty p)
+{
+    switch (p)
+    {
+        case LinkProperty::visibility: return "visibility";
+        case LinkProperty::style:      return "style";
+        case LinkProperty::colour:     return "colour";
+        case LinkProperty::textColour: return "textColour";
+        case LinkProperty::caption:    return "caption";
+        case LinkProperty::source:     return "source";
+    }
+
+    return "visibility";
+}
+
+// "While the driver is at this option (or in this range), the target's property
+// is this value." When no link applies, the target keeps its own setting.
+struct PanelLink
+{
+    int driver = 0, target = 0;       // widget ids
+    int option = 0;                   // dropdown choice, or 0 off / 1 on for buttons and switches
+    float lo = 0.0f, hi = 0.5f;       // knobs, sliders and the like
+    LinkProperty property = LinkProperty::visibility;
+    juce::String value;               // visibility "0"/"1", style index, ARGB, caption text or source slot
+
+    bool operator== (const PanelLink& o) const
+    {
+        return driver == o.driver && target == o.target && option == o.option && juce::exactlyEqual (lo, o.lo)
+            && juce::exactlyEqual (hi, o.hi) && property == o.property && value == o.value;
     }
 };
 
@@ -51,6 +100,8 @@ struct PanelLayout
     juce::uint32 background = 0;        // ARGB; 0 follows the theme
     juce::String backgroundImage;       // a PNG as base64
     int backgroundFit = 0;              // see pictureFitNames
+    bool hideLabels = false;            // every control's caption at once
+    std::vector<PanelLink> links;       // later ones win
 };
 
 inline juce::StringArray pictureFitNames() { return { "Fit", "Stretch", "Fill", "Tile" }; }
@@ -67,6 +118,7 @@ inline juce::StringArray widgetStyleNames (WidgetType t)
         case WidgetType::box:     return { "Group", "Raised", "Sunken" };
         case WidgetType::readout: return { "Percent", "0 to 1" };
         case WidgetType::image:   return pictureFitNames();
+        case WidgetType::visualizer: return { "Spectrum", "Spectrogram", "Waveform", "Stereo field" };
         case WidgetType::xy:
         case WidgetType::meter:
         case WidgetType::toggle:
@@ -92,6 +144,7 @@ inline const char* widgetTypeName (WidgetType t)
         case WidgetType::dropdown: return "dropdown";
         case WidgetType::readout:  return "readout";
         case WidgetType::image:    return "image";
+        case WidgetType::visualizer: return "visualizer";
     }
 
     return "knob";
@@ -122,6 +175,7 @@ inline juce::String widgetTypeLabel (WidgetType t)
         case WidgetType::dropdown: return "Dropdown";
         case WidgetType::readout:  return "Value readout";
         case WidgetType::image:    return "Picture";
+        case WidgetType::visualizer: return "Visualizer";
     }
 
     return {};
@@ -143,6 +197,7 @@ inline juce::Point<int> defaultWidgetSize (WidgetType t)
         case WidgetType::dropdown: return { 160, 48 };
         case WidgetType::readout:  return { 96, 48 };
         case WidgetType::image:    return { 200, 140 };
+        case WidgetType::visualizer: return { 280, 140 };
     }
 
     return { 90, 110 };
@@ -150,12 +205,67 @@ inline juce::Point<int> defaultWidgetSize (WidgetType t)
 
 inline bool widgetHasSource (WidgetType t)
 {
-    return t != WidgetType::label && t != WidgetType::box && t != WidgetType::image;
+    return t != WidgetType::label && t != WidgetType::box && t != WidgetType::image && t != WidgetType::visualizer;
 }
 
 // Meters and readouts only watch a source, so they can also follow a modulator.
 inline bool widgetOnlyWatches (WidgetType t)   { return t == WidgetType::meter || t == WidgetType::readout; }
 inline bool widgetIsInteractive (WidgetType t) { return widgetHasSource (t) && ! widgetOnlyWatches (t); }
+
+inline bool widgetCanStep (WidgetType t)
+{
+    return t == WidgetType::knob || t == WidgetType::sliderV || t == WidgetType::sliderH;
+}
+
+// Whether the type has a caption that can be hidden. A Label is nothing but text.
+inline bool widgetHasCaption (WidgetType t)
+{
+    return t != WidgetType::label && t != WidgetType::image && t != WidgetType::visualizer;
+}
+
+inline bool widgetCanHaveIcon (WidgetType t) { return t != WidgetType::image && t != WidgetType::visualizer; }
+
+inline juce::StringArray widgetChoices (const PanelWidget& w)
+{
+    auto items = juce::StringArray::fromTokens (w.items.isNotEmpty() ? w.items : juce::String ("One, Two, Three"), ",", "");
+    items.trim();
+    items.removeEmptyStrings();
+    return items;
+}
+
+// Links from these pick an option; from anything else with a value, a range.
+inline bool linkDriverHasOptions (WidgetType t)
+{
+    return t == WidgetType::dropdown || t == WidgetType::button || t == WidgetType::toggle;
+}
+
+inline bool linkApplies (const PanelLink& link, const PanelWidget& driver, float value)
+{
+    if (driver.type == WidgetType::dropdown)
+    {
+        const int last = juce::jmax (1, widgetChoices (driver).size() - 1);
+        return juce::roundToInt (value * (float) last) == link.option;
+    }
+
+    if (driver.type == WidgetType::button || driver.type == WidgetType::toggle)
+        return (value > 0.5f) == (link.option == 1);
+
+    return value >= link.lo - 0.001f && value <= link.hi + 0.001f;
+}
+
+// Applies one link's change to a copy of its target.
+inline void applyLink (const PanelLink& link, PanelWidget& w, bool& visible)
+{
+    switch (link.property)
+    {
+        case LinkProperty::visibility: visible = link.value != "0"; break;
+        case LinkProperty::style:      w.style = juce::jlimit (0, juce::jmax (0, widgetStyleNames (w.type).size() - 1), link.value.getIntValue()); break;
+        case LinkProperty::colour:     w.colour = (juce::uint32) link.value.getLargeIntValue(); break;
+        case LinkProperty::textColour: w.textColour = (juce::uint32) link.value.getLargeIntValue(); break;
+        case LinkProperty::caption:    w.caption = link.value; break;
+        case LinkProperty::source:     if (widgetHasSource (w.type)) w.slot = link.value.getIntValue(); break;
+    }
+}
 
 inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
 {
@@ -189,6 +299,38 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
 
         if (w.items.isNotEmpty())  we->setAttribute ("items", w.items);
         if (w.image.isNotEmpty())  we->setAttribute ("image", w.image);
+
+        we->setAttribute ("showLabel", w.showLabel);
+
+        if (w.steps > 0)
+            we->setAttribute ("steps", w.steps);
+
+        if (w.stepNames.isNotEmpty())
+            we->setAttribute ("stepNames", w.stepNames);
+
+        if (w.type == WidgetType::visualizer)
+        {
+            we->setAttribute ("vizInput", w.vizInput);
+            we->setAttribute ("vizSpeed", w.vizSpeed);
+            we->setAttribute ("vizSmoothing", w.vizSmoothing);
+            we->setAttribute ("vizRange", w.vizRange);
+        }
+
+        w.icon.toXml (*we);
+    }
+
+    e->setAttribute ("hideLabels", panel.hideLabels);
+
+    for (const auto& l : panel.links)
+    {
+        auto* le = e->createNewChildElement ("LINK");
+        le->setAttribute ("driver", l.driver);
+        le->setAttribute ("target", l.target);
+        le->setAttribute ("option", l.option);
+        le->setAttribute ("lo", (double) l.lo);
+        le->setAttribute ("hi", (double) l.hi);
+        le->setAttribute ("property", linkPropertyName (l.property));
+        le->setAttribute ("value", l.value);
     }
 }
 
@@ -227,8 +369,36 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.showValue = we->getBoolAttribute ("showValue", true);
         w.items = we->getStringAttribute ("items");
         w.image = we->getStringAttribute ("image");
+        w.showLabel = we->getBoolAttribute ("showLabel", true);
+        w.steps = juce::jlimit (0, 128, we->getIntAttribute ("steps", 0));
+        w.stepNames = we->getStringAttribute ("stepNames");
+        w.vizInput = we->getBoolAttribute ("vizInput", false);
+        w.vizSpeed = juce::jlimit (0, 2, we->getIntAttribute ("vizSpeed", 1));
+        w.vizSmoothing = juce::jlimit (0, 100, we->getIntAttribute ("vizSmoothing", 50));
+        w.vizRange = juce::jlimit (24, 120, we->getIntAttribute ("vizRange", 72));
+        w.icon = IconSpec::fromXml (*we);
         panel.nextId = juce::jmax (panel.nextId, w.id + 1);
         panel.widgets.push_back (std::move (w));
+    }
+
+    panel.hideLabels = e->getBoolAttribute ("hideLabels", false);
+
+    for (auto* le : e->getChildWithTagNameIterator ("LINK"))
+    {
+        PanelLink l;
+        l.driver = le->getIntAttribute ("driver");
+        l.target = le->getIntAttribute ("target");
+        l.option = le->getIntAttribute ("option");
+        l.lo = (float) le->getDoubleAttribute ("lo", 0.0);
+        l.hi = (float) le->getDoubleAttribute ("hi", 0.5);
+        l.value = le->getStringAttribute ("value");
+
+        for (auto p : { LinkProperty::visibility, LinkProperty::style, LinkProperty::colour,
+                        LinkProperty::textColour, LinkProperty::caption, LinkProperty::source })
+            if (le->getStringAttribute ("property") == linkPropertyName (p))
+                l.property = p;
+
+        panel.links.push_back (std::move (l));
     }
 
     panel.nextId = juce::jmax (panel.nextId, e->getIntAttribute ("nextId", 1));

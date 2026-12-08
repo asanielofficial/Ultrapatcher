@@ -175,6 +175,20 @@ namespace theme
             const bool vertical = style == juce::Slider::LinearVertical;
             const auto track = vertical ? juce::Rectangle<int> (x + w / 2 - 3, y, 6, h)
                                         : juce::Rectangle<int> (x, y + h / 2 - 3, w, 6);
+
+            if (const int steps = s.getProperties().getWithDefault ("steps", 0); steps > 1 && steps <= 64)
+            {
+                g.setColour (pal().text.withAlpha (0.55f));
+
+                for (int i = 0; i < steps; ++i)
+                {
+                    const float at = s.getPositionOfValue ((double) i / (steps - 1));
+
+                    if (vertical) g.fillRect ((float) (x + w / 2 - 13), at - 0.5f, 26.0f, 1.0f);
+                    else          g.fillRect (at - 0.5f, (float) (y + h / 2 - 13), 1.0f, 26.0f);
+                }
+            }
+
             field (g, track);
             g.setColour (fill);
             g.fillRect (vertical ? track.reduced (2, 1).withTop ((int) pos)
@@ -192,8 +206,23 @@ namespace theme
             const auto& p = pal();
             const int variant = s.getProperties().getWithDefault ("knobStyle", 0);   // 0 classic, 1 arc, 2 dot
             const auto area = juce::Rectangle<int> (x, y, w, h).toFloat();
-            const float radius = juce::jmin (area.getWidth(), area.getHeight()) * 0.5f - 2.0f;
+            float radius = juce::jmin (area.getWidth(), area.getHeight()) * 0.5f - 2.0f;
             const auto centre = area.getCentre();
+
+            // a stepped knob wears its tick marks around the outside
+            if (const int steps = s.getProperties().getWithDefault ("steps", 0); steps > 1 && steps <= 64)
+            {
+                const float tick = juce::jmax (2.0f, radius * 0.14f);
+                g.setColour (p.text.withAlpha (0.7f));
+
+                for (int i = 0; i < steps; ++i)
+                {
+                    const float a = startAngle + (float) i / (float) (steps - 1) * (endAngle - startAngle);
+                    g.drawLine ({ centre.getPointOnCircumference (radius - tick, a), centre.getPointOnCircumference (radius + 1.0f, a) }, 1.2f);
+                }
+
+                radius -= tick + 1.5f;
+            }
             const float angle = startAngle + proportion * (endAngle - startAngle);
             const float thickness = juce::jmax (2.0f, radius * (variant == 1 ? 0.3f : 0.14f));
 

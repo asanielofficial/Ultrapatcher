@@ -5,6 +5,7 @@
 #include "ChainStrip.h"
 #include "ModulatorProcessor.h"
 #include "PanelModel.h"
+#include "AudioTap.h"
 
 class PoolParameter;
 
@@ -159,6 +160,20 @@ public:
     std::vector<ParamMapping> getMappingsForParam (NodeUid, int paramIndex) const;
     void clearMappingsForParam (NodeUid, int paramIndex);
     void setSlotCustomName (int slot, const juce::String&);
+
+    // A stepped knob has this many positions (0 turns smoothly); its targets
+    // snap to them too, whatever moves the knob.
+    int getSlotSteps (int slot) const;
+    juce::String getSlotStepNames (int slot) const;
+    void setSlotSteps (int slot, int steps, const juce::String& names);
+    IconSpec getSlotIcon (int slot) const;
+    void setSlotIcon (int slot, const IconSpec&);
+
+    // The latest audio for the panel's visualizers. They count themselves in, so
+    // nothing is copied while none are open.
+    AudioTap inputTap, outputTap;
+    std::atomic<int> tapUsers { 0 };
+    double getTapSampleRate() const { return currentSampleRate; }
     bool addTarget (int slot, NodeUid, int paramIndex);
     void removeTarget (int slot, int targetIndex);
     void setTargetRange (int slot, int targetIndex, float rangeMin, float rangeMax);
@@ -173,6 +188,9 @@ public:
     void removeWidget (int id);
     int duplicateWidget (int id);                      // returns the copy's id, or 0
     void reorderWidget (int id, bool toFront);
+    void setPanelHideLabels (bool);
+    void setPanelLinks (std::vector<PanelLink>);
+    bool panelUsesKnob (int slot) const;
     void setPanelSize (int width, int height);
     void setPanelBackground (juce::uint32 colour, const juce::String& image, int fit);
 
@@ -230,6 +248,7 @@ public:
     void setWindowAlwaysOnTop (bool);
     juce::File getUiFile() const     { return getSupportDirectory().getChildFile ("ui.settings"); }
     juce::File getThemeFolder() const { return getSupportDirectory().getChildFile ("themes"); }
+    juce::File getIconFolder() const { return getSupportDirectory().getChildFile ("icons"); }
     // The theme has its own file, so instances saving other settings never overwrite it.
     juce::File getThemeFile() const { return getSupportDirectory().getChildFile ("theme.settings"); }
 
@@ -265,7 +284,8 @@ private:
     // A patch as stored in the project, before plugins are loaded.
     struct SavedNode { NodeUid uid = 0; juce::PluginDescription desc; juce::MemoryBlock state; bool bypassed = false; bool isStrip = false; bool isContainer = false; juce::Point<float> pos; };
     struct SavedChain { int id = 0; juce::String name; NodeUid stripUid = 0; std::vector<NodeUid> devices; };
-    struct SavedKnob { int slot = 0; juce::String name; float value = -1.0f; std::vector<MapTarget> targets; };   // value < 0: not saved
+    struct SavedKnob { int slot = 0; juce::String name; float value = -1.0f; std::vector<MapTarget> targets;
+                       int steps = 0; juce::String stepNames; IconSpec icon; };   // value < 0: not saved
     struct SavedPatch
     {
         std::vector<SavedNode> nodes;
@@ -291,10 +311,11 @@ private:
     {
         std::vector<LiveTarget> targets;
         bool twoWay = false;           // one identity target: hosted changes flow back to the knob
+        int steps = 0;
         float lastPoolApplied = 0.0f;
         float lastHostedSeen = 0.0f;
     };
-    struct KnobMeta { juce::String customName; std::vector<MapTarget> targets; };
+    struct KnobMeta { juce::String customName; std::vector<MapTarget> targets; int steps = 0; juce::String stepNames; IconSpec icon; };
 
     // patch (patch.cpp)
     NodeRecord* findNode (NodeUid);

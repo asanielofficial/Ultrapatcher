@@ -641,6 +641,7 @@ UltrapatcherEditor::~UltrapatcherEditor()
     proc.removeChangeListener (this);
     proc.knownPlugins.removeChangeListener (this);
     sharedTheme->optionsChanged.removeChangeListener (this);
+    overlay.reset();
     pluginWindows.clear();   // hosted editors must die before anything else
     settingsWindow.reset();
 }

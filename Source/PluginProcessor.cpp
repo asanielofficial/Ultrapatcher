@@ -134,7 +134,16 @@ void UltrapatcherProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     juce::ScopedNoDenormals noDenormals;
     advanceModulators (buffer);
     applyPoolToHosted();
+
+    const bool watched = tapUsers.load (std::memory_order_relaxed) > 0;
+
+    if (watched)
+        inputTap.push (buffer, getMainBusNumInputChannels());
+
     graph.processBlock (buffer, midi);
+
+    if (watched)
+        outputTap.push (buffer, getMainBusNumOutputChannels());
 }
 
 juce::AudioProcessorEditor* UltrapatcherProcessor::createEditor()

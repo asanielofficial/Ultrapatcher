@@ -64,6 +64,10 @@ void UltrapatcherProcessor::removeWidget (int id)
 
     if (panel.widgets.size() != before)
     {
+        panel.links.erase (std::remove_if (panel.links.begin(), panel.links.end(),
+                                           [id] (const PanelLink& l) { return l.driver == id || l.target == id; }),
+                           panel.links.end());
+
         markDirty();
         sendChangeMessage();
     }
@@ -122,6 +126,33 @@ void UltrapatcherProcessor::setPanelBackground (juce::uint32 colour, const juce:
     panel.backgroundFit = fit;
     markDirty();
     sendChangeMessage();
+}
+
+void UltrapatcherProcessor::setPanelHideLabels (bool shouldHide)
+{
+    panel.hideLabels = shouldHide;
+    markDirty();
+    sendChangeMessage();
+}
+
+void UltrapatcherProcessor::setPanelLinks (std::vector<PanelLink> links)
+{
+    panel.links = std::move (links);
+    markDirty();
+    sendChangeMessage();
+}
+
+bool UltrapatcherProcessor::panelUsesKnob (int slot) const
+{
+    for (const auto& w : panel.widgets)
+        if (w.slot == slot || w.slot2 == slot)
+            return true;
+
+    for (const auto& l : panel.links)
+        if (l.property == LinkProperty::source && l.value.getIntValue() == slot)
+            return true;
+
+    return false;
 }
 
 //==============================================================================
@@ -197,15 +228,9 @@ int UltrapatcherProcessor::findFreeKnobSlot() const
 {
     for (int i = 0; i < kPoolSize; ++i)
     {
-        if (! knobs[(size_t) i].targets.empty() || knobs[(size_t) i].customName.isNotEmpty())
-            continue;
+        const auto& k = knobs[(size_t) i];
 
-        bool used = false;
-
-        for (const auto& w : panel.widgets)
-            used = used || w.slot == i || w.slot2 == i;
-
-        if (! used)
+        if (k.targets.empty() && k.customName.isEmpty() && k.steps == 0 && ! k.icon.isSet() && ! panelUsesKnob (i))
             return i;
     }
 

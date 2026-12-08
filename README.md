@@ -14,7 +14,8 @@ result. Builds as a VST3 and as a standalone application.
 - **Surface knobs:** each knob can drive many parameters, each with its own
   range. Drag a knob's coloured strip onto a parameter in the Parameters list.
 - **Modulators:** LFO, random and envelope follower, mapped the same way.
-- **Front panel:** your own layout of controls for playing a patch.
+- **Front panel:** your own layout of controls and visualizers for playing a
+  patch, with controls that can change each other.
 - **Presets:** saved with folders. The panel is part of the preset.
 
 ## Getting started
@@ -24,21 +25,52 @@ result. Builds as a VST3 and as a standalone application.
 2. Pick a plugin in the list and press **Add**, or drop a `.vst3` on the window.
 3. Press **Save** to keep the patch as a preset.
 
+## Ticks and icons
+
+Press the button under a surface knob (or right-click the knob's frame):
+
+- **Ticks...** gives the knob a set number of positions, with marks around it.
+  Its targets snap to them, from the mouse, automation and modulation alike.
+  Positions can be named; **Note values** names them 1/1 to 1/32 (these are
+  labels, and do not sync anything to tempo).
+- **Icon...** puts an icon by the knob's name.
+
+The icon browser has a built-in set, and **Import SVG/PNG...** adds your own.
+Choose its colour, size, and whether it sits left of, above, or instead of the
+text. Presets carry their own copy of imported icons.
+
 ## Front panel
 
 Open **Panel** and press **Edit**.
 
 - **Add control** places a knob, slider, button, switch, dropdown, XY pad,
-  meter, value readout, label, box or picture. Dropping a parameter from the
+  meter, value readout, visualizer, label, box or picture. Dropping a parameter from the
   Parameters list makes a knob already mapped to it.
 - The inspector on the right sets source, style, colours, text size and whether
   the number is shown. With nothing selected it sets the panel's size and
   background colour or picture.
+- Knobs and sliders can have **Ticks** of their own, or follow their surface
+  knob's. Each control can have an **Icon**, and **Show the text** hides its
+  label. With nothing selected, **Hide every control's text** hides them all.
+- A **Visualizer** shows a spectrum, spectrogram, waveform or stereo field of
+  the plugin's output or dry input, with speed, smoothing and level range.
 - **Arrange** aligns, spaces and resizes a selection. **Snap** and **Grid**
   control the editing grid.
 - Right-click for a menu. Shortcuts (Cmd on macOS): Ctrl+Z and Ctrl+Y undo and
   redo, Ctrl+C, X and V copy, cut and paste, Ctrl+D duplicates, Ctrl+A selects
   all, and the arrow keys nudge (with Shift, by one grid step).
+
+### Links between controls
+
+A link says: while this control is at this option (or in this range), that
+control has this visibility, type or style, colour, text colour, text, or drives
+this knob. Open **Links** in the inspector.
+
+For example, to switch a visualizer from a dropdown: select the dropdown, press
+**Links**, then **Add link** (it picks the visualizer and its Type), then **One
+for every option**. A control that drives a link and has no source takes a free
+knob to hold its value. Links work when you leave **Edit**. If several apply to
+the same setting, the lowest in the list wins.
 
 Undo covers the panel layout. Undoing a dropped parameter removes the control
 but leaves its knob mapping.
@@ -72,7 +104,7 @@ JSON theme, for example:
 
 Click **Apply** to use the choice.
 
-Settings, presets and loaded themes are kept in `%APPDATA%\Ultrapatcher` on
+Settings, presets, loaded themes and imported icons are kept in `%APPDATA%\Ultrapatcher` on
 Windows, `~/Library/Ultrapatcher` on macOS and `~/.config/Ultrapatcher` on
 Linux.
 

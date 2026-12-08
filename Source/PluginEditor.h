@@ -10,6 +10,7 @@
 #include "SurfacePanel.h"
 #include "Theme.h"
 #include "UiOptions.h"
+#include "Dialogs.h"
 
 class HostedPluginWindow;
 class SettingsWindow;
@@ -52,6 +53,7 @@ private:
 // patch canvas (Patcher mode) or the rack view (Rack mode) in the middle; the
 // Surface or the Modulators along the bottom.
 class UltrapatcherEditor : public juce::Component,
+                           public OverlayHost,
                            public juce::DragAndDropContainer,
                            public juce::FileDragAndDropTarget,
                            private juce::Timer,
@@ -202,6 +204,7 @@ private:
     void applyZoom (int percent);
 
     juce::SharedResourcePointer<theme::Shared> sharedTheme;
+    juce::SharedResourcePointer<icons::Cache> iconCache;
     UltrapatcherProcessor& proc;
     std::unique_ptr<UltrapatcherEditor> editor;
     float zoom = 1.0f;

@@ -757,12 +757,23 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml()
     {
         const auto& k = knobs[(size_t) slot];
 
-        if (k.targets.empty() && k.customName.isEmpty())
+        // a knob the panel uses keeps its value too, even with nothing mapped
+        if (k.targets.empty() && k.customName.isEmpty() && k.steps == 0 && ! k.icon.isSet()
+            && ! (slot < kPoolSize && panelUsesKnob (slot)))
             continue;
 
         auto* e = surface->createNewChildElement ("KNOB");
         e->setAttribute ("slot", slot);
         e->setAttribute ("name", k.customName);
+
+        if (k.steps > 0)
+        {
+            e->setAttribute ("steps", k.steps);
+            e->setAttribute ("stepNames", k.stepNames);
+        }
+
+        k.icon.toXml (*e);
+
         if (slot < kPoolSize)
             e->setAttribute ("value", (double) pool[(size_t) slot]->get());
 
@@ -876,6 +887,9 @@ UltrapatcherProcessor::SavedPatch UltrapatcherProcessor::parsePatch (const juce:
                 k.slot = e->getIntAttribute ("slot", -1);
                 k.name = e->getStringAttribute ("name");
                 k.value = (float) e->getDoubleAttribute ("value", -1.0);
+                k.steps = juce::jlimit (0, 128, e->getIntAttribute ("steps", 0));
+                k.stepNames = e->getStringAttribute ("stepNames");
+                k.icon = IconSpec::fromXml (*e);
 
                 for (auto* te : e->getChildWithTagNameIterator ("TARGET"))
                 {
@@ -1146,6 +1160,10 @@ void UltrapatcherProcessor::finishRestore (SavedPatch& patch,
     for (const auto& k : patch.knobs)
     {
         knobs[(size_t) k.slot].customName = k.name;
+        knobs[(size_t) k.slot].steps = k.steps;
+        knobs[(size_t) k.slot].stepNames = k.stepNames;
+        knobs[(size_t) k.slot].icon = k.icon;
+        rebuildSlot (k.slot);
 
         for (const auto& t : k.targets)
         {
@@ -1174,7 +1192,7 @@ void UltrapatcherProcessor::finishRestore (SavedPatch& patch,
 
         // Put macro-style knobs back where they were. A lone identity mapping is two-way,
         // so its knob already follows the plugin's restored value.
-        if (k.slot < kPoolSize && k.value >= 0.0f && ! knobs[(size_t) k.slot].targets.empty())
+        if (k.slot < kPoolSize && k.value >= 0.0f)
         {
             bool twoWay = false;
 
