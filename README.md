@@ -92,7 +92,7 @@ The results are in `build/Ultrapatcher_artefacts/Release`. On Linux, install
 the packages listed in `.github/workflows/build.yml` first.
 
 GitHub Actions builds Windows, macOS and Linux on every push to `main`. Pushing
-a tag such as `v0.2.0` publishes those builds as a release.
+a version tag such as `v0.3.0` publishes those builds as a pre-release.
 
 The interface uses [Classic Look](https://github.com/asanielofficial/Classic-Look),
 vendored in `external/classic-look`.

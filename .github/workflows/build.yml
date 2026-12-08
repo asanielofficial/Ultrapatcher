@@ -22,10 +22,35 @@ env:
   JUCE_COMMIT: 454fe891acc8204f99f4ef1e3a28c84b1a4da145
 
 jobs:
+  # Pushing a tag like v0.3.0 creates a pre-release here, and each build below
+  # attaches its files to it. Release files do not count against the Actions
+  # artifact storage quota.
+  release:
+    name: Create release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Create the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease \
+              --title "Ultrapatcher $GITHUB_REF_NAME" --generate-notes
+
   build:
     name: Build (${{ matrix.name }})
+    needs: release
+    # On ordinary pushes the release job is skipped and the build still runs.
+    if: ${{ !cancelled() && needs.release.result != 'failure' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    permissions:
+      contents: write
 
     strategy:
       fail-fast: false
@@ -139,7 +164,21 @@ jobs:
           Compress-Archive -Path "build/Ultrapatcher_artefacts/${{ env.BUILD_TYPE }}/VST3", "build/Ultrapatcher_artefacts/${{ env.BUILD_TYPE }}/Standalone" `
             -DestinationPath "Ultrapatcher-Windows.zip"
 
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          gh release upload "$GITHUB_REF_NAME" Ultrapatcher-*.tar.gz Ultrapatcher-*.zip --clobber
+
+      # Handy for trying a branch, but optional: a full storage quota should
+      # not mark a good build as failed.
       - name: Upload build
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: Ultrapatcher-${{ matrix.name }}
@@ -149,53 +188,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Loads the Linux VST3 in a real host harness (pluginval) under a virtual
-  # display. It reports problems but does not fail the build.
-  validate:
-    name: Validate VST3 (Linux)
-    needs: build
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    timeout-minutes: 30
-
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: Ultrapatcher-Linux
-
-      - name: Install display and audio libraries
+      # Loads the Linux VST3 in a real host harness (pluginval) under a virtual
+      # display. It reports problems but does not fail the build.
+      - name: Validate VST3 (Linux)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        timeout-minutes: 30
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            xvfb libasound2-dev libfreetype-dev libfontconfig1-dev \
-            libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev \
-            libxcomposite-dev libxrender-dev libxi-dev libgl1-mesa-dev
-
-      - name: Run pluginval
-        run: |
-          tar -xzf Ultrapatcher-Linux.tar.gz
+          sudo apt-get install -y --no-install-recommends xvfb
           curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip
           unzip -q pluginval.zip
           chmod +x pluginval
-          xvfb-run -a ./pluginval --strictness-level 5 --validate-in-process --timeout-ms 60000 VST3/Ultrapatcher.vst3
-
-  # Pushing a tag like v0.3.0 attaches the builds to a GitHub release.
-  release:
-    name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Create release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          generate_release_notes: true
+          xvfb-run -a ./pluginval --strictness-level 5 --validate-in-process --timeout-ms 60000 \
+            "build/Ultrapatcher_artefacts/${BUILD_TYPE}/VST3/Ultrapatcher.vst3"
