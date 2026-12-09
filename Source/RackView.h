@@ -9,6 +9,7 @@
 //  - Click a card's dot to bypass it.
 //  - Drag a card to reorder it, or onto another chain to move it there.
 //  - The "+" slot adds the plugin selected in the browser to that chain.
+//  - Mixer swaps the rows for faders side by side, with the master.
 class RackView : public juce::Component
 {
 public:
@@ -19,6 +20,8 @@ public:
     void releaseRows();   // must run before nodes are destroyed (rows hold parameter attachments)
 
     NodeUid getSelectedDevice() const { return selectedDevice; }
+    bool isMixerShown() const { return mixerButton.getToggleState(); }
+    void showMixer (bool);
 
     std::function<void()> onSelectionChanged;
     std::function<void (NodeUid)> onOpenDevice;
@@ -45,6 +48,7 @@ public:
 
 private:
     class ChainRow;
+    class Mixer;
 
     struct CardHit { int chain = -1, device = -1; bool power = false; };
 
@@ -60,7 +64,9 @@ private:
     void clampScroll();
 
     UltrapatcherProcessor& proc;
-    juce::TextButton addChainButton { "Add chain" };
+    juce::TextButton addChainButton { "Add chain" }, mixerButton { "Mixer" };
+    std::unique_ptr<Mixer> mixer;
+    juce::Viewport mixerView;
     juce::OwnedArray<ChainRow> rows;
     std::vector<int> rowIds;
     std::vector<ChainInfo> chains;

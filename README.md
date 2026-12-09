@@ -9,10 +9,11 @@ result. Builds as a VST3 and as a standalone application.
 - **Patcher view:** hosted plugins as nodes, connected with audio and MIDI cords.
   Drag from a port to connect, or drop a node on a cord to splice it in.
 - **Rack view:** the same plugins as parallel chains, each with volume, pan,
-  mute and solo.
+  mute and solo, all summing into a master.
+- **Mixer and keyboard:** built in, see below.
 - **Nested nodes:** a rack or a patcher can be a node inside another.
 - **Surface knobs:** each knob can drive many parameters, each with its own
-  range. Drag a knob's coloured strip onto a parameter in the Parameters list.
+  range. Drag a knob's frame or name onto a parameter in the Parameters list.
 - **Modulators:** LFO, random and envelope follower, mapped the same way.
 - **Front panel:** your own layout of controls and visualizers for playing a
   patch, with controls that can change each other.
@@ -24,6 +25,25 @@ result. Builds as a VST3 and as a standalone application.
    **Settings > General**.
 2. Pick a plugin in the list and press **Add**, or drop a `.vst3` on the window.
 3. Press **Save** to keep the patch as a preset.
+
+## Mixer and keyboard
+
+**New node** (or right-click empty space) adds these.
+
+- **Mixer** in the Patcher: eight stereo inputs, each with volume, pan, mute and
+  solo, and a master level. It shows the inputs in use plus a spare. If several
+  cords already feed the Output, a new mixer takes them over. Double-click it
+  for the faders.
+- **Mixer** in the Rack: a one-channel volume, pan and mute that sits anywhere
+  in the selected chain.
+- **Mixer** button at the top of the Rack: every chain's fader side by side,
+  with the master.
+- **Keyboard** in the Patcher: double-click it to play. It is cabled to whatever
+  the incoming MIDI reaches, and anything cabled into it passes through. A
+  keyboard is also a front panel control, which plays into the patch's MIDI
+  input.
+
+All mixer settings can be mapped to knobs like any parameter.
 
 ## Ticks and icons
 
@@ -44,7 +64,7 @@ text. Presets carry their own copy of imported icons.
 Open **Panel** and press **Edit**.
 
 - **Add control** places a knob, slider, button, switch, dropdown, XY pad,
-  meter, value readout, visualizer, label, box or picture. Dropping a parameter from the
+  meter, value readout, visualizer, keyboard, label, box or picture. Dropping a parameter from the
   Parameters list makes a knob already mapped to it.
 - The inspector on the right sets source, style, colours, text size and whether
   the number is shown. With nothing selected it sets the panel's size and
@@ -54,6 +74,7 @@ Open **Panel** and press **Edit**.
   label. With nothing selected, **Hide every control's text** hides them all.
 - A **Visualizer** shows a spectrum, spectrogram, waveform or stereo field of
   the plugin's output or dry input, with speed, smoothing and level range.
+- A **Keyboard** can span one to seven octaves from the key you choose.
 - **Arrange** aligns, spaces and resizes a selection. **Snap** and **Grid**
   control the editing grid.
 - Right-click for a menu. Shortcuts (Cmd on macOS): Ctrl+Z and Ctrl+Y undo and
@@ -124,7 +145,7 @@ The results are in `build/Ultrapatcher_artefacts/Release`. On Linux, install
 the packages listed in `.github/workflows/build.yml` first.
 
 GitHub Actions builds Windows, macOS and Linux on every push to `main`. Pushing
-a version tag such as `v0.3.0` publishes those builds as a pre-release.
+a version tag such as `v0.4.0` publishes those builds as a pre-release.
 
 The interface uses [Classic Look](https://github.com/asanielofficial/Classic-Look),
 vendored in `external/classic-look`.

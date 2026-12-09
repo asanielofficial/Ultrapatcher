@@ -1,3 +1,4 @@
+#include "BuiltInViews.h"
 #include "PanelView.h"
 #include "SourceColours.h"
 #include "Visualizer.h"
@@ -420,6 +421,7 @@ public:
             case WidgetType::dropdown:
             case WidgetType::xy:
             case WidgetType::visualizer:
+            case WidgetType::keyboard:
                 break;   // drawn by their child controls
         }
 
@@ -474,6 +476,10 @@ public:
                 if (visualizer != nullptr) visualizer->setBounds (area);
                 break;
 
+            case WidgetType::keyboard:
+                if (keys != nullptr) keys->setBounds (area);
+                break;
+
             case WidgetType::label:
             case WidgetType::box:
             case WidgetType::meter:
@@ -493,6 +499,7 @@ private:
         button.reset();
         combo.reset();
         xy.reset();
+        keys.reset();   // lets go of any held notes
         captionView.reset();
         picture = {};
 
@@ -690,6 +697,15 @@ private:
                 picture = decodePicture (widget.image);
                 break;
 
+            case WidgetType::keyboard:
+                keys = std::make_unique<PlayKeys> (proc.panelKeys, widget.keyLow, widget.keyOctaves);
+
+                if (widget.colour != 0)
+                    keys->setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, juce::Colour (widget.colour));
+
+                addAndMakeVisible (*keys);
+                break;
+
             case WidgetType::visualizer:
                 if (visualizer == nullptr)
                 {
@@ -719,6 +735,7 @@ private:
     std::unique_ptr<juce::Button> button;
     std::unique_ptr<juce::ComboBox> combo;
     std::unique_ptr<XYPad> xy;
+    std::unique_ptr<PlayKeys> keys;
     std::unique_ptr<CaptionView> captionView;
     std::unique_ptr<Visualizer> visualizer;
     juce::Image picture;
@@ -1778,6 +1795,15 @@ public:
                 change ("vizRange", [this] (PanelWidget& w) { w.vizRange = rangeBox.getSelectedId(); });
         };
 
+        for (int n = 1; n <= 7; ++n)
+            octavesBox.addItem (juce::String (n), n);
+
+        for (int n = 0; n <= 8; ++n)
+            lowBox.addItem (juce::MidiMessage::getMidiNoteName (n * 12, true, true, 3), n + 1);   // as printed on the keys
+
+        octavesBox.onChange = [this] { change ("keyOctaves", [this] (PanelWidget& w) { w.keyOctaves = octavesBox.getSelectedId(); }); };
+        lowBox.onChange = [this] { change ("keyLow", [this] (PanelWidget& w) { w.keyLow = lowBox.getSelectedId() - 1; }); };
+
         textSizeBox.addItem ("Auto", 1);
 
         for (int size : { 10, 12, 14, 18, 24, 32, 48 })
@@ -1896,6 +1922,8 @@ public:
             speedBox.setSelectedId (current.vizSpeed + 1, juce::dontSendNotification);
             smoothingBox.setSelectedId (current.vizSmoothing + 1, juce::dontSendNotification);
             rangeBox.setSelectedId (current.vizRange, juce::dontSendNotification);
+            octavesBox.setSelectedId (current.keyOctaves, juce::dontSendNotification);
+            lowBox.setSelectedId (current.keyLow + 1, juce::dontSendNotification);
 
             const auto links = std::count_if (layout.links.begin(), layout.links.end(), [this] (const PanelLink& l)
             {
@@ -1916,7 +1944,10 @@ public:
 
         const bool picture = single && type == WidgetType::image;
         const bool viz = single && type == WidgetType::visualizer;
-        captionRow.setVisible (single && ! picture && ! viz);
+        const bool piano = single && type == WidgetType::keyboard;
+        captionRow.setVisible (single && ! picture && ! viz && ! piano);
+        octavesRow.setVisible (piano);
+        lowRow.setVisible (piano);
         labelRow.setVisible (! panelMode && (! single || widgetHasCaption (type)));
         iconRow.setVisible (single && widgetCanHaveIcon (type));
         ticksRow.setVisible (single && widgetCanStep (type));
@@ -1932,8 +1963,8 @@ public:
         itemsRow.setVisible (single && type == WidgetType::dropdown);
         pictureRow.setVisible (picture);
         colourRow.setVisible (! panelMode && ! picture);
-        textColourRow.setVisible (! panelMode && ! picture && ! viz);
-        textSizeRow.setVisible (! panelMode && ! picture && ! viz);
+        textColourRow.setVisible (! panelMode && ! picture && ! viz && ! piano);
+        textSizeRow.setVisible (! panelMode && ! picture && ! viz && ! piano);
         valueRow.setVisible (single && (type == WidgetType::knob || type == WidgetType::sliderV || type == WidgetType::sliderH));
         positionRow.setVisible (single);
         sizeRow.setVisible (single || panelMode);
@@ -2029,7 +2060,7 @@ private:
     std::vector<Row*> rows()
     {
         return { &captionRow, &labelRow, &iconRow, &sourceRow, &source2Row, &styleRow, &audioRow, &speedRow,
-                 &smoothingRow, &rangeRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
+                 &smoothingRow, &rangeRow, &octavesRow, &lowRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
                  &valueRow, &linksRow, &positionRow, &sizeRow, &hideLabelsRow, &backgroundRow, &backgroundPictureRow,
                  &backgroundFitRow };
     }
@@ -2203,7 +2234,7 @@ private:
     juce::ToggleButton valueToggle { "Show value" }, labelToggle { "Show the text" },
                        hideLabelsToggle { "Hide every control's text" };
     juce::TextButton iconButton, ticksButton, linksButton;
-    juce::ComboBox audioBox, speedBox, smoothingBox, rangeBox;
+    juce::ComboBox audioBox, speedBox, smoothingBox, rangeBox, octavesBox, lowBox;
     juce::TextButton pictureButton { "Choose picture..." }, backgroundChoose { "Choose..." }, backgroundClear { "Remove" };
     juce::TextButton duplicateButton { "Duplicate" }, deleteButton { "Delete" },
                      frontButton { "To front" }, backButton { "To back" };
@@ -2222,6 +2253,7 @@ private:
         ticksRow { "Ticks", { &ticksButton } }, linksRow { "Links to other controls", { &linksButton } },
         audioRow { "Audio", { &audioBox } }, speedRow { "Speed", { &speedBox } },
         smoothingRow { "Smoothing", { &smoothingBox } }, rangeRow { "Level range", { &rangeBox } },
+        octavesRow { "Octaves", { &octavesBox } }, lowRow { "Lowest key", { &lowBox } },
         hideLabelsRow { "Labels", { &hideLabelsToggle } };
 };
 

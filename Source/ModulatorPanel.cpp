@@ -20,6 +20,13 @@ public:
 
         title.setText ("Mod " + juce::String (index + 1), juce::dontSendNotification);
         title.setFont (juce::Font (juce::FontOptions (12.5f, juce::Font::bold)));
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        title.setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        title.addMouseListener (this, false);
+
+        for (auto* c : std::initializer_list<juce::Component*> { &menuButton, &typeBox, &shapeBox, &divisionBox,
+                                                                  &rateSlider, &attackSlider, &releaseSlider, &syncButton })
+            c->setMouseCursor (juce::MouseCursor::NormalCursor);
 
         menuButton.onClick = [this] { showMenu(); };
 
@@ -130,12 +137,13 @@ public:
         layoutRows();
     }
 
-    void mouseMove (const juce::MouseEvent& e) override { setHover (e.y < 14); }
+    // The card is a handle everywhere its controls are not, its name included.
+    void mouseEnter (const juce::MouseEvent&) override { setHover (true); }
     void mouseExit (const juce::MouseEvent&) override { setHover (false); }
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (e.getMouseDownY() >= 14 || e.getDistanceFromDragStart() < 6)
+        if (e.getDistanceFromDragStart() < 6)
             return;
 
         if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor (this))
@@ -149,7 +157,6 @@ private:
         if (h != hover)
         {
             hover = h;
-            setMouseCursor (h ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
             repaint();
         }
     }

@@ -40,15 +40,48 @@ const PatchNodeInfo* PatchCanvas::infoFor (NodeUid uid) const
     return nullptr;
 }
 
+// The mixer shows the inputs in use and one spare.
+int PatchCanvas::portsShown (const PatchNodeInfo& i) const
+{
+    if (i.inputPorts <= 1)
+        return 1;
+
+    int highest = -1;
+
+    for (const auto& c : cords)
+        if (c.dst == i.uid && ! c.midi)
+            highest = juce::jmax (highest, c.port);
+
+    return juce::jlimit (2, i.inputPorts, highest + 2);
+}
+
+int PatchCanvas::freePort (NodeUid uid) const
+{
+    const auto* info = infoFor (uid);
+    const int ports = info != nullptr ? info->inputPorts : 1;
+
+    for (int port = 0; port < ports; ++port)
+        if (std::none_of (cords.begin(), cords.end(), [uid, port] (const Cord& c) { return c.dst == uid && ! c.midi && c.port == port; }))
+            return port;
+
+    return 0;
+}
+
+float PatchCanvas::heightOf (const PatchNodeInfo& i) const
+{
+    return juce::jmax (kNodeH, 58.0f + 16.0f * (float) portsShown (i));
+}
+
 // A negative x means "right-aligned" (the Output node until it is moved).
 // Positions are only clamped for display, so resizing never rewrites a layout.
 juce::Rectangle<float> PatchCanvas::boundsOf (const PatchNodeInfo& i) const
 {
     const float maxX = juce::jmax (0.0f, (float) getWidth() - kNodeW);
-    const float maxY = juce::jmax (0.0f, (float) getHeight() - kNodeH);
+    const float h = heightOf (i);
+    const float maxY = juce::jmax (0.0f, (float) getHeight() - h);
     const float x = i.pos.x < 0.0f ? juce::jmax (0.0f, (float) getWidth() - kNodeW - 20.0f) : i.pos.x;
 
-    return { juce::jmin (x, maxX), juce::jmin (i.pos.y, maxY), kNodeW, kNodeH };
+    return { juce::jmin (x, maxX), juce::jmin (i.pos.y, maxY), kNodeW, h };
 }
 
 bool PatchCanvas::hasPort (const PatchNodeInfo& i, bool midi, bool output) const
@@ -59,10 +92,10 @@ bool PatchCanvas::hasPort (const PatchNodeInfo& i, bool midi, bool output) const
     return output ? i.audioOuts > 0 : i.audioIns > 0;
 }
 
-juce::Point<float> PatchCanvas::portPos (const PatchNodeInfo& i, bool midi, bool output) const
+juce::Point<float> PatchCanvas::portPos (const PatchNodeInfo& i, bool midi, bool output, int port) const
 {
     const auto b = boundsOf (i);
-    return { output ? b.getRight() : b.getX(), b.getY() + (midi ? 66.0f : 50.0f) };
+    return { output ? b.getRight() : b.getX(), b.getY() + (midi ? 66.0f : 50.0f + 16.0f * (float) port) };
 }
 
 PatchCanvas::PortHit PatchCanvas::hitPort (juce::Point<float> p) const
@@ -77,10 +110,15 @@ PatchCanvas::PortHit PatchCanvas::hitPort (juce::Point<float> p) const
                 if (! hasPort (i, midi, output))
                     continue;
 
-                const auto pos = portPos (i, midi, output);
+                const int ports = ! midi && ! output ? portsShown (i) : 1;
 
-                if (pos.getDistanceFrom (p) <= kPortRadius + 4.0f)
-                    return { true, i.uid, midi, output, pos };
+                for (int port = 0; port < ports; ++port)
+                {
+                    const auto pos = portPos (i, midi, output, port);
+
+                    if (pos.getDistanceFrom (p) <= (ports > 1 ? kPortRadius + 2.0f : kPortRadius + 4.0f))
+                        return { true, i.uid, midi, output, pos, port };
+                }
             }
     }
 
@@ -119,7 +157,7 @@ int PatchCanvas::hitCord (juce::Point<float> p, float tolerance) const
             continue;
 
         const auto a = portPos (*s, cords[(size_t) c].midi, true);
-        const auto b = portPos (*d, cords[(size_t) c].midi, false);
+        const auto b = portPos (*d, cords[(size_t) c].midi, false, cords[(size_t) c].port);
         const float dx = juce::jmax (40.0f, std::abs (b.x - a.x) * 0.5f);
         const auto c1 = a.translated (dx, 0.0f), c2 = b.translated (-dx, 0.0f);
 
@@ -259,7 +297,7 @@ void PatchCanvas::paint (juce::Graphics& g)
         if (s == nullptr || d == nullptr)
             continue;
 
-        const auto path = cordPath (portPos (*s, cord.midi, true), portPos (*d, cord.midi, false));
+        const auto path = cordPath (portPos (*s, cord.midi, true), portPos (*d, cord.midi, false, cord.port));
         const bool cordSelected = c == selectedCord, hinted = c == insertHint;
         auto colour = cord.midi ? midiColour : audioColour;
 
@@ -318,7 +356,14 @@ void PatchCanvas::paint (juce::Graphics& g)
 
         for (bool midi : { false, true })
         {
-            if (hasPort (i, midi, false))
+            if (hasPort (i, midi, false) && ! midi && i.inputPorts > 1)
+            {
+                for (int port = 0; port < portsShown (i); ++port)
+                    g.drawText ("in " + juce::String (port + 1),
+                                juce::Rectangle<float> (b.getX() + 10.0f, portPos (i, false, false, port).y - 6.0f, 40.0f, 12.0f),
+                                juce::Justification::centredLeft);
+            }
+            else if (hasPort (i, midi, false))
                 g.drawText (midi ? "midi" : "audio",
                             juce::Rectangle<float> (b.getX() + 10.0f, portPos (i, midi, false).y - 6.0f, 40.0f, 12.0f),
                             juce::Justification::centredLeft);
@@ -336,17 +381,22 @@ void PatchCanvas::paint (juce::Graphics& g)
                 if (! hasPort (i, midi, output))
                     continue;
 
-                const auto pos = portPos (i, midi, output);
                 const auto colour = midi ? midiColour : audioColour;
                 bool compatible = false;
 
                 if (dragMode == DragMode::cord && cordFrom.valid)
                     compatible = ! output && midi == cordFrom.midi && i.uid != cordFrom.uid;
 
-                g.setColour (p.dark);
-                g.fillEllipse (pos.x - kPortRadius - 1.5f, pos.y - kPortRadius - 1.5f, (kPortRadius + 1.5f) * 2, (kPortRadius + 1.5f) * 2);
-                g.setColour (compatible ? p.text : colour);
-                g.fillEllipse (pos.x - kPortRadius, pos.y - kPortRadius, kPortRadius * 2, kPortRadius * 2);
+                const int ports = ! midi && ! output ? portsShown (i) : 1;
+
+                for (int port = 0; port < ports; ++port)
+                {
+                    const auto pos = portPos (i, midi, output, port);
+                    g.setColour (p.dark);
+                    g.fillEllipse (pos.x - kPortRadius - 1.5f, pos.y - kPortRadius - 1.5f, (kPortRadius + 1.5f) * 2, (kPortRadius + 1.5f) * 2);
+                    g.setColour (compatible ? p.text : colour);
+                    g.fillEllipse (pos.x - kPortRadius, pos.y - kPortRadius, kPortRadius * 2, kPortRadius * 2);
+                }
             }
     }
 
@@ -506,16 +556,19 @@ void PatchCanvas::mouseDrag (const juce::MouseEvent& e)
         auto delta = p - dragMouseStart;
 
         // Keep the whole group inside the canvas.
-        float minX = 1.0e9f, minY = 1.0e9f, maxX = -1.0e9f, maxY = -1.0e9f;
+        float minX = 1.0e9f, minY = 1.0e9f, maxX = -1.0e9f, maxY = -1.0e9f, bottom = -1.0e9f;
 
         for (const auto& [uid, start] : dragStart)
         {
             minX = juce::jmin (minX, start.x);  maxX = juce::jmax (maxX, start.x);
             minY = juce::jmin (minY, start.y);  maxY = juce::jmax (maxY, start.y);
+
+            if (const auto* info = infoFor (uid))
+                bottom = juce::jmax (bottom, start.y + heightOf (*info));
         }
 
         delta.x = juce::jlimit (-minX, juce::jmax (-minX, (float) getWidth()  - kNodeW - maxX), delta.x);
-        delta.y = juce::jlimit (-minY, juce::jmax (-minY, (float) getHeight() - kNodeH - maxY), delta.y);
+        delta.y = juce::jlimit (-minY, juce::jmax (-minY, (float) getHeight() - bottom), delta.y);
 
         for (const auto& [uid, start] : dragStart)
             proc.setNodePosition (uid, start + delta);
@@ -540,20 +593,29 @@ void PatchCanvas::mouseUp (const juce::MouseEvent& e)
     if (dragMode == DragMode::cord)
     {
         NodeUid targetUid = 0;
+        int targetPort = 0;
         const auto port = hitPort (p);
 
         if (port.valid && ! port.output && port.midi == cordFrom.midi)
+        {
             targetUid = port.uid;
+            targetPort = port.port;
+        }
         else if (auto node = hitNode (p))
+        {
             if (const auto* info = infoFor (node); info != nullptr && hasPort (*info, cordFrom.midi, false))
+            {
                 targetUid = node;
+                targetPort = cordFrom.midi ? 0 : freePort (node);
+            }
+        }
 
         const auto from = cordFrom;
         dragMode = DragMode::none;
         cordFrom = {};
 
         if (targetUid != 0 && targetUid != from.uid)
-            proc.addCord ({ from.uid, targetUid, from.midi });
+            proc.addCord ({ from.uid, targetUid, from.midi, targetPort });
 
         refresh();
         return;

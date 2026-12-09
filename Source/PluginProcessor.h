@@ -6,6 +6,7 @@
 #include "ModulatorProcessor.h"
 #include "PanelModel.h"
 #include "AudioTap.h"
+#include "BuiltIns.h"
 
 class PoolParameter;
 
@@ -28,6 +29,7 @@ struct PatchNodeInfo
     juce::Point<float> pos;
     int audioIns = 0, audioOuts = 0;
     bool acceptsMidi = false, producesMidi = false;
+    int inputPorts = 1;       // stereo audio inputs, more than one on the mixer
 };
 
 // A cable from one node's output to another node's input. Audio cords carry
@@ -37,8 +39,9 @@ struct Cord
 {
     NodeUid src = 0, dst = 0;
     bool midi = false;
+    int port = 0;   // which stereo input of the destination (the mixer has several)
 
-    bool operator== (const Cord& o) const noexcept { return src == o.src && dst == o.dst && midi == o.midi; }
+    bool operator== (const Cord& o) const noexcept { return src == o.src && dst == o.dst && midi == o.midi && port == o.port; }
 };
 
 // One parameter a knob drives. The knob's 0..1 maps to rangeMin..rangeMax,
@@ -115,6 +118,10 @@ public:
     void loadPluginFromFile (const juce::File&);                                          // any thread
     void removeNode (NodeUid);
     void addContainer (RackMode);   // a new nested rack or patch, as a node (any thread)
+    void addBuiltIn (const juce::String& kind);   // "mixer" or "keyboard" (any thread)
+
+    // What the panel's keyboards play. It joins the MIDI coming in.
+    juce::MidiKeyboardState panelKeys;
     bool addCord (const Cord&);
     void removeCord (const Cord&);
     bool insertNodeOnCord (NodeUid, const Cord&);
@@ -144,6 +151,8 @@ public:
     int getActiveChain() const { return activeChainId; }
     ChainStripProcessor* getChainStrip (int chainId) const;
     void updateSoloSuppression();                     // also runs on the 30 Hz timer
+    ChainStripProcessor* getRackMaster() const;       // the strip every chain sums into
+    NodeUid getRackMasterUid() const;
 
     //==========================================================================
     // Knob mappings.
@@ -270,6 +279,9 @@ private:
         bool bypassed = false;
         bool isStrip = false;   // a rack chain's mixer, not a hosted plugin
         bool isContainer = false;   // a nested Ultrapatcher (a rack or a patch used as a node)
+        bool isMaster = false;      // the rack's master strip (also a strip)
+        juce::String builtIn;       // "mixer" or "keyboard"
+        int channels = 0;           // of a built-in mixer
         juce::Point<float> pos;
     };
 
@@ -282,7 +294,8 @@ private:
     };
 
     // A patch as stored in the project, before plugins are loaded.
-    struct SavedNode { NodeUid uid = 0; juce::PluginDescription desc; juce::MemoryBlock state; bool bypassed = false; bool isStrip = false; bool isContainer = false; juce::Point<float> pos; };
+    struct SavedNode { NodeUid uid = 0; juce::PluginDescription desc; juce::MemoryBlock state; bool bypassed = false; bool isStrip = false; bool isContainer = false; juce::Point<float> pos;
+                       bool isMaster = false; juce::String builtIn; int channels = 0; };
     struct SavedChain { int id = 0; juce::String name; NodeUid stripUid = 0; std::vector<NodeUid> devices; };
     struct SavedKnob { int slot = 0; juce::String name; float value = -1.0f; std::vector<MapTarget> targets;
                        int steps = 0; juce::String stepNames; IconSpec icon; };   // value < 0: not saved
@@ -352,6 +365,8 @@ private:
     ChainRecord* findChain (int chainId);
     ChainRecord* chainOfDevice (NodeUid);
     NodeUid installStrip (NodeUid fixedUid = 0, const juce::MemoryBlock& state = {});
+    NodeUid installBuiltIn (const juce::String& kind, int channels, const juce::MemoryBlock& state, NodeUid fixedUid,
+                            juce::Point<float> pos, bool bypassed, bool placeAsNew);
     NodeUid installIntoChain (std::unique_ptr<juce::AudioProcessor>, const juce::PluginDescription&, int chainId);
 
     // nesting (PatchEngine.cpp)

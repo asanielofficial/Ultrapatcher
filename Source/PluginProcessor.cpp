@@ -118,6 +118,7 @@ void UltrapatcherProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
 void UltrapatcherProcessor::releaseResources()
 {
     graph.releaseResources();
+    panelKeys.reset();
 }
 
 bool UltrapatcherProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -132,6 +133,7 @@ bool UltrapatcherProcessor::isBusesLayoutSupported (const BusesLayout& layouts) 
 void UltrapatcherProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    panelKeys.processNextMidiBuffer (midi, 0, buffer.getNumSamples(), true);
     advanceModulators (buffer);
     applyPoolToHosted();
 

@@ -1025,7 +1025,7 @@ void UltrapatcherEditor::updateStatus()
         int inPatch = 0;
 
         for (const auto& info : proc.getPatchNodes())
-            if (! info.isIO && info.subtitle != "Chain mixer")
+            if (! info.isIO && info.subtitle != "Chain mixer" && info.subtitle != "Rack master")
                 ++inPatch;
 
         const auto chainCount = (int) proc.getChains().size();
@@ -1154,6 +1154,10 @@ void UltrapatcherEditor::showContextMenu()
     menu.addSeparator();
     menu.addItem (4, "Add rack node");
     menu.addItem (5, "Add patcher node");
+    menu.addItem (6, "Add mixer");
+
+    if (proc.getMode() == RackMode::patcher)
+        menu.addItem (7, "Add keyboard");
 
     juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
 
@@ -1167,6 +1171,8 @@ void UltrapatcherEditor::showContextMenu()
         else if (result == 3) safeThis->openSettings();
         else if (result == 4) safeThis->proc.addContainer (RackMode::rack);
         else if (result == 5) safeThis->proc.addContainer (RackMode::patcher);
+        else if (result == 6) safeThis->proc.addBuiltIn ("mixer");
+        else if (result == 7) safeThis->proc.addBuiltIn ("keyboard");
     });
 }
 
@@ -1175,6 +1181,12 @@ void UltrapatcherEditor::showContextMenu()
 void UltrapatcherEditor::showNewNodeMenu()
 {
     juce::PopupMenu menu;
+    menu.addItem (3, "Mixer");
+
+    if (proc.getMode() == RackMode::patcher)
+        menu.addItem (4, "Keyboard");
+
+    menu.addSeparator();
     menu.addItem (1, "Rack node");
     menu.addItem (2, "Patcher node");
 
@@ -1187,6 +1199,8 @@ void UltrapatcherEditor::showNewNodeMenu()
 
         if (result == 1)      safeThis->proc.addContainer (RackMode::rack);
         else if (result == 2) safeThis->proc.addContainer (RackMode::patcher);
+        else if (result == 3) safeThis->proc.addBuiltIn ("mixer");
+        else if (result == 4) safeThis->proc.addBuiltIn ("keyboard");
     });
 }
 

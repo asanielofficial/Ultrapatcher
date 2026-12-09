@@ -4,6 +4,24 @@
 #include "SourceColours.h"
 #include "Theme.h"
 
+class TrashButton : public juce::Button
+{
+public:
+    TrashButton() : juce::Button ("Delete mapping") { setTooltip ("Delete this mapping"); }
+
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        classic::raised (g, getLocalBounds(), down, over);
+
+        const auto icon = juce::Drawable::parseSVGPath ("M4 6 H20 M9 6 V3.5 H15 V6 M6 6 L7 21 H17 L18 6 M10 10 V17 M14 10 V17");
+        const float side = (float) juce::jmin (getWidth(), getHeight()) - 8.0f;
+        const auto to = getLocalBounds().toFloat().withSizeKeepingCentre (side, side).translated (down ? 1.0f : 0.0f, down ? 1.0f : 0.0f);
+        g.setColour (theme::pal().text);
+        g.strokePath (icon, juce::PathStrokeType (1.8f),
+                      juce::AffineTransform::scale (side / 24.0f).translated (to.getX(), to.getY()));
+    }
+};
+
 struct MappingRow
 {
     juce::String label;
@@ -23,35 +41,50 @@ public:
     MappingEditor (UltrapatcherProcessor& p, Provider rowsProvider, juce::String emptyMessage, juce::String firstColumn)
         : proc (p), provider (std::move (rowsProvider)), empty (std::move (emptyMessage)), header (std::move (firstColumn))
     {
+        addAndMakeVisible (close);
+        close.setTooltip ("Close");
+        close.onClick = [this]
+        {
+            if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
+                box->dismiss();
+        };
         rebuild();
     }
 
     void paint (juce::Graphics& g) override
     {
         g.fillAll (theme::pal().face);
+
+        const juce::Rectangle<int> bar (0, 0, getWidth(), kTitle - 2);
+        theme::caption (g, bar, true);
+        g.setColour (theme::pal().titleText);
+        g.setFont (classic::font (true));
+        g.drawText ("Mappings", bar.reduced (8, 0), juce::Justification::centredLeft);
+
         g.setColour (theme::muted());
         g.setFont (juce::Font (juce::FontOptions (12.0f)));
 
         if (rows.isEmpty())
         {
-            g.drawFittedText (empty, getLocalBounds().reduced (16), juce::Justification::centred, 3);
+            g.drawFittedText (empty, getLocalBounds().withTrimmedTop (kTitle).reduced (16, 6), juce::Justification::centred, 3);
             return;
         }
 
-        g.drawText (header, 12, 6, 200, 18, juce::Justification::centredLeft);
-        g.drawText ("Source at 0", 232, 6, 150, 18, juce::Justification::centred);
-        g.drawText ("Source at 1", 390, 6, 150, 18, juce::Justification::centred);
+        g.drawText (header, 12, kTitle + 4, 200, 18, juce::Justification::centredLeft);
+        g.drawText ("Source at 0", 232, kTitle + 4, 150, 18, juce::Justification::centred);
+        g.drawText ("Source at 1", 390, kTitle + 4, 150, 18, juce::Justification::centred);
 
         for (int i = 0; i < rows.size(); ++i)
         {
             g.setColour (sourceColour (rows[i]->slot));
-            g.fillRect (juce::Rectangle<int> (4, 28 + i * 30 + 3, 3, 18));
+            g.fillRect (juce::Rectangle<int> (4, kTitle + 26 + i * 30 + 3, 3, 18));
         }
     }
 
     void resized() override
     {
-        int y = 28;
+        close.setBounds (getWidth() - 23, 2, 21, kTitle - 6);
+        int y = kTitle + 26;
 
         for (auto* r : rows)
         {
@@ -69,7 +102,7 @@ private:
         int slot = 0, targetIndex = 0;
         juce::Label label;
         juce::Slider low, high;
-        juce::TextButton remove { "x" };
+        TrashButton remove;
     };
 
     void rebuild()
@@ -121,12 +154,15 @@ private:
                 addAndMakeVisible (c);
         }
 
-        setSize (586, juce::jmax (80, 34 + (int) specs.size() * 30));
+        setSize (586, juce::jmax (80 + kTitle, kTitle + 32 + (int) specs.size() * 30));
         resized();
         repaint();
     }
 
+    static constexpr int kTitle = 26;
+
     UltrapatcherProcessor& proc;
+    juce::TextButton close { "X" };
     Provider provider;
     juce::String empty, header;
     juce::OwnedArray<Row> rows;

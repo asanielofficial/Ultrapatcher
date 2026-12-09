@@ -14,6 +14,8 @@
 //    cords around it so signal keeps flowing.
 //  - Ctrl or Cmd+A selects everything. Escape clears the selection.
 //  - Double-click a node to open its plugin window.
+//  - A mixer shows its used inputs and one spare; dropping a cord on its body
+//    takes the first free one.
 class PatchCanvas : public juce::Component
 {
 public:
@@ -50,11 +52,15 @@ private:
         NodeUid uid = 0;
         bool midi = false, output = false;
         juce::Point<float> pos;
+        int port = 0;
     };
 
     const PatchNodeInfo* infoFor (NodeUid) const;
     juce::Rectangle<float> boundsOf (const PatchNodeInfo&) const;
-    juce::Point<float> portPos (const PatchNodeInfo&, bool midi, bool output) const;
+    juce::Point<float> portPos (const PatchNodeInfo&, bool midi, bool output, int port = 0) const;
+    int portsShown (const PatchNodeInfo&) const;   // audio inputs drawn on a node
+    int freePort (NodeUid) const;
+    float heightOf (const PatchNodeInfo&) const;
     bool hasPort (const PatchNodeInfo&, bool midi, bool output) const;
     PortHit hitPort (juce::Point<float>) const;
     NodeUid hitNode (juce::Point<float>) const;

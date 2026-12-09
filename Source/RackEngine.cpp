@@ -45,6 +45,20 @@ ChainStripProcessor* UltrapatcherProcessor::getChainStrip (int chainId) const
     return nullptr;
 }
 
+NodeUid UltrapatcherProcessor::getRackMasterUid() const
+{
+    for (const auto& n : nodes)
+        if (n.isMaster)
+            return n.uid;
+
+    return 0;
+}
+
+ChainStripProcessor* UltrapatcherProcessor::getRackMaster() const
+{
+    return dynamic_cast<ChainStripProcessor*> (getNodeProcessor (getRackMasterUid()));
+}
+
 NodeUid UltrapatcherProcessor::installStrip (NodeUid fixedUid, const juce::MemoryBlock& state)
 {
     auto strip = std::make_unique<ChainStripProcessor>();
@@ -172,6 +186,22 @@ void UltrapatcherProcessor::rebuildRackWiring()
 
     addCordInternal ({ kInputUid, kOutputUid, true });
 
+    // Every chain sums into the master. Racks saved before it existed get one.
+    auto master = getRackMasterUid();
+
+    if (master == 0)
+    {
+        master = installStrip();
+
+        if (auto* rec = findNode (master))
+        {
+            rec->isMaster = true;
+            rec->name = "Master";
+        }
+    }
+
+    addCordInternal ({ master, kOutputUid, false });
+
     for (const auto& chain : chains)
     {
         NodeUid audioSrc = kInputUid, midiSrc = kInputUid;
@@ -200,7 +230,7 @@ void UltrapatcherProcessor::rebuildRackWiring()
         }
 
         addCordInternal ({ audioSrc, chain.stripUid, false });
-        addCordInternal ({ chain.stripUid, kOutputUid, false });
+        addCordInternal ({ chain.stripUid, master, false });
 
         if (midiSrc != kInputUid)
             addCordInternal ({ midiSrc, kOutputUid, true });
@@ -255,6 +285,16 @@ void UltrapatcherProcessor::layoutRackAsPatch()
         if (auto* rec = findNode (chains[i].stripUid))
             rec->name = chains[i].name + " mixer";
     }
+
+    if (const auto master = getRackMasterUid(); master != 0)
+    {
+        float right = 200.0f;
+
+        for (const auto& chain : chains)
+            right = juce::jmax (right, 200.0f + 170.0f * (float) (chain.devices.size() + 1));
+
+        setNodePosition (master, { right, 40.0f });
+    }
 }
 
 // Solo is rack-wide: while any strip is soloed, every other strip is muted.
@@ -263,12 +303,12 @@ void UltrapatcherProcessor::updateSoloSuppression()
     bool anySolo = false;
 
     for (const auto& n : nodes)
-        if (n.isStrip)
+        if (n.isStrip && ! n.isMaster)
             if (auto* strip = dynamic_cast<ChainStripProcessor*> (n.graphNode->getProcessor()))
                 anySolo = anySolo || strip->solo->get();
 
     for (const auto& n : nodes)
-        if (n.isStrip)
+        if (n.isStrip && ! n.isMaster)
             if (auto* strip = dynamic_cast<ChainStripProcessor*> (n.graphNode->getProcessor()))
                 strip->suppressed = anySolo && ! strip->solo->get();
 }

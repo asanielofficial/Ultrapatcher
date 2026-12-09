@@ -1,4 +1,73 @@
 #include "RackView.h"
+#include "BuiltInViews.h"
+
+//==============================================================================
+// Every chain's strip side by side, then the master they all sum into.
+class RackView::Mixer : public juce::Component
+{
+public:
+    explicit Mixer (UltrapatcherProcessor& p) : proc (p) {}
+
+    void refresh (const std::vector<ChainInfo>& chains)
+    {
+        std::vector<int> wanted;
+
+        for (const auto& c : chains)
+            wanted.push_back (c.id);
+
+        auto* master = proc.getRackMaster();
+
+        if (wanted != ids || (master != nullptr) != (masterStrip != nullptr))
+        {
+            release();
+            ids = wanted;
+
+            for (const auto& c : chains)
+                if (auto* strip = proc.getChainStrip (c.id))
+                    addAndMakeVisible (strips.add (new StripView (c.name, *strip->volume, *strip->pan, *strip->mute, strip->solo)));
+
+            if (master != nullptr)
+            {
+                masterStrip = std::make_unique<StripView> ("Master", *master->volume, *master->pan, *master->mute, nullptr);
+                addAndMakeVisible (*masterStrip);
+            }
+        }
+
+        for (int i = 0; i < strips.size() && i < (int) chains.size(); ++i)
+            strips[i]->setTitle (chains[(size_t) i].name);
+    }
+
+    // the strips are attached to parameters of nodes that may be about to go
+    void release()
+    {
+        strips.clear();
+        masterStrip.reset();
+        ids.clear();
+    }
+
+    int idealWidth() const { return (strips.size() + 1) * StripView::kWidth + 28; }
+
+    void paint (juce::Graphics& g) override { g.fillAll (theme::pal().window); }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (8);
+
+        for (auto* s : strips)
+            s->setBounds (area.removeFromLeft (StripView::kWidth));
+
+        area.removeFromLeft (12);
+
+        if (masterStrip != nullptr)
+            masterStrip->setBounds (area.removeFromLeft (StripView::kWidth));
+    }
+
+private:
+    UltrapatcherProcessor& proc;
+    std::vector<int> ids;
+    juce::OwnedArray<StripView> strips;
+    std::unique_ptr<StripView> masterStrip;
+};
 
 //==============================================================================
 // The mixer header of one chain. Its controls bind straight to the chain
@@ -96,13 +165,35 @@ RackView::RackView (UltrapatcherProcessor& p) : proc (p)
     setWantsKeyboardFocus (true);
     addAndMakeVisible (addChainButton);
     addChainButton.onClick = [this] { proc.addChain(); };
+
+    mixer = std::make_unique<Mixer> (proc);
+    mixerView.setViewedComponent (mixer.get(), false);
+    addChildComponent (mixerView);
+    addAndMakeVisible (mixerButton);
+    mixerButton.setClickingTogglesState (true);
+    mixerButton.onClick = [this] { showMixer (mixerButton.getToggleState()); };
     refresh();
 }
 
 RackView::~RackView() = default;
 
+void RackView::showMixer (bool show)
+{
+    mixerButton.setToggleState (show, juce::dontSendNotification);
+    mixerView.setVisible (show);
+
+    for (auto* r : rows)
+        r->setVisible (! show);
+
+    if (show && selectedDevice != 0)
+        select (0, 0);
+
+    refresh();
+}
+
 void RackView::releaseRows()
 {
+    mixer->release();
     rows.clear();
     rowIds.clear();
     dragUid = 0;
@@ -133,13 +224,20 @@ void RackView::refresh()
         rows.clear();
 
         for (const auto& c : chains)
-            addAndMakeVisible (rows.add (new ChainRow (proc, c.id)));
+            addChildComponent (rows.add (new ChainRow (proc, c.id)));
 
         rowIds = ids;
     }
 
     for (int i = 0; i < rows.size(); ++i)
+    {
         rows[i]->setName (chains[(size_t) i].name);
+        rows[i]->setVisible (! isMixerShown());
+    }
+
+    // nothing to attach to until the rack is showing: the view is also built in Patcher mode
+    if (isMixerShown() && proc.getMode() == RackMode::rack)
+        mixer->refresh (chains);
 
     if (selectedDevice != 0 && infoFor (selectedDevice) == nullptr)
         selectedDevice = 0;
@@ -225,6 +323,12 @@ void RackView::clampScroll()
 void RackView::resized()
 {
     addChainButton.setBounds (10, 8, 110, 28);
+    mixerButton.setBounds (126, 8, 80, 28);
+
+    mixerView.setBounds (getLocalBounds().withTrimmedTop (kTopBar).reduced (4, 2));
+    mixer->setSize (juce::jmax (mixer->idealWidth(), mixerView.getMaximumVisibleWidth()),
+                    juce::jmax (260, mixerView.getHeight() - (mixer->idealWidth() > mixerView.getWidth() ? mixerView.getScrollBarThickness() : 0)));
+    mixer->resized();   // strips may be new even when the size is not
     clampScroll();
 
     for (int i = 0; i < rows.size(); ++i)
@@ -236,6 +340,12 @@ void RackView::paint (juce::Graphics& g)
 {
     const auto& p = theme::pal();
     g.fillAll (p.window);
+
+    if (isMixerShown())
+    {
+        paintTopBar (g);
+        return;
+    }
 
     if (chains.empty())
     {
@@ -332,7 +442,7 @@ void RackView::paintTopBar (juce::Graphics& g)
     g.setColour (theme::muted());
     g.setFont (juce::Font (juce::FontOptions (13.0f)));
     g.drawText ("Chains run in parallel and sum at the output. Devices in a chain run in order.",
-                juce::Rectangle<int> (130, 7, getWidth() - 140, 28), juce::Justification::centredLeft);
+                juce::Rectangle<int> (218, 7, getWidth() - 228, 28), juce::Justification::centredLeft);
 }
 
 void RackView::paintOverChildren (juce::Graphics& g)
@@ -380,6 +490,9 @@ void RackView::mouseDown (const juce::MouseEvent& e)
 {
     if (isShowing())
         grabKeyboardFocus();
+    if (isMixerShown())
+        return;
+
     const auto p = e.getPosition();
     const auto hit = hitCard (p);
 
@@ -490,6 +603,9 @@ void RackView::mouseUp (const juce::MouseEvent&)
 
 void RackView::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (isMixerShown())
+        return;
+
     const auto hit = hitCard (e.getPosition());
 
     if (hit.chain >= 0 && ! hit.power && onOpenDevice)

@@ -105,8 +105,12 @@ juce::Array<PatchNodeInfo> UltrapatcherProcessor::getPatchNodes() const
         info.name = n.name;
         info.subtitle = n.desc.manufacturerName;
 
-        if (n.isStrip)
+        if (n.isMaster)
+            info.subtitle = "Rack master";
+        else if (n.isStrip)
             info.subtitle = "Chain mixer";
+        else if (n.builtIn.isNotEmpty())
+            info.subtitle = "Built in";
         else if (n.isContainer)
             info.subtitle = "Nested " + juce::String (dynamic_cast<UltrapatcherProcessor*> (n.graphNode->getProcessor()) != nullptr
                                                           && dynamic_cast<UltrapatcherProcessor*> (n.graphNode->getProcessor())->getMode() == RackMode::rack
@@ -119,6 +123,10 @@ juce::Array<PatchNodeInfo> UltrapatcherProcessor::getPatchNodes() const
         info.audioOuts = p->getTotalNumOutputChannels();
         info.acceptsMidi = p->acceptsMidi();
         info.producesMidi = p->producesMidi();
+
+        if (auto* mixer = dynamic_cast<MixerProcessor*> (p))
+            info.inputPorts = mixer->getNumChannels();
+
         list.add (info);
     }
 
@@ -151,17 +159,18 @@ std::vector<UltrapatcherProcessor::Conn> UltrapatcherProcessor::connectionsFor (
     }
 
     const int ns = juce::jmin (2, audioOutputsOf (c.src));
-    const int nd = juce::jmin (2, audioInputsOf (c.dst));
+    const int first = 2 * c.port;
+    const int nd = juce::jmin (2, audioInputsOf (c.dst) - first);
 
     if (ns <= 0 || nd <= 0)
         return out;
 
     if (ns == 1)
-        for (int ch = 0; ch < nd; ++ch) out.push_back ({ { s, 0 }, { d, ch } });
+        for (int ch = 0; ch < nd; ++ch) out.push_back ({ { s, 0 }, { d, first + ch } });
     else if (nd == 1)
-        for (int ch = 0; ch < ns; ++ch) out.push_back ({ { s, ch }, { d, 0 } });
+        for (int ch = 0; ch < ns; ++ch) out.push_back ({ { s, ch }, { d, first } });
     else
-        for (int ch = 0; ch < juce::jmin (ns, nd); ++ch) out.push_back ({ { s, ch }, { d, ch } });
+        for (int ch = 0; ch < juce::jmin (ns, nd); ++ch) out.push_back ({ { s, ch }, { d, first + ch } });
 
     return out;
 }
@@ -228,7 +237,7 @@ bool UltrapatcherProcessor::cordIsValid (const Cord& c, juce::String& why) const
             return false;
         }
     }
-    else if (audioOutputsOf (c.src) <= 0 || audioInputsOf (c.dst) <= 0)
+    else if (audioOutputsOf (c.src) <= 0 || audioInputsOf (c.dst) <= 0 || c.port < 0 || 2 * c.port >= audioInputsOf (c.dst))
     {
         why = "Audio cords need an audio output and an audio input";
         return false;
@@ -386,7 +395,7 @@ bool UltrapatcherProcessor::insertNodeOnCord (NodeUid uid, const Cord& cord)
     removeCordInternal (cord);
 
     const Cord a { cord.src, uid, cord.midi };
-    const Cord b { uid, cord.dst, cord.midi };
+    const Cord b { uid, cord.dst, cord.midi, cord.port };
 
     if (addCordInternal (a) && addCordInternal (b))
     {
@@ -431,6 +440,16 @@ NodeUid UltrapatcherProcessor::installNode (std::unique_ptr<juce::AudioProcessor
 
     rec.graphNode->setBypassed (bypassed);
     rec.graphNode->getProcessor()->addListener (nodeWatcher.get());
+
+    // known before wiring, which depends on it
+    if (auto* own = dynamic_cast<BuiltInProcessor*> (rec.graphNode->getProcessor()))
+    {
+        rec.builtIn = own->kind();
+
+        if (auto* mixer = dynamic_cast<MixerProcessor*> (own))
+            rec.channels = mixer->getNumChannels();
+    }
+
     nodes.push_back (rec);
 
     if (autoWire && mode == RackMode::patcher)
@@ -451,6 +470,38 @@ void UltrapatcherProcessor::autoWireNode (NodeUid uid)
     for (const auto& c : cords)
         if (! c.midi && c.dst == kOutputUid)
             feeding.push_back (c);
+
+    const auto* rec = findNode (uid);
+
+    // A keyboard plays whatever the incoming MIDI plays, without doubling it.
+    if (rec != nullptr && rec->builtIn == "keyboard")
+    {
+        for (const auto& c : std::vector<Cord> (cords))
+            if (c.midi && c.src == kInputUid && c.dst != uid)
+                addCordInternal ({ uid, c.dst, true });
+
+        lastError.clear();
+        return;
+    }
+
+    // A mixer takes over everything that was feeding the Output.
+    if (rec != nullptr && rec->builtIn == "mixer" && feeding.size() > 1)
+    {
+        int port = 0;
+
+        for (const auto& c : feeding)
+        {
+            if (port >= MixerProcessor::kChannels || c.src == uid)
+                break;
+
+            removeCordInternal (c);
+            addCordInternal ({ c.src, uid, false, port++ });
+        }
+
+        addCordInternal ({ uid, kOutputUid, false });
+        lastError.clear();
+        return;
+    }
 
     if (audioIn && audioOut && feeding.size() == 1)
         insertNodeOnCord (uid, feeding.front());
@@ -576,7 +627,7 @@ void UltrapatcherProcessor::removeNode (NodeUid uid)
 
             for (const auto& i : ins)
                 for (const auto& o : outs)
-                    addCordInternal ({ i.src, o.dst, midi });
+                    addCordInternal ({ i.src, o.dst, midi, o.port });
         }
 
         lastError.clear();
@@ -714,7 +765,12 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml()
 
         if (n.isStrip)
         {
-            e->setAttribute ("kind", "strip");
+            e->setAttribute ("kind", n.isMaster ? "master" : "strip");
+        }
+        else if (n.builtIn.isNotEmpty())
+        {
+            e->setAttribute ("kind", n.builtIn);
+            e->setAttribute ("channels", n.channels);
         }
         else if (n.isContainer)
         {
@@ -749,6 +805,9 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml()
         e->setAttribute ("src", (int) c.src);
         e->setAttribute ("dst", (int) c.dst);
         e->setAttribute ("midi", c.midi);
+
+        if (c.port != 0)
+            e->setAttribute ("port", c.port);
     }
 
     auto* surface = xml.createNewChildElement ("SURFACE");
@@ -835,7 +894,15 @@ UltrapatcherProcessor::SavedPatch UltrapatcherProcessor::parsePatch (const juce:
             {
                 SavedNode sn;
                 sn.uid = (NodeUid) e->getIntAttribute ("uid", 0);
-                sn.isStrip = e->getStringAttribute ("kind") == "strip";
+                const auto kind = e->getStringAttribute ("kind");
+                sn.isMaster = kind == "master";
+                sn.isStrip = kind == "strip" || sn.isMaster;
+
+                if (kind == "mixer" || kind == "keyboard")
+                {
+                    sn.builtIn = kind;
+                    sn.channels = e->getIntAttribute ("channels", 0);
+                }
                 sn.isContainer = e->getStringAttribute ("kind") == "container";
                 sn.desc.name = e->getStringAttribute ("name");
                 auto* pluginXml = e->getChildByName ("PLUGIN");
@@ -843,7 +910,7 @@ UltrapatcherProcessor::SavedPatch UltrapatcherProcessor::parsePatch (const juce:
                 if (sn.uid < kFirstPluginUid)
                     continue;
 
-                if (! sn.isStrip && ! sn.isContainer && (pluginXml == nullptr || ! sn.desc.loadFromXml (*pluginXml)))
+                if (! sn.isStrip && ! sn.isContainer && sn.builtIn.isEmpty() && (pluginXml == nullptr || ! sn.desc.loadFromXml (*pluginXml)))
                     continue;
 
                 sn.state.fromBase64Encoding (e->getStringAttribute ("state"));
@@ -877,7 +944,7 @@ UltrapatcherProcessor::SavedPatch UltrapatcherProcessor::parsePatch (const juce:
         if (auto* cordsXml = xml.getChildByName ("CORDS"))
             for (auto* e : cordsXml->getChildWithTagNameIterator ("CORD"))
                 p.cords.push_back ({ (NodeUid) e->getIntAttribute ("src"), (NodeUid) e->getIntAttribute ("dst"),
-                                     e->getBoolAttribute ("midi", false) });
+                                     e->getBoolAttribute ("midi", false), e->getIntAttribute ("port", 0) });
 
         if (auto* surface = xml.getChildByName ("SURFACE"))
         {
@@ -1045,7 +1112,7 @@ void UltrapatcherProcessor::restorePatch (SavedPatch patch)
     auto job = std::make_shared<RestoreJob>();
     job->patch = std::move (patch);
     job->remaining = (int) std::count_if (job->patch.nodes.begin(), job->patch.nodes.end(),
-                                          [] (const SavedNode& n) { return ! n.isStrip && ! n.isContainer; });
+                                          [] (const SavedNode& n) { return ! n.isStrip && ! n.isContainer && n.builtIn.isEmpty(); });
     job->generation = generation;
 
     if (job->remaining == 0)
@@ -1061,7 +1128,7 @@ void UltrapatcherProcessor::restorePatch (SavedPatch patch)
 
     for (const auto& sn : job->patch.nodes)
     {
-        if (sn.isStrip || sn.isContainer)
+        if (sn.isStrip || sn.isContainer || sn.builtIn.isNotEmpty())
             continue;
 
         formatManager.createPluginInstanceAsync (sn.desc, sr, bs,
@@ -1090,7 +1157,24 @@ void UltrapatcherProcessor::finishRestore (SavedPatch& patch,
     {
         if (sn.isStrip)
         {
-            installStrip (sn.uid, sn.state);
+            const auto uid = installStrip (sn.uid, sn.state);
+
+            if (auto* rec = findNode (uid))
+            {
+                rec->isMaster = sn.isMaster;
+
+                if (sn.isMaster)
+                    rec->name = "Master";
+
+                rec->pos = sn.pos.x < 0.0f ? rec->pos : sn.pos;
+            }
+
+            continue;
+        }
+
+        if (sn.builtIn.isNotEmpty())
+        {
+            installBuiltIn (sn.builtIn, sn.channels, sn.state, sn.uid, sn.pos, sn.bypassed, false);
             continue;
         }
 
@@ -1300,6 +1384,49 @@ void UltrapatcherProcessor::doAddContainer (RackMode nestedMode)
     lastError.clear();
     installContainer (nestedMode, nestedMode == RackMode::rack ? "Rack" : "Patcher", {}, 0, { -1.0f, -1.0f },
                       false, true, true);
+}
+
+//==============================================================================
+// Built-in nodes.
+NodeUid UltrapatcherProcessor::installBuiltIn (const juce::String& kind, int channels, const juce::MemoryBlock& state,
+                                               NodeUid fixedUid, juce::Point<float> pos, bool bypassed, bool placeAsNew)
+{
+    std::unique_ptr<juce::AudioProcessor> processor;
+
+    if (kind == "mixer")
+        processor = std::make_unique<MixerProcessor> (channels == 1 ? 1 : MixerProcessor::kChannels);
+    else if (kind == "keyboard")
+        processor = std::make_unique<KeyboardProcessor>();
+    else
+        return 0;
+
+    if (state.getSize() > 0)
+        processor->setStateInformation (state.getData(), (int) state.getSize());
+
+    juce::PluginDescription desc;
+    desc.name = processor->getName();
+
+    if (placeAsNew && mode == RackMode::rack)
+        return installIntoChain (std::move (processor), desc, activeChainId);
+
+    return installNode (std::move (processor), desc, fixedUid, pos, bypassed, placeAsNew);
+}
+
+void UltrapatcherProcessor::addBuiltIn (const juce::String& kind)
+{
+    juce::WeakReference<UltrapatcherProcessor> weak (this);
+
+    juce::MessageManager::callAsync ([weak, kind]
+    {
+        if (weak == nullptr)
+            return;
+
+        weak->lastError.clear();
+
+        // a rack chain has one signal path, so its mixer has one channel
+        weak->installBuiltIn (kind, weak->mode == RackMode::rack ? 1 : MixerProcessor::kChannels,
+                              {}, 0, { -1.0f, -1.0f }, false, true);
+    });
 }
 
 //==============================================================================

@@ -7,11 +7,11 @@
 // instance's sources. The patch lives on its own screen; the panel is what you
 // play. It is part of the preset.
 // New types go at the end: presets store the name, menus list them in this order.
-enum class WidgetType { knob, sliderV, sliderH, button, xy, label, box, meter, toggle, dropdown, readout, image, visualizer };
+enum class WidgetType { knob, sliderV, sliderH, button, xy, label, box, meter, toggle, dropdown, readout, image, visualizer, keyboard };
 
 inline constexpr WidgetType kWidgetTypes[] = { WidgetType::knob, WidgetType::sliderV, WidgetType::sliderH, WidgetType::button,
                                                WidgetType::toggle, WidgetType::dropdown, WidgetType::xy, WidgetType::meter,
-                                               WidgetType::readout, WidgetType::visualizer, WidgetType::label, WidgetType::box,
+                                               WidgetType::readout, WidgetType::visualizer, WidgetType::keyboard, WidgetType::label, WidgetType::box,
                                                WidgetType::image };
 
 struct PanelWidget
@@ -42,6 +42,10 @@ struct PanelWidget
     int vizSmoothing = 50;   // percent
     int vizRange = 72;       // decibels from top to bottom
 
+    // keyboard
+    int keyLow = 4;          // lowest key as note number / 12 (4 is the C below middle C)
+    int keyOctaves = 2;
+
     bool operator== (const PanelWidget& o) const { return bounds == o.bounds && sameContent (o) && id == o.id; }
     bool operator!= (const PanelWidget& o) const { return ! operator== (o); }
 
@@ -52,7 +56,7 @@ struct PanelWidget
             && textColour == o.textColour && textSize == o.textSize && style == o.style && showValue == o.showValue
             && items == o.items && image == o.image && showLabel == o.showLabel && steps == o.steps
             && stepNames == o.stepNames && icon == o.icon && vizInput == o.vizInput && vizSpeed == o.vizSpeed
-            && vizSmoothing == o.vizSmoothing && vizRange == o.vizRange;
+            && vizSmoothing == o.vizSmoothing && vizRange == o.vizRange && keyLow == o.keyLow && keyOctaves == o.keyOctaves;
     }
 };
 
@@ -122,7 +126,8 @@ inline juce::StringArray widgetStyleNames (WidgetType t)
         case WidgetType::xy:
         case WidgetType::meter:
         case WidgetType::toggle:
-        case WidgetType::dropdown: break;
+        case WidgetType::dropdown:
+        case WidgetType::keyboard: break;
     }
 
     return {};
@@ -145,6 +150,7 @@ inline const char* widgetTypeName (WidgetType t)
         case WidgetType::readout:  return "readout";
         case WidgetType::image:    return "image";
         case WidgetType::visualizer: return "visualizer";
+        case WidgetType::keyboard: return "keyboard";
     }
 
     return "knob";
@@ -176,6 +182,7 @@ inline juce::String widgetTypeLabel (WidgetType t)
         case WidgetType::readout:  return "Value readout";
         case WidgetType::image:    return "Picture";
         case WidgetType::visualizer: return "Visualizer";
+        case WidgetType::keyboard: return "Keyboard";
     }
 
     return {};
@@ -198,6 +205,7 @@ inline juce::Point<int> defaultWidgetSize (WidgetType t)
         case WidgetType::readout:  return { 96, 48 };
         case WidgetType::image:    return { 200, 140 };
         case WidgetType::visualizer: return { 280, 140 };
+        case WidgetType::keyboard: return { 360, 90 };
     }
 
     return { 90, 110 };
@@ -205,7 +213,8 @@ inline juce::Point<int> defaultWidgetSize (WidgetType t)
 
 inline bool widgetHasSource (WidgetType t)
 {
-    return t != WidgetType::label && t != WidgetType::box && t != WidgetType::image && t != WidgetType::visualizer;
+    return t != WidgetType::label && t != WidgetType::box && t != WidgetType::image && t != WidgetType::visualizer
+        && t != WidgetType::keyboard;
 }
 
 // Meters and readouts only watch a source, so they can also follow a modulator.
@@ -220,10 +229,13 @@ inline bool widgetCanStep (WidgetType t)
 // Whether the type has a caption that can be hidden. A Label is nothing but text.
 inline bool widgetHasCaption (WidgetType t)
 {
-    return t != WidgetType::label && t != WidgetType::image && t != WidgetType::visualizer;
+    return t != WidgetType::label && t != WidgetType::image && t != WidgetType::visualizer && t != WidgetType::keyboard;
 }
 
-inline bool widgetCanHaveIcon (WidgetType t) { return t != WidgetType::image && t != WidgetType::visualizer; }
+inline bool widgetCanHaveIcon (WidgetType t)
+{
+    return t != WidgetType::image && t != WidgetType::visualizer && t != WidgetType::keyboard;
+}
 
 inline juce::StringArray widgetChoices (const PanelWidget& w)
 {
@@ -316,6 +328,12 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
             we->setAttribute ("vizRange", w.vizRange);
         }
 
+        if (w.type == WidgetType::keyboard)
+        {
+            we->setAttribute ("keyLow", w.keyLow);
+            we->setAttribute ("keyOctaves", w.keyOctaves);
+        }
+
         w.icon.toXml (*we);
     }
 
@@ -376,6 +394,8 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.vizSpeed = juce::jlimit (0, 2, we->getIntAttribute ("vizSpeed", 1));
         w.vizSmoothing = juce::jlimit (0, 100, we->getIntAttribute ("vizSmoothing", 50));
         w.vizRange = juce::jlimit (24, 120, we->getIntAttribute ("vizRange", 72));
+        w.keyLow = juce::jlimit (0, 8, we->getIntAttribute ("keyLow", 4));
+        w.keyOctaves = juce::jlimit (1, 7, we->getIntAttribute ("keyOctaves", 2));
         w.icon = IconSpec::fromXml (*we);
         panel.nextId = juce::jmax (panel.nextId, w.id + 1);
         panel.widgets.push_back (std::move (w));

@@ -13,6 +13,12 @@ public:
         addAndMakeVisible (nameLabel);
         addAndMakeVisible (mappingsButton);
 
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        nameLabel.setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        nameLabel.addMouseListener (this, false);
+        knob.setMouseCursor (juce::MouseCursor::NormalCursor);
+        mappingsButton.setMouseCursor (juce::MouseCursor::NormalCursor);
+
         knob.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         knob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 16);
         knob.setNumDecimalPlacesToDisplay (2);
@@ -116,15 +122,17 @@ public:
         }
 
         nameLabel.setBounds (nameRow);
-        knob.setBounds (area);
+        knob.setBounds (area.withSizeKeepingCentre (juce::jlimit (60, juce::jmax (60, area.getWidth() - 34), area.getHeight() - 14),
+                                                    area.getHeight()));
     }
 
-    void mouseMove (const juce::MouseEvent& e) override { setHover (e.y < 14); }
+    // The card is a handle everywhere its controls are not, its name included.
+    void mouseEnter (const juce::MouseEvent&) override { setHover (true); }
     void mouseExit (const juce::MouseEvent&) override { setHover (false); }
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (e.getMouseDownY() >= 14 || e.getDistanceFromDragStart() < 6)
+        if (e.getDistanceFromDragStart() < 6)
             return;
 
         if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor (this))
@@ -179,7 +187,6 @@ private:
         if (h != hover)
         {
             hover = h;
-            setMouseCursor (h ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
             repaint();
         }
     }
