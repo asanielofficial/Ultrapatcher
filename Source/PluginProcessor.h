@@ -121,7 +121,14 @@ public:
     void addBuiltIn (const juce::String& kind);   // "mixer" or "keyboard" (any thread)
 
     // What the panel's keyboards play. It joins the MIDI coming in.
-    juce::MidiKeyboardState panelKeys;
+    std::shared_ptr<KeyboardBus> panelBus = std::make_shared<KeyboardBus>();
+    juce::MidiKeyboardState& panelKeys = panelBus->keys;
+
+    // A panel keyboard's link: 0 follows the first keyboard node, a node's id
+    // follows that one, and -1 (or a node that is gone) plays on its own.
+    NodeUid getKeyboardUid (int link) const;
+    std::shared_ptr<KeyboardBus> getKeyboardBus (int link) const;
+    std::vector<NodeUid> getKeyboardNodes() const;
     bool addCord (const Cord&);
     void removeCord (const Cord&);
     bool insertNodeOnCord (NodeUid, const Cord&);

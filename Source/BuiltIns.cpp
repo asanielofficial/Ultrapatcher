@@ -64,18 +64,25 @@ namespace
     class KeyboardEditor : public juce::AudioProcessorEditor
     {
     public:
-        explicit KeyboardEditor (KeyboardProcessor& k) : juce::AudioProcessorEditor (k), keys (k.keys, 3, 4)
+        explicit KeyboardEditor (KeyboardProcessor& k) : juce::AudioProcessorEditor (k), keys (k.bus, 3, 4), bar (k.bus)
         {
             addAndMakeVisible (keys);
+            addAndMakeVisible (bar);
             setResizable (true, false);
-            setResizeLimits (360, 90, 1400, 320);
-            setSize (660, 130);
+            setResizeLimits (360, 90 + LatchBar::kHeight, 1400, 320);
+            setSize (660, 130 + LatchBar::kHeight);
         }
 
-        void resized() override { keys.setBounds (getLocalBounds()); }
+        void resized() override
+        {
+            auto area = getLocalBounds();
+            bar.setBounds (area.removeFromTop (LatchBar::kHeight));
+            keys.setBounds (area);
+        }
 
     private:
         PlayKeys keys;
+        LatchBar bar;
     };
 }
 

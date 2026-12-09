@@ -45,6 +45,8 @@ struct PanelWidget
     // keyboard
     int keyLow = 4;          // lowest key as note number / 12 (4 is the C below middle C)
     int keyOctaves = 2;
+    int keyLink = 0;         // 0: the first keyboard node, a node's id: that one, -1: on its own
+    bool keyBar = true;      // the Hold and Release all buttons
 
     bool operator== (const PanelWidget& o) const { return bounds == o.bounds && sameContent (o) && id == o.id; }
     bool operator!= (const PanelWidget& o) const { return ! operator== (o); }
@@ -56,7 +58,8 @@ struct PanelWidget
             && textColour == o.textColour && textSize == o.textSize && style == o.style && showValue == o.showValue
             && items == o.items && image == o.image && showLabel == o.showLabel && steps == o.steps
             && stepNames == o.stepNames && icon == o.icon && vizInput == o.vizInput && vizSpeed == o.vizSpeed
-            && vizSmoothing == o.vizSmoothing && vizRange == o.vizRange && keyLow == o.keyLow && keyOctaves == o.keyOctaves;
+            && vizSmoothing == o.vizSmoothing && vizRange == o.vizRange && keyLow == o.keyLow && keyOctaves == o.keyOctaves
+            && keyLink == o.keyLink && keyBar == o.keyBar;
     }
 };
 
@@ -205,7 +208,7 @@ inline juce::Point<int> defaultWidgetSize (WidgetType t)
         case WidgetType::readout:  return { 96, 48 };
         case WidgetType::image:    return { 200, 140 };
         case WidgetType::visualizer: return { 280, 140 };
-        case WidgetType::keyboard: return { 360, 90 };
+        case WidgetType::keyboard: return { 360, 112 };
     }
 
     return { 90, 110 };
@@ -332,6 +335,8 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         {
             we->setAttribute ("keyLow", w.keyLow);
             we->setAttribute ("keyOctaves", w.keyOctaves);
+            we->setAttribute ("keyLink", w.keyLink);
+            we->setAttribute ("keyBar", w.keyBar);
         }
 
         w.icon.toXml (*we);
@@ -396,6 +401,8 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.vizRange = juce::jlimit (24, 120, we->getIntAttribute ("vizRange", 72));
         w.keyLow = juce::jlimit (0, 8, we->getIntAttribute ("keyLow", 4));
         w.keyOctaves = juce::jlimit (1, 7, we->getIntAttribute ("keyOctaves", 2));
+        w.keyLink = we->getIntAttribute ("keyLink", 0);
+        w.keyBar = we->getBoolAttribute ("keyBar", true);
         w.icon = IconSpec::fromXml (*we);
         panel.nextId = juce::jmax (panel.nextId, w.id + 1);
         panel.widgets.push_back (std::move (w));

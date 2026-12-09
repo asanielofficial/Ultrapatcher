@@ -1155,9 +1155,7 @@ void UltrapatcherEditor::showContextMenu()
     menu.addItem (4, "Add rack node");
     menu.addItem (5, "Add patcher node");
     menu.addItem (6, "Add mixer");
-
-    if (proc.getMode() == RackMode::patcher)
-        menu.addItem (7, "Add keyboard");
+    menu.addItem (7, "Add keyboard");
 
     juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
 
@@ -1182,9 +1180,7 @@ void UltrapatcherEditor::showNewNodeMenu()
 {
     juce::PopupMenu menu;
     menu.addItem (3, "Mixer");
-
-    if (proc.getMode() == RackMode::patcher)
-        menu.addItem (4, "Keyboard");
+    menu.addItem (4, "Keyboard");
 
     menu.addSeparator();
     menu.addItem (1, "Rack node");

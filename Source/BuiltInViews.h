@@ -1,15 +1,19 @@
 #pragma once
 
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "BuiltIns.h"
 #include "Theme.h"
 
 // An on-screen keyboard that fits a number of octaves to its width and lets go
 // of its notes when it is closed or replaced.
-class PlayKeys : public juce::MidiKeyboardComponent
+struct BusHolder { std::shared_ptr<KeyboardBus> bus; };   // declared first, so it outlives the component
+
+class PlayKeys : private BusHolder, public juce::MidiKeyboardComponent
 {
 public:
-    PlayKeys (juce::MidiKeyboardState& source, int lowOctave, int numOctaves)
-        : juce::MidiKeyboardComponent (source, juce::MidiKeyboardComponent::horizontalKeyboard),
+    PlayKeys (std::shared_ptr<KeyboardBus> source, int lowOctave, int numOctaves)
+        : BusHolder { source },
+          juce::MidiKeyboardComponent (source->keys, juce::MidiKeyboardComponent::horizontalKeyboard),
           low (juce::jlimit (0, 8, lowOctave)), octaves (juce::jlimit (1, 7, numOctaves))
     {
         setScrollButtonsVisible (false);
@@ -19,6 +23,32 @@ public:
     }
 
     ~PlayKeys() override { focusLost (juce::Component::focusChangedDirectly); }
+
+    // With hold on, a press toggles its note and letting go does nothing.
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! bus->latch.load())
+        {
+            juce::MidiKeyboardComponent::mouseDown (e);
+            return;
+        }
+
+        const auto hit = getNoteAndVelocityAtPosition (e.position);
+
+        if (hit.note < 0)
+            return;
+
+        if (bus->keys.isNoteOn (getMidiChannel(), hit.note))
+            bus->keys.noteOff (getMidiChannel(), hit.note, 0.0f);
+        else
+            bus->keys.noteOn (getMidiChannel(), hit.note, juce::jmax (0.2f, hit.velocity));
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! bus->latch.load())
+            juce::MidiKeyboardComponent::mouseDrag (e);
+    }
 
     void resized() override
     {
@@ -32,6 +62,40 @@ public:
 
 private:
     const int low, octaves;
+};
+
+//==============================================================================
+// Hold and Release all, for a keyboard.
+class LatchBar : public juce::Component, private juce::Timer
+{
+public:
+    static constexpr int kHeight = 24;
+
+    explicit LatchBar (std::shared_ptr<KeyboardBus> source) : bus (std::move (source))
+    {
+        hold.setClickingTogglesState (true);
+        hold.setTooltip ("Keys stay down when pressed; press a held key again to release it");
+        hold.setToggleState (bus->latch.load(), juce::dontSendNotification);
+        hold.onClick = [this] { bus->setLatch (hold.getToggleState()); };
+        releaseAll.setTooltip ("Let go of every held note");
+        releaseAll.onClick = [this] { bus->releaseAll(); };
+        addAndMakeVisible (hold);
+        addAndMakeVisible (releaseAll);
+        startTimerHz (10);
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (0, 1);
+        hold.setBounds (area.removeFromLeft (juce::jmin (90, area.getWidth() / 2)).reduced (1, 0));
+        releaseAll.setBounds (area.removeFromLeft (juce::jmin (110, area.getWidth())).reduced (1, 0));
+    }
+
+private:
+    void timerCallback() override { hold.setToggleState (bus->latch.load(), juce::dontSendNotification); }
+
+    std::shared_ptr<KeyboardBus> bus;
+    juce::TextButton hold { "Hold" }, releaseAll { "Release all" };
 };
 
 //==============================================================================

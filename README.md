@@ -38,10 +38,17 @@ result. Builds as a VST3 and as a standalone application.
   in the selected chain.
 - **Mixer** button at the top of the Rack: every chain's fader side by side,
   with the master.
-- **Keyboard** in the Patcher: double-click it to play. It is cabled to whatever
-  the incoming MIDI reaches, and anything cabled into it passes through. A
-  keyboard is also a front panel control, which plays into the patch's MIDI
-  input.
+- **Keyboard**, in the Patcher or in a Rack chain: double-click it to play.
+  Notes join the MIDI passing through it. In the Patcher it is cabled to
+  whatever the incoming MIDI reaches. In a chain it feeds the devices after it.
+- **Hold** (on the keyboard window and on the panel control): pressed keys stay
+  down, and pressing a held key again releases it. Turning Hold off, or pressing
+  **Release all**, lets go of every held note. A keyboard node remembers its
+  Hold setting in the preset.
+- The **Keyboard** panel control follows the first keyboard node by default, so
+  it plays the same keys and shares its Hold setting. In the inspector, **Plays
+  through** picks a particular keyboard or lets it play on its own into the
+  patch's MIDI input.
 
 All mixer settings can be mapped to knobs like any parameter.
 
@@ -145,7 +152,7 @@ The results are in `build/Ultrapatcher_artefacts/Release`. On Linux, install
 the packages listed in `.github/workflows/build.yml` first.
 
 GitHub Actions builds Windows, macOS and Linux on every push to `main`. Pushing
-a version tag such as `v0.4.0` publishes those builds as a pre-release.
+a version tag such as `v0.5.0` publishes those builds as a pre-release.
 
 The interface uses [Classic Look](https://github.com/asanielofficial/Classic-Look),
 vendored in `external/classic-look`.

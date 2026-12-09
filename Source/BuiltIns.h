@@ -185,6 +185,22 @@ private:
 };
 
 //==============================================================================
+// What a keyboard plays and whether it holds. Shared, so a panel keyboard
+// linked to a keyboard node plays the same keys and shares its hold setting.
+struct KeyboardBus
+{
+    juce::MidiKeyboardState keys;
+    std::atomic<bool> latch { false };
+
+    void releaseAll() { keys.allNotesOff (0); }
+
+    void setLatch (bool on)
+    {
+        if (latch.exchange (on) && ! on)
+            releaseAll();   // turning hold off lets go of what it held
+    }
+};
+
 // A keyboard in the patch: what you play on it joins the MIDI passing through.
 class KeyboardProcessor : public BuiltInProcessor
 {
@@ -198,12 +214,25 @@ public:
 
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override
     {
-        keys.processNextMidiBuffer (midi, 0, buffer.getNumSamples(), true);
+        bus->keys.processNextMidiBuffer (midi, 0, buffer.getNumSamples(), true);
     }
 
-    void releaseResources() override { keys.reset(); }
+    void releaseResources() override { if (! bus->latch.load()) bus->keys.reset(); }
 
     juce::AudioProcessorEditor* createEditor() override;
 
-    juce::MidiKeyboardState keys;
+    void getStateInformation (juce::MemoryBlock& dest) override
+    {
+        juce::XmlElement xml ("KEYBOARD");
+        xml.setAttribute ("latch", bus->latch.load());
+        copyXmlToBinary (xml, dest);
+    }
+
+    void setStateInformation (const void* data, int size) override
+    {
+        if (auto xml = getXmlFromBinary (data, size))
+            bus->latch = xml->getBoolAttribute ("latch", false);
+    }
+
+    std::shared_ptr<KeyboardBus> bus = std::make_shared<KeyboardBus>();
 };

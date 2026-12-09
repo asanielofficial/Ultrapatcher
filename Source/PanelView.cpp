@@ -251,6 +251,12 @@ public:
 
         if (visualizer != nullptr)
             visualizer->tick();
+
+        if (widget.type == WidgetType::keyboard && proc.getKeyboardUid (widget.keyLink) != keyUid)
+        {
+            rebuildChildren();   // its keyboard node was added, removed or replaced
+            resized();
+        }
     }
 
     juce::String shownCaption() const { return widget.showLabel ? widget.caption : juce::String(); }
@@ -477,6 +483,7 @@ public:
                 break;
 
             case WidgetType::keyboard:
+                if (latchBar != nullptr) latchBar->setBounds (area.removeFromTop (LatchBar::kHeight));
                 if (keys != nullptr) keys->setBounds (area);
                 break;
 
@@ -500,6 +507,7 @@ private:
         combo.reset();
         xy.reset();
         keys.reset();   // lets go of any held notes
+        latchBar.reset();
         captionView.reset();
         picture = {};
 
@@ -698,7 +706,14 @@ private:
                 break;
 
             case WidgetType::keyboard:
-                keys = std::make_unique<PlayKeys> (proc.panelKeys, widget.keyLow, widget.keyOctaves);
+                keyUid = proc.getKeyboardUid (widget.keyLink);
+                keys = std::make_unique<PlayKeys> (proc.getKeyboardBus (widget.keyLink), widget.keyLow, widget.keyOctaves);
+
+                if (widget.keyBar)
+                {
+                    latchBar = std::make_unique<LatchBar> (proc.getKeyboardBus (widget.keyLink));
+                    addAndMakeVisible (*latchBar);
+                }
 
                 if (widget.colour != 0)
                     keys->setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, juce::Colour (widget.colour));
@@ -736,6 +751,8 @@ private:
     std::unique_ptr<juce::ComboBox> combo;
     std::unique_ptr<XYPad> xy;
     std::unique_ptr<PlayKeys> keys;
+    std::unique_ptr<LatchBar> latchBar;
+    NodeUid keyUid = 0;   // the keyboard node it plays, so it can follow when that changes
     std::unique_ptr<CaptionView> captionView;
     std::unique_ptr<Visualizer> visualizer;
     juce::Image picture;
@@ -1801,6 +1818,13 @@ public:
         for (int n = 0; n <= 8; ++n)
             lowBox.addItem (juce::MidiMessage::getMidiNoteName (n * 12, true, true, 3), n + 1);   // as printed on the keys
 
+        linkBox.onChange = [this]
+        {
+            const int id = linkBox.getSelectedId();
+            const int link = id == 1 ? 0 : id == 2 ? -1 : id >= 10 && id - 10 < (int) keyNodes.size() ? (int) keyNodes[(size_t) id - 10] : 0;
+            change ("keyLink", [link] (PanelWidget& w) { w.keyLink = link; });
+        };
+        keyBarToggle.onClick = [this] { change ("keyBar", [this] (PanelWidget& w) { w.keyBar = keyBarToggle.getToggleState(); }); };
         octavesBox.onChange = [this] { change ("keyOctaves", [this] (PanelWidget& w) { w.keyOctaves = octavesBox.getSelectedId(); }); };
         lowBox.onChange = [this] { change ("keyLow", [this] (PanelWidget& w) { w.keyLow = lowBox.getSelectedId() - 1; }); };
 
@@ -1923,6 +1947,19 @@ public:
             smoothingBox.setSelectedId (current.vizSmoothing + 1, juce::dontSendNotification);
             rangeBox.setSelectedId (current.vizRange, juce::dontSendNotification);
             octavesBox.setSelectedId (current.keyOctaves, juce::dontSendNotification);
+            keyBarToggle.setToggleState (current.keyBar, juce::dontSendNotification);
+
+            keyNodes = proc.getKeyboardNodes();
+            linkBox.clear (juce::dontSendNotification);
+            linkBox.addItem ("Follow the first keyboard", 1);
+            linkBox.addItem ("Play on its own", 2);
+
+            for (size_t i = 0; i < keyNodes.size(); ++i)
+                linkBox.addItem ("Keyboard " + juce::String (i + 1), 10 + (int) i);
+
+            const auto at = std::find (keyNodes.begin(), keyNodes.end(), (NodeUid) current.keyLink);
+            linkBox.setSelectedId (current.keyLink == 0 ? 1 : at != keyNodes.end() ? 10 + (int) (at - keyNodes.begin()) : 2,
+                                   juce::dontSendNotification);
             lowBox.setSelectedId (current.keyLow + 1, juce::dontSendNotification);
 
             const auto links = std::count_if (layout.links.begin(), layout.links.end(), [this] (const PanelLink& l)
@@ -1947,6 +1984,8 @@ public:
         const bool piano = single && type == WidgetType::keyboard;
         captionRow.setVisible (single && ! picture && ! viz && ! piano);
         octavesRow.setVisible (piano);
+        linkRow.setVisible (piano);
+        keyBarRow.setVisible (piano);
         lowRow.setVisible (piano);
         labelRow.setVisible (! panelMode && (! single || widgetHasCaption (type)));
         iconRow.setVisible (single && widgetCanHaveIcon (type));
@@ -2060,7 +2099,7 @@ private:
     std::vector<Row*> rows()
     {
         return { &captionRow, &labelRow, &iconRow, &sourceRow, &source2Row, &styleRow, &audioRow, &speedRow,
-                 &smoothingRow, &rangeRow, &octavesRow, &lowRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
+                 &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
                  &valueRow, &linksRow, &positionRow, &sizeRow, &hideLabelsRow, &backgroundRow, &backgroundPictureRow,
                  &backgroundFitRow };
     }
@@ -2234,7 +2273,9 @@ private:
     juce::ToggleButton valueToggle { "Show value" }, labelToggle { "Show the text" },
                        hideLabelsToggle { "Hide every control's text" };
     juce::TextButton iconButton, ticksButton, linksButton;
-    juce::ComboBox audioBox, speedBox, smoothingBox, rangeBox, octavesBox, lowBox;
+    juce::ComboBox audioBox, speedBox, smoothingBox, rangeBox, octavesBox, lowBox, linkBox;
+    juce::ToggleButton keyBarToggle { "Show Hold buttons" };
+    std::vector<NodeUid> keyNodes;
     juce::TextButton pictureButton { "Choose picture..." }, backgroundChoose { "Choose..." }, backgroundClear { "Remove" };
     juce::TextButton duplicateButton { "Duplicate" }, deleteButton { "Delete" },
                      frontButton { "To front" }, backButton { "To back" };
@@ -2254,6 +2295,7 @@ private:
         audioRow { "Audio", { &audioBox } }, speedRow { "Speed", { &speedBox } },
         smoothingRow { "Smoothing", { &smoothingBox } }, rangeRow { "Level range", { &rangeBox } },
         octavesRow { "Octaves", { &octavesBox } }, lowRow { "Lowest key", { &lowBox } },
+        linkRow { "Plays through", { &linkBox } }, keyBarRow { "Hold", { &keyBarToggle } },
         hideLabelsRow { "Labels", { &hideLabelsToggle } };
 };
 

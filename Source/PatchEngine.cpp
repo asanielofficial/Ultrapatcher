@@ -1388,6 +1388,38 @@ void UltrapatcherProcessor::doAddContainer (RackMode nestedMode)
 
 //==============================================================================
 // Built-in nodes.
+std::vector<NodeUid> UltrapatcherProcessor::getKeyboardNodes() const
+{
+    std::vector<NodeUid> found;
+
+    for (const auto& n : nodes)
+        if (n.builtIn == "keyboard")
+            found.push_back (n.uid);
+
+    return found;
+}
+
+NodeUid UltrapatcherProcessor::getKeyboardUid (int link) const
+{
+    if (link < 0)
+        return 0;
+
+    for (const auto uid : getKeyboardNodes())
+        if (link == 0 || uid == (NodeUid) link)
+            return uid;
+
+    return 0;
+}
+
+std::shared_ptr<KeyboardBus> UltrapatcherProcessor::getKeyboardBus (int link) const
+{
+    if (const auto uid = getKeyboardUid (link))
+        if (auto* k = dynamic_cast<KeyboardProcessor*> (getNodeProcessor (uid)))
+            return k->bus;
+
+    return panelBus;
+}
+
 NodeUid UltrapatcherProcessor::installBuiltIn (const juce::String& kind, int channels, const juce::MemoryBlock& state,
                                                NodeUid fixedUid, juce::Point<float> pos, bool bypassed, bool placeAsNew)
 {
