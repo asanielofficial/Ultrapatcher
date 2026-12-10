@@ -11,6 +11,7 @@
 #include "Theme.h"
 #include "UiOptions.h"
 #include "Dialogs.h"
+#include "ToolButton.h"
 
 class HostedPluginWindow;
 class SettingsWindow;
@@ -137,27 +138,36 @@ private:
     UltrapatcherProcessor& proc;
 
     // Toolbar
-    juce::TextButton patcherButton  { "Patcher" };
-    juce::TextButton rackButton     { "Rack" };
-    juce::TextButton panelButton    { "Panel" };
-    juce::TextButton scanButton     { "Scan" };
-    juce::TextButton addButton      { "Add" };
-    juce::TextButton removeButton   { "Remove" };
-    juce::TextButton openButton     { "Open" };
-    juce::TextButton bypassButton   { "Bypass" };
-    juce::TextButton pinButton      { "Pin" };
-    juce::TextButton nodeButton     { "New node" };
-    juce::TextButton presetPrev     { "<" };
+    ToolButton patcherButton  { "Patcher", "patcher", "Patcher: wire plugins with cords" };
+    ToolButton rackButton     { "Rack", "rack", "Rack: chains of devices that mix together" };
+    ToolButton panelButton    { "Panel", "panel", "Panel: your own front panel" };
+    ToolButton scanButton     { "Scan", "search", "Scan for plugins" };
+    ToolButton addButton      { "Add", "plus", "Add the selected plugin" };
+    ToolButton removeButton   { "Remove", "trash", "Remove the selected node" };
+    ToolButton openButton     { "Open", "open", "Open the selected plugin's window" };
+    ToolButton bypassButton   { "Bypass", "power", "Bypass the selected node" };
+    ToolButton pinButton      { "Pin", "pin", "Pin the selected plugin's parameters" };
+    ToolButton nodeButton     { "New node", "node", "Add a mixer, keyboard or container" };
+    ToolButton undoButton     { "Undo", "undo", "Undo (Ctrl+Z)" };
+    ToolButton redoButton     { "Redo", "redo", "Redo (Ctrl+Shift+Z or Ctrl+Y)" };
+    ToolButton historyButton  { "History", "history", "History: jump back to an earlier step" };
+    ToolButton presetPrev     { "<", "left", "Previous preset" };
     juce::TextButton presetNameButton { "Untitled" };
-    juce::TextButton presetNext     { ">" };
-    juce::TextButton presetSave     { "Save" };
-    juce::TextButton presetMenuButton { "..." };
-    juce::TextButton pluginsTab     { "Plugins" };
-    juce::TextButton paramsTab      { "Parameters" };
-    juce::TextButton surfaceTab     { "Surface" };
-    juce::TextButton modsTab        { "Modulators" };
-    juce::TextButton settingsButton { "Settings" };
-    juce::TextButton viewButton     { "View" };
+    ToolButton presetNext     { ">", "right", "Next preset" };
+    ToolButton presetSave     { "Save", "save", "Save the preset" };
+    ToolButton presetMenuButton { "...", "dots", "Preset menu" };
+    ToolButton pluginsTab     { "Plugins", "plugin" };
+    ToolButton paramsTab      { "Parameters", "faders" };
+    ToolButton surfaceTab     { "Surface", "knob" };
+    ToolButton modsTab        { "Modulators", "sine" };
+    ToolButton settingsButton { "Settings", "gear", "Settings" };
+    ToolButton viewButton     { "View", "eye", "View options" };
+
+    juce::TooltipWindow tooltipWindow { this, 700 };
+    void updateButtonStyles (int style);
+    int saveButtonWidth = 72;
+    void showHistoryMenu();
+    bool keyPressed (const juce::KeyPress&) override;
 
     Splitter leftSplitter { true }, bottomSplitter { false };
     UiOptions options;

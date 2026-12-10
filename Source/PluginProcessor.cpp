@@ -88,6 +88,7 @@ UltrapatcherProcessor::UltrapatcherProcessor()
     createDefaultCords();
     addListener (paramWatcher.get());   // knobs touched in the host or in this window
     markClean();
+    resetBaseline();
     startTimerHz (30);
 }
 

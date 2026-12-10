@@ -210,13 +210,25 @@ public:
     void setPanelSize (int width, int height);
     void setPanelBackground (juce::uint32 colour, const juce::String& image, int fit);
 
-    // Panel undo. Call rememberPanel before a change; repeated calls with the
-    // same non-empty tag in quick succession (typing, nudging) make one step.
-    void rememberPanel (const juce::String& tag = {});
-    bool canUndoPanel() const { return ! panelUndo.empty(); }
-    bool canRedoPanel() const { return ! panelRedo.empty(); }
-    void undoPanel();
-    void redoPanel();
+    // Undo and redo: one history for the whole preset (patch, rack, mappings,
+    // modulators and the panel). Edits are noticed through markDirty and settle into
+    // one step after a short quiet moment, so a drag is one step. Plugin parameters
+    // and macro knob positions are performances, not edits, and are not in it.
+    bool canUndo();
+    bool canRedo();
+    void undo()  { undoSteps (1); }
+    void redo()  { redoSteps (1); }
+    void undoSteps (int count);
+    void redoSteps (int count);
+    juce::StringArray getUndoLabels();         // newest first
+    juce::StringArray getRedoLabels();   // the next redo first
+
+    // Kept so the panel code reads as before; history is automatic now.
+    void rememberPanel (const juce::String& = {}) {}
+    bool canUndoPanel() { return canUndo(); }
+    bool canRedoPanel() { return canRedo(); }
+    void undoPanel() { undo(); }
+    void redoPanel() { redo(); }
 
     float getSourceValue (int slot) const;             // a knob's position or a modulator's output
     int findFreeKnobSlot() const;                      // a knob with no mappings and no widget, or -1
@@ -355,11 +367,14 @@ private:
     void doAddPlugin (const juce::PluginDescription&, const juce::MemoryBlock&);
     void doLoadFromFile (const juce::File&);
     void clearPatch (bool addDefaultCords);
-    void restorePatch (SavedPatch);
+    void restorePatch (SavedPatch, bool fromHistory = false);
+    void clearMappings();
+    void clearCords();
+    void applyWiring (SavedPatch&);
     void finishRestore (SavedPatch&, std::map<NodeUid, std::unique_ptr<juce::AudioPluginInstance>>&);
     static SavedPatch parsePatch (const juce::XmlElement&);
     void patchChanged (bool userEdit = true);   // false: an automatic rebuild, not something to save
-    std::unique_ptr<juce::XmlElement> createStateXml();
+    std::unique_ptr<juce::XmlElement> createStateXml (bool withStates = true);
     int nestedChangeSum() const;
     void markClean();
     void beginStructureChange (NodeUid);
@@ -430,11 +445,23 @@ private:
 
     PanelLayout panel;
     bool panelViewActive = false;
-    std::vector<PanelLayout> panelUndo, panelRedo;
-    juce::String panelUndoTag;
-    juce::uint32 panelUndoTime = 0;
-    void restorePanel (const PanelLayout&);
-    void forgetPanelHistory();
+
+    // History
+    struct HistoryEntry { juce::String label, xml; };
+    std::vector<HistoryEntry> undoStack, redoStack;
+    std::unique_ptr<juce::XmlElement> baselineTree;   // the settled state the next step starts from
+    std::atomic<bool> historyPending { false };
+    std::atomic<juce::uint32> historyTouched { 0 };
+    bool historyApplying = false;
+    std::vector<float> lastModValues;
+    std::map<NodeUid, juce::MemoryBlock> graveyard;   // states of removed nodes, so undo can bring them back
+    std::unique_ptr<juce::XmlElement> snapshotTree();
+    void settleHistory();
+    void resetBaseline();
+    void forgetHistory();
+    void applyHistory (const juce::XmlElement&);
+    void pollModulators();
+    static juce::String describeChange (const juce::XmlElement& before, const juce::XmlElement& after);
 
     RackMode mode = RackMode::patcher;
     std::vector<ChainRecord> chains;

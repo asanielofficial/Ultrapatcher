@@ -587,6 +587,9 @@ void UltrapatcherProcessor::removeNodeCore (NodeUid uid)
 
     rec->graphNode->getProcessor()->removeListener (nodeWatcher.get());
 
+    if (! restoring)
+        rec->graphNode->getProcessor()->getStateInformation (graveyard[uid]);   // undo can bring it back as it was
+
     graph.removeNode (rec->graphNode->nodeID, UpdateKind::none);
     nodes.erase (std::remove_if (nodes.begin(), nodes.end(),
                                  [uid] (const NodeRecord& n) { return n.uid == uid; }),
@@ -728,7 +731,7 @@ void UltrapatcherProcessor::getStateInformation (juce::MemoryBlock& destData)
 
 // The whole instance as XML: what the host saves in a project and what a preset
 // file holds. Message thread.
-std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml()
+std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool withStates)
 {
     auto xmlPtr = std::make_unique<juce::XmlElement> ("Ultrapatcher");
     auto& xml = *xmlPtr;
@@ -759,9 +762,12 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml()
         e->setAttribute ("x", (double) n.pos.x);
         e->setAttribute ("y", (double) n.pos.y);
 
-        juce::MemoryBlock state;
-        n.graphNode->getProcessor()->getStateInformation (state);
-        e->setAttribute ("state", state.toBase64Encoding());
+        if (withStates)
+        {
+            juce::MemoryBlock state;
+            n.graphNode->getProcessor()->getStateInformation (state);
+            e->setAttribute ("state", state.toBase64Encoding());
+        }
 
         if (n.isStrip)
         {
@@ -1051,10 +1057,8 @@ struct UltrapatcherProcessor::RestoreJob
     int generation = 0;
 };
 
-void UltrapatcherProcessor::clearPatch (bool addDefaultCords)
+void UltrapatcherProcessor::clearMappings()
 {
-    beginStructureChange (0);
-
     for (int i = 0; i < kTotalSlots; ++i)
         knobs[(size_t) i] = {};
 
@@ -1063,12 +1067,25 @@ void UltrapatcherProcessor::clearPatch (bool addDefaultCords)
 
     resetModulators();
 
-    {
-        const juce::SpinLock::ScopedLockType sl (mappingLock);
+    const juce::SpinLock::ScopedLockType sl (mappingLock);
 
-        for (auto& s : slots)
-            s = {};
-    }
+    for (auto& s : slots)
+        s = {};
+}
+
+void UltrapatcherProcessor::clearCords()
+{
+    for (const auto& conn : graph.getConnections())
+        graph.removeConnection (conn, UpdateKind::none);
+
+    cords.clear();
+    chains.clear();
+}
+
+void UltrapatcherProcessor::clearPatch (bool addDefaultCords)
+{
+    beginStructureChange (0);
+    clearMappings();
 
     for (auto& n : nodes)
     {
@@ -1077,13 +1094,8 @@ void UltrapatcherProcessor::clearPatch (bool addDefaultCords)
     }
 
     nodes.clear();
-
-    for (const auto& conn : graph.getConnections())
-        graph.removeConnection (conn, UpdateKind::none);
-
-    cords.clear();
+    clearCords();
     mode = RackMode::patcher;
-    chains.clear();
     nextChainId = 1;
     activeChainId = 0;
 
@@ -1094,13 +1106,22 @@ void UltrapatcherProcessor::clearPatch (bool addDefaultCords)
     patchChanged();
 }
 
-void UltrapatcherProcessor::restorePatch (SavedPatch patch)
+void UltrapatcherProcessor::restorePatch (SavedPatch patch, bool fromHistory)
 {
     lastError.clear();
     restoring = true;   // loading is not an edit, here or in a nested instance
+    historyApplying = fromHistory;
+
+    if (! fromHistory)
+        forgetHistory();
+
     clearPatch (false);
+    const int keepPanelId = panel.nextId;
     panel = patch.panel;
-    forgetPanelHistory();
+
+    if (fromHistory)
+        panel.nextId = juce::jmax (panel.nextId, keepPanelId);
+
     panelViewActive = patch.panelView;
 
     inputPos = patch.inputPos;
@@ -1145,61 +1166,8 @@ void UltrapatcherProcessor::restorePatch (SavedPatch patch)
     }
 }
 
-void UltrapatcherProcessor::finishRestore (SavedPatch& patch,
-                                           std::map<NodeUid, std::unique_ptr<juce::AudioPluginInstance>>& instances)
+void UltrapatcherProcessor::applyWiring (SavedPatch& patch)
 {
-    if (patch.migrated)
-        createDefaultCords();
-
-    int missing = 0;
-
-    for (const auto& sn : patch.nodes)
-    {
-        if (sn.isStrip)
-        {
-            const auto uid = installStrip (sn.uid, sn.state);
-
-            if (auto* rec = findNode (uid))
-            {
-                rec->isMaster = sn.isMaster;
-
-                if (sn.isMaster)
-                    rec->name = "Master";
-
-                rec->pos = sn.pos.x < 0.0f ? rec->pos : sn.pos;
-            }
-
-            continue;
-        }
-
-        if (sn.builtIn.isNotEmpty())
-        {
-            installBuiltIn (sn.builtIn, sn.channels, sn.state, sn.uid, sn.pos, sn.bypassed, false);
-            continue;
-        }
-
-        if (sn.isContainer)
-        {
-            installContainer (RackMode::patcher, sn.desc.name, sn.state, sn.uid, sn.pos, sn.bypassed, false, false);
-            continue;
-        }
-
-        auto it = instances.find (sn.uid);
-
-        if (it == instances.end() || it->second == nullptr)
-        {
-            ++missing;
-            continue;
-        }
-
-        auto instance = std::move (it->second);
-
-        if (sn.state.getSize() > 0)
-            instance->setStateInformation (sn.state.getData(), (int) sn.state.getSize());
-
-        installNode (std::move (instance), sn.desc, sn.uid, sn.pos, sn.bypassed, patch.migrated);
-    }
-
     if (patch.mode == RackMode::rack)
     {
         // The rack regenerates its own cords. Keep only chains whose mixer
@@ -1294,6 +1262,64 @@ void UltrapatcherProcessor::finishRestore (SavedPatch& patch,
             }
         }
     }
+}
+
+void UltrapatcherProcessor::finishRestore (SavedPatch& patch,
+                                           std::map<NodeUid, std::unique_ptr<juce::AudioPluginInstance>>& instances)
+{
+    if (patch.migrated)
+        createDefaultCords();
+
+    int missing = 0;
+
+    for (const auto& sn : patch.nodes)
+    {
+        if (sn.isStrip)
+        {
+            const auto uid = installStrip (sn.uid, sn.state);
+
+            if (auto* rec = findNode (uid))
+            {
+                rec->isMaster = sn.isMaster;
+
+                if (sn.isMaster)
+                    rec->name = "Master";
+
+                rec->pos = sn.pos.x < 0.0f ? rec->pos : sn.pos;
+            }
+
+            continue;
+        }
+
+        if (sn.builtIn.isNotEmpty())
+        {
+            installBuiltIn (sn.builtIn, sn.channels, sn.state, sn.uid, sn.pos, sn.bypassed, false);
+            continue;
+        }
+
+        if (sn.isContainer)
+        {
+            installContainer (RackMode::patcher, sn.desc.name, sn.state, sn.uid, sn.pos, sn.bypassed, false, false);
+            continue;
+        }
+
+        auto it = instances.find (sn.uid);
+
+        if (it == instances.end() || it->second == nullptr)
+        {
+            ++missing;
+            continue;
+        }
+
+        auto instance = std::move (it->second);
+
+        if (sn.state.getSize() > 0)
+            instance->setStateInformation (sn.state.getData(), (int) sn.state.getSize());
+
+        installNode (std::move (instance), sn.desc, sn.uid, sn.pos, sn.bypassed, patch.migrated);
+    }
+
+    applyWiring (patch);
 
     lastError = missing > 0 ? juce::String (missing) + (missing == 1 ? " plugin" : " plugins") + " could not be loaded"
                             : juce::String();
@@ -1308,6 +1334,8 @@ void UltrapatcherProcessor::finishRestore (SavedPatch& patch,
     else
         markClean();
 
+    historyApplying = false;
+    resetBaseline();
     sendChangeMessage();
 }
 
@@ -1470,6 +1498,8 @@ void UltrapatcherProcessor::markDirty()
 
     dirty = true;
     ++changeCount;
+    historyTouched = juce::Time::getMillisecondCounter();
+    historyPending = true;
 }
 
 int UltrapatcherProcessor::nestedChangeSum() const
@@ -1574,9 +1604,10 @@ void UltrapatcherProcessor::newPreset()
     presetName = juce::String();
     presetFile = juce::File();
     panel = PanelLayout();
-    forgetPanelHistory();
+    forgetHistory();
     restoring = false;
     markClean();
+    resetBaseline();
     sendChangeMessage();
 }
 

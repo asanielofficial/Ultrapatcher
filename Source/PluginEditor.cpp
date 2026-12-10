@@ -517,7 +517,7 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
 
     for (auto* c : std::initializer_list<juce::Component*> { &patcherButton, &rackButton, &panelButton, &panelView, &scanButton, &addButton,
                                                               &removeButton, &openButton, &bypassButton, &pinButton,
-                                                              &nodeButton, &presetPrev, &presetNameButton, &presetNext,
+                                                              &nodeButton, &undoButton, &redoButton, &historyButton, &presetPrev, &presetNameButton, &presetNext,
                                                               &presetSave, &presetMenuButton, &settingsButton, &searchBox, &listBox, &statusLabel,
                                                               &canvas, &rackView, &surface, &modPanel, &paramBrowser,
                                                               &pluginsTab, &paramsTab, &surfaceTab, &modsTab,
@@ -525,6 +525,11 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
         addAndMakeVisible (c);
 
     viewButton.onClick = [this] { showViewMenu(); };
+    undoButton.onClick = [this] { proc.undo(); };
+    redoButton.onClick = [this] { proc.redo(); };
+    historyButton.onClick = [this] { showHistoryMenu(); };
+    setWantsKeyboardFocus (true);
+    updateButtonStyles (options.buttonStyle);
 
     leftSplitter.onStart = [this] { dragStartSize = options.leftWidth; };
     leftSplitter.onDrag = [this] (int distance)
@@ -676,28 +681,74 @@ void UltrapatcherEditor::resized()
     auto area = getLocalBounds().reduced (10);
 
     auto bar = area.removeFromTop (30);
-    settingsButton.setBounds (bar.removeFromRight (74)); bar.removeFromRight (4);
-    viewButton.setBounds     (bar.removeFromRight (50));
-    patcherButton.setBounds (bar.removeFromLeft (70)); bar.removeFromLeft (4);
-    rackButton.setBounds    (bar.removeFromLeft (52)); bar.removeFromLeft (4);
-    panelButton.setBounds   (bar.removeFromLeft (56)); bar.removeFromLeft (18);
-    scanButton.setBounds   (bar.removeFromLeft (60));  bar.removeFromLeft (6);
-    addButton.setBounds    (bar.removeFromLeft (50));  bar.removeFromLeft (6);
-    removeButton.setBounds (bar.removeFromLeft (70));  bar.removeFromLeft (6);
-    openButton.setBounds   (bar.removeFromLeft (56));  bar.removeFromLeft (6);
-    bypassButton.setBounds (bar.removeFromLeft (66));  bar.removeFromLeft (6);
-    pinButton.setBounds    (bar.removeFromLeft (44));  bar.removeFromLeft (6);
-    nodeButton.setBounds   (bar.removeFromLeft (84));
+
+    // Icons and text take more room than text alone. When the bar is too narrow,
+    // the less used buttons (drop 1 is the first to go) show only their icon, and
+    // then all of them do. View > Buttons keeps the choice itself.
+    struct Slot { ToolButton* button; int textWidth; int gapAfter; int drop; };
+    const std::vector<Slot> barLeft { { &patcherButton, 70, 4, 0 }, { &rackButton, 52, 4, 0 }, { &panelButton, 56, 18, 0 },
+                                      { &scanButton, 60, 6, 6 }, { &addButton, 50, 6, 5 }, { &removeButton, 70, 6, 3 },
+                                      { &openButton, 56, 6, 2 }, { &bypassButton, 66, 6, 4 }, { &pinButton, 44, 6, 1 },
+                                      { &nodeButton, 84, 14, 0 }, { &undoButton, 0, 2, 0 }, { &redoButton, 0, 2, 0 },
+                                      { &historyButton, 0, 0, 0 } };
+    const std::vector<Slot> barRight { { &settingsButton, 74, 4, 0 }, { &viewButton, 50, 0, 0 } };
+
+    updateButtonStyles (options.buttonStyle);
+
+    auto measure = [&] (int dropCount, bool allIcons)
+    {
+        int total = 0;
+
+        for (const auto& group : { barLeft, barRight })
+            for (const auto& slot : group)
+            {
+                if (slot.textWidth > 0)
+                    slot.button->setStyle (allIcons || (slot.drop > 0 && slot.drop <= dropCount && options.buttonStyle == ToolButton::iconAndText)
+                                               ? (int) ToolButton::iconOnly : options.buttonStyle);
+
+                total += (slot.textWidth == 0 ? 30 : slot.button->widthFor (slot.textWidth)) + slot.gapAfter;
+            }
+
+        saveButtonWidth = allIcons ? 30 : options.buttonStyle == ToolButton::iconAndText ? 48 + 24
+                                         : options.buttonStyle == ToolButton::iconOnly ? 30 : 48;
+        return total + 16 + 10 + 26 + 26 + 4 * 4 + saveButtonWidth + 28 + 90;   // and room for a preset name
+    };
+
+    {
+        int dropCount = 0;
+
+        while (dropCount <= 6 && measure (dropCount, false) > bar.getWidth() && options.buttonStyle == ToolButton::iconAndText)
+            ++dropCount;
+
+        if (dropCount > 6)
+            measure (0, true);
+        else
+            measure (dropCount, false);
+    }
+
+    presetSave.setStyle (saveButtonWidth == 30 ? (int) ToolButton::iconOnly : options.buttonStyle);
+
+    for (const auto& slot : barRight)
+    {
+        slot.button->setBounds (bar.removeFromRight (slot.button->widthFor (slot.textWidth)));
+        bar.removeFromRight (slot.gapAfter);
+    }
+
+    for (const auto& slot : barLeft)
+    {
+        slot.button->setBounds (bar.removeFromLeft (slot.textWidth == 0 ? 30 : slot.button->widthFor (slot.textWidth)));
+        bar.removeFromLeft (slot.gapAfter);
+    }
 
     // The preset controls take whatever room is left between New node and Settings.
     bar.removeFromLeft (16);
     bar.removeFromRight (10);
-    const int presetFixed = 26 + 26 + 48 + 28 + 4 * 4;
+    const int presetFixed = 26 + 26 + saveButtonWidth + 28 + 4 * 4;
     const int nameWidth = juce::jlimit (40, 200, bar.getWidth() - presetFixed);
     presetPrev.setBounds (bar.removeFromLeft (26));             bar.removeFromLeft (4);
     presetNameButton.setBounds (bar.removeFromLeft (nameWidth)); bar.removeFromLeft (4);
     presetNext.setBounds (bar.removeFromLeft (26));             bar.removeFromLeft (4);
-    presetSave.setBounds (bar.removeFromLeft (48));             bar.removeFromLeft (4);
+    presetSave.setBounds (bar.removeFromLeft (saveButtonWidth)); bar.removeFromLeft (4);
     presetMenuButton.setBounds (bar.removeFromLeft (28));
 
     area.removeFromTop (8);
@@ -1319,6 +1370,12 @@ void UltrapatcherEditor::showViewMenu()
         item (zoomMenu, juce::String (percent) + "%", options.zoom == percent, [percent] (UiOptions& o) { o.zoom = percent; });
 
     menu.addSubMenu ("Zoom", zoomMenu);
+
+    juce::PopupMenu buttonMenu;
+    item (buttonMenu, "Icons and text", options.buttonStyle == 0, [] (UiOptions& o) { o.buttonStyle = 0; });
+    item (buttonMenu, "Icons only",     options.buttonStyle == 1, [] (UiOptions& o) { o.buttonStyle = 1; });
+    item (buttonMenu, "Text only",      options.buttonStyle == 2, [] (UiOptions& o) { o.buttonStyle = 2; });
+    menu.addSubMenu ("Buttons", buttonMenu);
     menu.addSeparator();
     item (menu, "Reset layout", false, [] (UiOptions& o)
     {
@@ -1327,6 +1384,7 @@ void UltrapatcherEditor::showViewMenu()
         o.leftWidth = fresh.leftWidth;
         o.bottomHeight = fresh.bottomHeight;
         o.showLeft = o.showBottom = true;
+        o.buttonStyle = fresh.buttonStyle;
     });
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&viewButton));
@@ -1421,6 +1479,65 @@ void UltrapatcherEditor::updatePresetLabel()
         presetNameButton.setButtonText (text);
 
     presetSave.setToggleState (modified, juce::dontSendNotification);
+
+    undoButton.setEnabled (proc.canUndo());
+    redoButton.setEnabled (proc.canRedo());
+    historyButton.setEnabled (proc.canUndo() || proc.canRedo());
+}
+
+void UltrapatcherEditor::updateButtonStyles (int style)
+{
+    for (auto* b : { &patcherButton, &rackButton, &panelButton, &scanButton, &addButton, &removeButton, &openButton,
+                     &bypassButton, &pinButton, &nodeButton, &presetSave, &settingsButton, &viewButton })
+        b->setStyle (style);
+
+    for (auto* b : { &undoButton, &redoButton, &historyButton, &presetPrev, &presetNext, &presetMenuButton })
+        b->setStyle (ToolButton::iconOnly);
+
+    for (auto* b : { &pluginsTab, &paramsTab, &surfaceTab, &modsTab })
+        b->setStyle (style == ToolButton::textOnly ? ToolButton::textOnly : ToolButton::iconAndText);
+}
+
+void UltrapatcherEditor::showHistoryMenu()
+{
+    juce::PopupMenu menu;
+    juce::Component::SafePointer<UltrapatcherEditor> safe (this);
+    const auto redo = proc.getRedoLabels();
+    const auto undo = proc.getUndoLabels();
+
+    // oldest at the top, the present in the middle
+    for (int i = redo.size() - 1; i >= 0; --i)
+    {
+        const int steps = i + 1;
+        menu.addItem ("Redo: " + redo[i], [safe, steps] { if (safe != nullptr) safe->proc.redoSteps (steps); });
+    }
+
+    menu.addItem ("Now", false, true, nullptr);
+
+    for (int i = 0; i < undo.size() && i < 30; ++i)
+    {
+        const int steps = i + 1;
+        menu.addItem ("Undo: " + undo[i], [safe, steps] { if (safe != nullptr) safe->proc.undoSteps (steps); });
+    }
+
+    if (undo.size() > 30)
+        menu.addItem ("(" + juce::String (undo.size() - 30) + " older steps)", false, false, nullptr);
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&historyButton));
+}
+
+bool UltrapatcherEditor::keyPressed (const juce::KeyPress& key)
+{
+    const auto mods = key.getModifiers();
+
+    if (! mods.isCommandDown() && ! mods.isCtrlDown())
+        return false;
+
+    const auto c = juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) key.getKeyCode());
+
+    if (c == 'Z')  { if (mods.isShiftDown()) proc.redo(); else proc.undo(); return true; }
+    if (c == 'Y')  { proc.redo(); return true; }
+    return false;
 }
 
 void UltrapatcherEditor::showPresetBrowser()

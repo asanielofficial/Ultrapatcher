@@ -105,10 +105,27 @@ but leaves its knob mapping.
 
 Pictures are stored inside the preset, so large ones make larger presets.
 
+## Undo and redo
+
+One history covers the whole preset, whichever view you are in: patch and rack
+edits (adding, removing, moving and bypassing nodes, cords, chains), mappings and
+macro settings, modulators, and the front panel layout.
+
+- **Undo** and **Redo** buttons sit beside New node. Ctrl/Cmd+Z undoes,
+  Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y redoes.
+- **History** lists the steps; pick one to jump back (or forward) to it.
+- A drag, a nudge or typing is one step. Steps appear after a short pause.
+- Undoing keeps hosted plugins running as they are. Only undoing an add or a
+  remove reloads plugins, with their current settings.
+- Plugin parameters and macro knob positions are playing, not editing, so they are
+  not in the history. Loading or starting a preset clears it.
+
 ## Window and options
 
-- **View** shows or hides the left list and the bottom pane, and sets the zoom
-  (75% to 200%). Drag the bar beside a pane to resize it.
+- **View** shows or hides the left list and the bottom pane, sets the zoom
+  (75% to 200%), and sets **Buttons**: toolbar buttons can show icons and text,
+  icons only, or text only. On a narrow window, icons and text drop the text from
+  the less used buttons first. Drag the bar beside a pane to resize it.
 - **Settings > Options** sets what is shown when the window opens, whether the
   size is remembered, and the panel grid.
 - Right-click menus and call-out pop-ups are not zoomed.
@@ -152,7 +169,7 @@ The results are in `build/Ultrapatcher_artefacts/Release`. On Linux, install
 the packages listed in `.github/workflows/build.yml` first.
 
 GitHub Actions builds Windows, macOS and Linux on every push to `main`. Pushing
-a version tag such as `v0.5.0` publishes those builds as a pre-release.
+a version tag such as `v0.6.0` publishes those builds as a pre-release.
 
 The interface uses [Classic Look](https://github.com/asanielofficial/Classic-Look),
 vendored in `external/classic-look`.

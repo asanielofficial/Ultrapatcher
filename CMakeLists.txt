@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Ultrapatcher VERSION 0.5.0)
+project(Ultrapatcher VERSION 0.6.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -26,6 +26,7 @@ target_sources(Ultrapatcher PRIVATE
     Source/RackEngine.cpp
     Source/BuiltIns.cpp
     Source/PanelEngine.cpp
+    Source/HistoryEngine.cpp
     Source/PatchCanvas.cpp
     Source/PanelView.cpp
     Source/RackView.cpp

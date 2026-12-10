@@ -136,6 +136,24 @@ namespace icons
             { "sun", "Shapes", "M12 2 V5 M12 19 V22 M2 12 H5 M19 12 H22 M5 5 L7 7 M17 17 L19 19 M19 5 L17 7 M7 17 L5 19", "M12 7 A5 5 0 1 0 12 17 A5 5 0 1 0 12 7 Z" },
             { "moon", "Shapes", "", "M15 3 C9 4 6 8 6 12 C6 17 11 22 17 20 C12 18 11 15 11 12 C11 8 12 5 15 3 Z" },
             { "eye", "Shapes", "M2 12 C7 4 17 4 22 12 C17 20 7 20 2 12 Z", "M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9 Z" },
+            // interface (the toolbar uses these)
+            { "undo", "Interface", "M9 14 L4 9 L9 4 M4 9 H15 A5.5 5.5 0 0 1 15 20 H9", "" },
+            { "redo", "Interface", "M15 14 L20 9 L15 4 M20 9 H9 A5.5 5.5 0 0 0 9 20 H15", "" },
+            { "history", "Interface", "M3 12 A9 9 0 1 0 6 5.5 M3 4 V9 H8 M12 7 V12 L15 14", "" },
+            { "search", "Interface", "M10 3 A7 7 0 1 0 10 17 A7 7 0 1 0 10 3 M15 15 L21 21", "" },
+            { "trash", "Interface", "M4 7 H20 M9 7 V4 H15 V7 M6 7 L7 21 H17 L18 7 M10 11 V17 M14 11 V17", "" },
+            { "folder", "Interface", "M3 6 H10 L12 8 H21 V19 H3 Z", "" },
+            { "pin", "Interface", "M9 3 H15 L14 10 L18 13 H6 L10 10 Z M12 13 V21", "" },
+            { "node", "Interface", "M4 4 H20 V20 H4 Z M12 8 V16 M8 12 H16", "" },
+            { "save", "Interface", "M4 4 H17 L20 7 V20 H4 Z M8 4 V9 H15 V4 M8 20 V14 H16 V20", "" },
+            { "gear", "Interface", "M12 8 A4 4 0 1 0 12 16 A4 4 0 1 0 12 8 M12 2 V5 M12 19 V22 M2 12 H5 M19 12 H22 M5 5 L7 7 M17 17 L19 19 M19 5 L17 7 M7 17 L5 19", "" },
+            { "patcher", "Interface", "M3 5 H9 V10 H3 Z M15 14 H21 V19 H15 Z M9 8 C13 8 11 16 15 16", "" },
+            { "rack", "Interface", "M4 4 H20 V8 H4 Z M4 10 H20 V14 H4 Z M4 16 H20 V20 H4 Z M7 6 H9 M7 12 H9 M7 18 H9", "" },
+            { "panel", "Interface", "M4 4 H20 V20 H4 Z M9 9 A2 2 0 1 0 9 13 A2 2 0 1 0 9 9 M16 7 V17", "" },
+            { "dots", "Interface", "", "M5 10 A2 2 0 1 0 5 14 A2 2 0 1 0 5 10 Z M12 10 A2 2 0 1 0 12 14 A2 2 0 1 0 12 10 Z M19 10 A2 2 0 1 0 19 14 A2 2 0 1 0 19 10 Z" },
+            { "plugin", "Interface", "M9 3 V7 M15 3 V7 M6 7 H18 V13 A6 6 0 0 1 6 13 Z M12 19 V22", "" },
+            { "list", "Interface", "M4 6 H20 M4 12 H20 M4 18 H20", "" },
+            { "open", "Interface", "M3 7 V19 H18 L21 11 H7 L4 19 M3 7 H9 L11 9 H18 V11", "" },
         };
 
         return all;

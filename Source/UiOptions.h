@@ -21,6 +21,8 @@ struct UiOptions
     bool snap = true, showGrid = true;
     int grid = 8;
 
+    int buttonStyle = 0;                // toolbar buttons: 0 icon and text, 1 icon only, 2 text only
+
     static UiOptions load (const juce::File& file)
     {
         juce::PropertiesFile f (file, juce::PropertiesFile::Options());
@@ -39,6 +41,7 @@ struct UiOptions
         o.snap = f.getBoolValue ("snap", o.snap);
         o.showGrid = f.getBoolValue ("showGrid", o.showGrid);
         o.grid = juce::jlimit (4, 32, f.getIntValue ("grid", o.grid));
+        o.buttonStyle = juce::jlimit (0, 2, f.getIntValue ("buttonStyle", o.buttonStyle));
         return o;
     }
 
@@ -59,6 +62,7 @@ struct UiOptions
         f.setValue ("snap", snap);
         f.setValue ("showGrid", showGrid);
         f.setValue ("grid", grid);
+        f.setValue ("buttonStyle", buttonStyle);
         f.saveIfNeeded();
     }
 

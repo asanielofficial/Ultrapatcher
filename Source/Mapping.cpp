@@ -419,6 +419,10 @@ void UltrapatcherProcessor::applyPoolToHosted()
 void UltrapatcherProcessor::timerCallback()
 {
     updateSoloSuppression();
+    pollModulators();
+
+    if (historyPending && juce::Time::getMillisecondCounter() - historyTouched.load() > 450)
+        settleHistory();
 
     std::vector<std::pair<int, float>> updates;
 
