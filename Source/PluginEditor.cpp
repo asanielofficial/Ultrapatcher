@@ -348,6 +348,325 @@ private:
                      folderButton { "Themes folder" }, applyButton { "Apply" };
 };
 
+// The Colours page: every colour of the theme and its effects, changed live.
+// Changes belong to the light or dark version that is in use.
+class TweaksPage : public juce::Component
+{
+public:
+    explicit TweaksPage (UltrapatcherProcessor& p) : proc (p)
+    {
+        addAndMakeVisible (viewport);
+        viewport.setViewedComponent (&content, false);
+        viewport.setScrollBarsShown (true, false);
+        addAndMakeVisible (resetAllButton);
+        addAndMakeVisible (saveButton);
+        resetAllButton.onClick = [this] { sharedTheme->clearAllTweaks(); refresh(); };
+        saveButton.onClick = [this] { saveAsThemeFile(); };
+
+        static const std::pair<const char*, const char*> roles[] = {
+            { "face", "Windows, toolbars, buttons" }, { "window", "Lists, fields, canvas" }, { "text", "Normal text" },
+            { "light", "Inner highlight" }, { "shadow", "Inner shade, separators" }, { "dark", "Outer 3D shade" },
+            { "edge", "Outer 3D highlight" }, { "border", "Field outlines" }, { "selection", "Selected rows, fills" },
+            { "selectionText", "Text on a selection" }, { "title1", "Title bar start" }, { "title2", "Title bar end" },
+            { "titleText", "Title bar text" }, { "wave", "Waveform and data accent" }, { "buttonTop", "Button gradient top" },
+            { "buttonBottom", "Button gradient bottom" }, { "hover", "Hover accent" } };
+
+        auto palette = classic::pal();
+        classic::forEachColour (palette, [this] (const char* token, auto&)
+        {
+            auto* row = colourRows.add (new ColourRow (*this, token));
+            content.addAndMakeVisible (row);
+        });
+
+        for (auto* row : colourRows)
+            for (const auto& [token, role] : roles)
+                if (row->token == token)
+                    row->role = role;
+
+        auto fx = classic::pal().fx;
+        classic::forEachEffect (fx, [this] (const char* name, float&)
+        {
+            auto* row = effectRows.add (new EffectRow (*this, name));
+            content.addAndMakeVisible (row);
+        });
+
+        refresh();
+    }
+
+    void paint (juce::Graphics& g) override { g.fillAll (theme::pal().face); }
+
+    void resized() override
+    {
+        auto area = getLocalBounds();
+        auto bottom = area.removeFromBottom (36).reduced (12, 4);
+        saveButton.setBounds (bottom.removeFromRight (150));
+        bottom.removeFromRight (6);
+        resetAllButton.setBounds (bottom.removeFromRight (110));
+        viewport.setBounds (area);
+
+        const int w = juce::jmax (200, area.getWidth() - viewport.getScrollBarThickness());
+        int y = 8;
+        headingY[0] = y;
+        y += 22;
+
+        for (auto* row : colourRows)
+        {
+            row->setBounds (0, y, w, 24);
+            y += 25;
+        }
+
+        y += 10;
+        headingY[1] = y;
+        y += 22;
+
+        for (auto* row : effectRows)
+        {
+            row->setBounds (0, y, w, 24);
+            y += 25;
+        }
+
+        content.setSize (w, y + 8);
+        content.headingY[0] = headingY[0];
+        content.headingY[1] = headingY[1];
+        content.repaint();
+    }
+
+    void lookAndFeelChanged() override { refresh(); }
+
+private:
+    struct Swatch : juce::Button
+    {
+        Swatch() : juce::Button ({}) {}
+        juce::Colour colour;   // unset: the theme works it out
+
+        void paintButton (juce::Graphics& g, bool over, bool) override
+        {
+            auto r = getLocalBounds().reduced (1);
+            g.setColour (juce::Colour (0xff808080));
+            g.fillRect (r);
+            auto inner = r.reduced (1);
+
+            if (colour == juce::Colour())
+            {
+                g.setColour (theme::pal().window);
+                g.fillRect (inner);
+                g.setColour (theme::pal().text);
+                g.setFont (12.0f);
+                g.drawText ("auto", inner, juce::Justification::centred);
+            }
+            else
+            {
+                // a chequerboard shows any transparency
+                g.saveState();
+                g.reduceClipRegion (inner);
+
+                for (int cy = inner.getY(); cy < inner.getBottom(); cy += 6)
+                    for (int cx = inner.getX(); cx < inner.getRight(); cx += 6)
+                    {
+                        g.setColour (((cx / 6 + cy / 6) & 1) ? juce::Colour (0xffbbbbbb) : juce::Colour (0xff888888));
+                        g.fillRect (cx, cy, 6, 6);
+                    }
+
+                g.restoreState();
+                g.setColour (colour);
+                g.fillRect (inner);
+            }
+
+            if (over)
+            {
+                g.setColour (theme::pal().selection);
+                g.drawRect (r, 1);
+            }
+        }
+    };
+
+    struct ColourRow : juce::Component
+    {
+        ColourRow (TweaksPage& o, const juce::String& t) : owner (o), token (t)
+        {
+            addAndMakeVisible (swatch);
+            addAndMakeVisible (reset);
+            reset.setButtonText ("Reset");
+            reset.setTooltip ("Back to the theme's own colour");
+            swatch.setTooltip ("Pick a colour");
+            swatch.onClick = [this]
+            {
+                const auto current = swatch.colour != juce::Colour() ? swatch.colour : theme::pal().face;
+                juce::Component::SafePointer<TweaksPage> safe (&owner);
+                const auto name = token;
+                theme::pickColour (swatch, current, [safe, name] (juce::Colour c)
+                {
+                    if (safe != nullptr)
+                    {
+                        safe->sharedTheme->setColourTweak (name, c);
+                        safe->refresh();
+                    }
+                }, true);
+            };
+            reset.onClick = [this] { owner.sharedTheme->clearTweak (token, false); owner.refresh(); };
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (theme::pal().text);
+            g.setFont (13.0f);
+            auto r = getLocalBounds().withTrimmedLeft (14);
+            g.drawText (token, r.removeFromLeft (110), juce::Justification::centredLeft, true);
+            g.setColour (theme::muted());
+            g.setFont (12.0f);
+            g.drawText (role, r.withTrimmedRight (150), juce::Justification::centredLeft, true);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (0, 1).withTrimmedRight (12);
+            reset.setBounds (r.removeFromRight (56));
+            r.removeFromRight (6);
+            swatch.setBounds (r.removeFromRight (80));
+        }
+
+        TweaksPage& owner;
+        juce::String token, role;
+        Swatch swatch;
+        juce::TextButton reset;
+    };
+
+    struct EffectRow : juce::Component
+    {
+        EffectRow (TweaksPage& o, const juce::String& n) : owner (o), name (n)
+        {
+            addAndMakeVisible (slider);
+            addAndMakeVisible (reset);
+            reset.setButtonText ("Reset");
+            reset.setTooltip ("Back to the theme's own value");
+            const bool radius = name.endsWith ("adius");
+            slider.setSliderStyle (juce::Slider::LinearHorizontal);
+            slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 20);
+            slider.setRange (0.0, radius ? 32.0 : 1.0, radius ? 1.0 : 0.01);
+            slider.onValueChange = [this]
+            {
+                if (! updating)
+                {
+                    owner.sharedTheme->setEffectTweak (name, (float) slider.getValue());
+                    owner.refresh();
+                }
+            };
+            reset.onClick = [this] { owner.sharedTheme->clearTweak (name, true); owner.refresh(); };
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (theme::pal().text);
+            g.setFont (13.0f);
+            g.drawText (name, getLocalBounds().withTrimmedLeft (14).removeFromLeft (130), juce::Justification::centredLeft, true);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (0, 1).withTrimmedRight (12);
+            reset.setBounds (r.removeFromRight (56));
+            r.removeFromRight (6);
+            slider.setBounds (r.withTrimmedLeft (146));
+        }
+
+        TweaksPage& owner;
+        juce::String name;
+        juce::Slider slider;
+        juce::TextButton reset;
+        bool updating = false;
+    };
+
+    struct Content : juce::Component
+    {
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (theme::pal().text);
+            g.setFont (classic::font (true));
+            g.drawText ("Colours", 14, headingY[0], getWidth() - 20, 20, juce::Justification::centredLeft);
+            g.drawText ("Effects", 14, headingY[1], getWidth() - 20, 20, juce::Justification::centredLeft);
+            g.setColour (theme::pal().shadow);
+            g.fillRect (14, headingY[0] + 20, getWidth() - 28, 1);
+            g.fillRect (14, headingY[1] + 20, getWidth() - 28, 1);
+        }
+
+        int headingY[2] { 0, 0 };
+    };
+
+    // Shows what the theme is using now, and which values are the user's own.
+    void refresh()
+    {
+        const auto& tweaks = sharedTheme->getTweaks();
+        const int mode = sharedTheme->mode();
+        auto palette = classic::pal();
+
+        for (auto* row : colourRows)
+        {
+            juce::Colour value;
+            classic::forEachColour (palette, [&] (const char* token, auto& c) { if (row->token == token) value = c; });
+            row->swatch.colour = value;
+            row->swatch.repaint();
+            row->reset.setEnabled (tweaks.colours[mode].count (row->token) > 0);
+        }
+
+        const auto fx = classic::effectsOf (classic::pal());
+
+        for (auto* row : effectRows)
+        {
+            float value = 0.0f;
+            auto copy = fx;
+            classic::forEachEffect (copy, [&] (const char* name, float& v) { if (row->name == name) value = v; });
+            row->updating = true;
+            row->slider.setValue (value, juce::dontSendNotification);
+            row->updating = false;
+            row->reset.setEnabled (tweaks.effects[mode].count (row->name) > 0);
+        }
+
+        resetAllButton.setEnabled (sharedTheme->hasTweaks());
+        repaint();
+    }
+
+    void saveAsThemeFile()
+    {
+        auto* window = new juce::AlertWindow ("Save as a theme file",
+                                              "Name the theme. It is saved in the themes folder and appears in the Theme list.",
+                                              juce::MessageBoxIconType::NoIcon);
+        window->addTextEditor ("name", "My theme");
+        window->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<TweaksPage> safe (this);
+        window->enterModalState (true, juce::ModalCallbackFunction::create ([safe, window] (int result)
+        {
+            if (result == 1 && safe != nullptr)
+            {
+                const auto name = window->getTextEditorContents ("name").trim();
+
+                if (name.isNotEmpty())
+                {
+                    const auto file = safe->proc.getThemeFolder().getChildFile (juce::File::createLegalFileName (name) + ".json");
+                    const auto outcome = safe->sharedTheme->exportTheme (file, name);
+
+                    if (outcome.failed())
+                        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Theme file", outcome.getErrorMessage());
+                    else
+                    {
+                        classic::loadThemes (file);
+                        safe->sharedTheme->set (safe->sharedTheme->get(), safe->proc.getThemeFile());
+                    }
+                }
+            }
+        }), true);
+    }
+
+    juce::SharedResourcePointer<theme::Shared> sharedTheme;
+    UltrapatcherProcessor& proc;
+    juce::Viewport viewport;
+    Content content;
+    int headingY[2] { 0, 0 };
+    juce::OwnedArray<ColourRow> colourRows;
+    juce::OwnedArray<EffectRow> effectRows;
+    juce::TextButton resetAllButton { "Reset all" }, saveButton { "Save as theme file..." };
+};
+
 // How the window is arranged and how it opens. Changes apply at once.
 class OptionsPage : public juce::Component
 {
@@ -477,6 +796,7 @@ public:
         tabs->addTab ("General", theme::pal().face, new SettingsComponent (p), true);
         tabs->addTab ("Options", theme::pal().face, new OptionsPage (p), true);
         tabs->addTab ("Themes", theme::pal().face, new ThemesPage (p), true);
+        tabs->addTab ("Colours", theme::pal().face, new TweaksPage (p), true);
         tabs->setSize (500, 540);
 
         // Sized before it goes on screen: added at zero size, a window with its

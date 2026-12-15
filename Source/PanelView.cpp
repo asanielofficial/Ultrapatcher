@@ -2,6 +2,7 @@
 #include "PanelView.h"
 #include "SourceColours.h"
 #include "Visualizer.h"
+#include "LevelMeter.h"
 #include "LinkEditor.h"
 
 namespace
@@ -252,6 +253,9 @@ public:
         if (visualizer != nullptr)
             visualizer->tick();
 
+        if (levelMeter != nullptr)
+            levelMeter->tick();
+
         if (widget.type == WidgetType::keyboard && proc.getKeyboardUid (widget.keyLink) != keyUid)
         {
             rebuildChildren();   // its keyboard node was added, removed or replaced
@@ -427,6 +431,7 @@ public:
             case WidgetType::dropdown:
             case WidgetType::xy:
             case WidgetType::visualizer:
+            case WidgetType::levelMeter:
             case WidgetType::keyboard:
                 break;   // drawn by their child controls
         }
@@ -482,6 +487,10 @@ public:
                 if (visualizer != nullptr) visualizer->setBounds (area);
                 break;
 
+            case WidgetType::levelMeter:
+                if (levelMeter != nullptr) levelMeter->setBounds (area);
+                break;
+
             case WidgetType::keyboard:
                 if (latchBar != nullptr) latchBar->setBounds (area.removeFromTop (LatchBar::kHeight));
                 if (keys != nullptr) keys->setBounds (area);
@@ -514,6 +523,9 @@ private:
         // a visualizer keeps its history while its settings change
         if (widget.type != WidgetType::visualizer)
             visualizer.reset();
+
+        if (widget.type != WidgetType::levelMeter)
+            levelMeter.reset();
     }
 
     void applyColour()
@@ -551,6 +563,10 @@ private:
 
         if (visualizer != nullptr)
             visualizer->configure (widget, c);
+
+        if (levelMeter != nullptr)
+            levelMeter->configure (widget.meterMode, widget.style, widget.vizInput, (float) widget.vizRange, widget.meterHold,
+                                   widget.colour != 0 ? juce::Colour (widget.colour) : juce::Colour());
 
         if (xy != nullptr)
             xy->setColourOfThumb (c);
@@ -730,6 +746,21 @@ private:
 
                 break;
 
+            case WidgetType::levelMeter:
+                if (levelMeter == nullptr)
+                {
+                    levelMeter = std::make_unique<LevelMeter> (proc);
+                    levelMeter->onModeChange = [this] (int next)
+                    {
+                        auto changed = widget;
+                        changed.meterMode = next;
+                        proc.updateWidget (changed);
+                    };
+                    addAndMakeVisible (*levelMeter);
+                }
+
+                break;
+
             case WidgetType::label:
             case WidgetType::box:
             case WidgetType::meter:
@@ -755,6 +786,7 @@ private:
     NodeUid keyUid = 0;   // the keyboard node it plays, so it can follow when that changes
     std::unique_ptr<CaptionView> captionView;
     std::unique_ptr<Visualizer> visualizer;
+    std::unique_ptr<LevelMeter> levelMeter;
     juce::Image picture;
     std::unique_ptr<juce::SliderParameterAttachment> sliderAttachment;
     std::unique_ptr<juce::ButtonParameterAttachment> buttonAttachment;
@@ -1803,6 +1835,10 @@ public:
                 change ("vizSmoothing", [this] (PanelWidget& w) { w.vizSmoothing = smoothingBox.getSelectedId() - 1; });
         };
 
+        modeBox.addItemList (LevelMeter::modeNames(), 1);
+        modeBox.onChange = [this] { change ("meterMode", [this] (PanelWidget& w) { w.meterMode = modeBox.getSelectedId() - 1; }); };
+        holdToggle.onClick = [this] { change ("meterHold", [this] (PanelWidget& w) { w.meterHold = holdToggle.getToggleState(); }); };
+
         for (int db : { 48, 60, 72, 96 })
             rangeBox.addItem (juce::String (db) + " dB", db);
 
@@ -1946,6 +1982,8 @@ public:
             speedBox.setSelectedId (current.vizSpeed + 1, juce::dontSendNotification);
             smoothingBox.setSelectedId (current.vizSmoothing + 1, juce::dontSendNotification);
             rangeBox.setSelectedId (current.vizRange, juce::dontSendNotification);
+            modeBox.setSelectedId (current.meterMode + 1, juce::dontSendNotification);
+            holdToggle.setToggleState (current.meterHold, juce::dontSendNotification);
             octavesBox.setSelectedId (current.keyOctaves, juce::dontSendNotification);
             keyBarToggle.setToggleState (current.keyBar, juce::dontSendNotification);
 
@@ -1982,7 +2020,8 @@ public:
         const bool picture = single && type == WidgetType::image;
         const bool viz = single && type == WidgetType::visualizer;
         const bool piano = single && type == WidgetType::keyboard;
-        captionRow.setVisible (single && ! picture && ! viz && ! piano);
+        const bool meter = single && type == WidgetType::levelMeter;
+        captionRow.setVisible (single && ! picture && ! viz && ! piano && ! meter);
         octavesRow.setVisible (piano);
         linkRow.setVisible (piano);
         keyBarRow.setVisible (piano);
@@ -1990,10 +2029,12 @@ public:
         labelRow.setVisible (! panelMode && (! single || widgetHasCaption (type)));
         iconRow.setVisible (single && widgetCanHaveIcon (type));
         ticksRow.setVisible (single && widgetCanStep (type));
-        audioRow.setVisible (viz);
+        audioRow.setVisible (viz || meter);
+        modeRow.setVisible (meter);
+        holdRow.setVisible (meter);
         speedRow.setVisible (viz);
         smoothingRow.setVisible (viz);
-        rangeRow.setVisible (viz);
+        rangeRow.setVisible (viz || meter);
         linksRow.setVisible (single || panelMode);
         hideLabelsRow.setVisible (panelMode);
         sourceRow.setVisible (single && widgetHasSource (type));
@@ -2002,8 +2043,8 @@ public:
         itemsRow.setVisible (single && type == WidgetType::dropdown);
         pictureRow.setVisible (picture);
         colourRow.setVisible (! panelMode && ! picture);
-        textColourRow.setVisible (! panelMode && ! picture && ! viz && ! piano);
-        textSizeRow.setVisible (! panelMode && ! picture && ! viz && ! piano);
+        textColourRow.setVisible (! panelMode && ! picture && ! viz && ! piano && ! meter);
+        textSizeRow.setVisible (! panelMode && ! picture && ! viz && ! piano && ! meter);
         valueRow.setVisible (single && (type == WidgetType::knob || type == WidgetType::sliderV || type == WidgetType::sliderH));
         positionRow.setVisible (single);
         sizeRow.setVisible (single || panelMode);
@@ -2098,7 +2139,7 @@ private:
 
     std::vector<Row*> rows()
     {
-        return { &captionRow, &labelRow, &iconRow, &sourceRow, &source2Row, &styleRow, &audioRow, &speedRow,
+        return { &captionRow, &labelRow, &iconRow, &sourceRow, &source2Row, &styleRow, &modeRow, &holdRow, &audioRow, &speedRow,
                  &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
                  &valueRow, &linksRow, &positionRow, &sizeRow, &hideLabelsRow, &backgroundRow, &backgroundPictureRow,
                  &backgroundFitRow };
@@ -2273,7 +2314,8 @@ private:
     juce::ToggleButton valueToggle { "Show value" }, labelToggle { "Show the text" },
                        hideLabelsToggle { "Hide every control's text" };
     juce::TextButton iconButton, ticksButton, linksButton;
-    juce::ComboBox audioBox, speedBox, smoothingBox, rangeBox, octavesBox, lowBox, linkBox;
+    juce::ComboBox audioBox, speedBox, smoothingBox, rangeBox, octavesBox, lowBox, linkBox, modeBox;
+    juce::ToggleButton holdToggle { "Peak hold and clip mark" };
     juce::ToggleButton keyBarToggle { "Show Hold buttons" };
     std::vector<NodeUid> keyNodes;
     juce::TextButton pictureButton { "Choose picture..." }, backgroundChoose { "Choose..." }, backgroundClear { "Remove" };
@@ -2292,6 +2334,7 @@ private:
         backgroundFitRow { "Picture size", { &backgroundFitBox } },
         labelRow { "Label", { &labelToggle } }, iconRow { "Icon", { &iconButton } },
         ticksRow { "Ticks", { &ticksButton } }, linksRow { "Links to other controls", { &linksButton } },
+        modeRow { "Mode", { &modeBox } }, holdRow { "Hold", { &holdToggle } },
         audioRow { "Audio", { &audioBox } }, speedRow { "Speed", { &speedBox } },
         smoothingRow { "Smoothing", { &smoothingBox } }, rangeRow { "Level range", { &rangeBox } },
         octavesRow { "Octaves", { &octavesBox } }, lowRow { "Lowest key", { &lowBox } },

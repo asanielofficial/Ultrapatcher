@@ -114,8 +114,33 @@ inline juce::Result loadThemes (const juce::String& json)
             else return juce::Result::fail (id + ": style must be bevel, gel or glass");
         }
 
+        // "effects": any of the names in Effects; values left out keep the base theme's (or the style's) setting.
+        Effects fx = light.fx;
+        if (entry.hasProperty ("effects"))
+        {
+            auto* object = entry["effects"].getDynamicObject();
+            if (object == nullptr) return juce::Result::fail (id + ".effects must be an object");
+            for (auto& property : object->getProperties())
+            {
+                const auto key = property.name.toString();
+                const double limit = key.endsWith ("adius") ? 32.0 : 1.0;
+                const auto value = property.value;
+                bool known = false, valid = false;
+                forEachEffect (fx, [&] (const char* effectName, float& member)
+                {
+                    if (key != effectName) return;
+                    known = true;
+                    valid = (value.isInt() || value.isInt64() || value.isDouble()) && (double) value >= 0.0 && (double) value <= limit;
+                    if (valid) member = (float) (double) value;
+                });
+                if (! known) return juce::Result::fail (id + ": unknown effect \"" + key + "\"");
+                if (! valid) return juce::Result::fail (id + ".effects." + key + ": expected a number from 0 to " + juce::String (limit));
+            }
+        }
+
         for (auto* p : { &light, &dark })
         {
+            p->fx = fx;
             p->id = id;
             p->name = name;
             p->style = style;

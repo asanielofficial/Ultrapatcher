@@ -22,25 +22,22 @@ public:
         g.setColour (p->face);
         g.fillRect (r);
         auto title = r.removeFromTop (22);
-        g.setGradientFill (p->style == Style::bevel
-                               ? juce::ColourGradient::horizontal (p->title1, 0.0f, p->title2, (float) getWidth())
-                               : juce::ColourGradient::vertical (p->title1, 0.0f, p->title2, 22.0f));
-        g.fillRect (title);
+        paintWindowOverlay (g, r, *p);
+        paintCaption (g, title, *p, true);
         g.setFont (font (true));
         g.setColour (p->titleText);
         g.drawText ("Sample window", title.reduced (6, 0), juce::Justification::centredLeft);
 
         r.reduce (8, 8);
         auto bottom = r.removeFromBottom (24);
-        g.setColour (p->window);
-        g.fillRect (r);
+        paintFieldBackground (g, r, *p);
         bevel (g, r, true, *p);
         auto list = r.reduced (3);
         g.setFont (font());
         for (int i = 0; i < this->rows.size() && i < 3 && list.getHeight() >= line; ++i)
         {
             auto row = list.removeFromTop (line);
-            if (i == 1) { g.setColour (p->selection); g.fillRect (row); }
+            if (i == 1) paintSelection (g, row.toFloat(), *p);
             g.setColour (i == 1 ? p->selectionText : p->text);
             g.drawText (rows[i], row.reduced (4, 0),
                         juce::Justification::centredLeft);

@@ -78,14 +78,17 @@ namespace theme
             editor.setTextToShowWhenEmpty (placeholder, pal().text.interpolatedWith (pal().window, 0.4f));
     }
 
-    // A colour picker in a popup. The callback runs on every change.
-    inline void pickColour (juce::Component& anchor, juce::Colour initial, std::function<void (juce::Colour)> onChange)
+    // A colour picker in a popup. The callback runs on every change. With
+    // withAlpha there is an opacity slider and the colour keeps its opacity.
+    inline void pickColour (juce::Component& anchor, juce::Colour initial, std::function<void (juce::Colour)> onChange,
+                            bool withAlpha = false)
     {
         struct Picker : juce::Component, private juce::ChangeListener
         {
-            Picker (juce::Colour c, std::function<void (juce::Colour)> fn)
+            Picker (juce::Colour c, std::function<void (juce::Colour)> fn, bool alpha)
                 : selector (juce::ColourSelector::showColourAtTop | juce::ColourSelector::editableColour
-                            | juce::ColourSelector::showSliders | juce::ColourSelector::showColourspace),
+                            | juce::ColourSelector::showSliders | juce::ColourSelector::showColourspace
+                            | (alpha ? juce::ColourSelector::showAlphaChannel : 0)),
                   callback (std::move (fn))
             {
                 selector.setColour (juce::ColourSelector::backgroundColourId, pal().face);
@@ -103,7 +106,7 @@ namespace theme
             std::function<void (juce::Colour)> callback;
         };
 
-        juce::CallOutBox::launchAsynchronously (std::make_unique<Picker> (initial.withAlpha (1.0f), std::move (onChange)),
+        juce::CallOutBox::launchAsynchronously (std::make_unique<Picker> (withAlpha ? initial : initial.withAlpha (1.0f), std::move (onChange), withAlpha),
                                                 anchor.getScreenBounds(), nullptr);
     }
 
@@ -332,14 +335,26 @@ namespace theme
     class Shared
     {
     public:
+        // The user's own changes to the colours and effects of the chosen theme,
+        // kept separately for the light and the dark version.
+        struct Tweaks
+        {
+            std::map<juce::String, juce::Colour> colours[2];
+            std::map<juce::String, float> effects[2];
+        };
+
         Shared()
         {
+            saver.owner = this;
             choice.darkMode = true;   // Ultrapatcher opens in dark Bevel
             juce::LookAndFeel::setDefaultLookAndFeel (&look);
         }
 
         ~Shared()
         {
+            if (saver.isTimerRunning())
+                saver.timerCallback();
+
             juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
         }
 
@@ -353,8 +368,22 @@ namespace theme
             for (const auto& themeFile : themeFolder.findChildFiles (juce::File::findFiles, false, "*.json"))
                 classic::loadThemes (themeFile);   // a broken file is skipped
 
+            settingsFile = file;
             juce::PropertiesFile properties (file, juce::PropertiesFile::Options());
             choice.load (properties);
+
+            for (int mode = 0; mode < 2; ++mode)
+            {
+                const juce::String prefix (mode == 1 ? "dark." : "light.");
+
+                for (const auto& key : properties.getAllProperties().getAllKeys())
+                {
+                    if (key.startsWith ("tw." + prefix))
+                        tweaks.colours[mode][key.fromFirstOccurrenceOf (prefix, false, false)] = juce::Colour::fromString (properties.getValue (key));
+                    else if (key.startsWith ("fx." + prefix))
+                        tweaks.effects[mode][key.fromFirstOccurrenceOf (prefix, false, false)] = (float) properties.getDoubleValue (key);
+                }
+            }
 
             if (properties.containsKey ("customColour"))
                 setCustomColour (juce::Colour::fromString (properties.getValue ("customColour")));
@@ -371,9 +400,87 @@ namespace theme
 
         juce::Colour getCustomColour() const { return custom; }
 
+        const Tweaks& getTweaks() const { return tweaks; }
+        int mode() const { return choice.darkMode ? 1 : 0; }
+
+        // One theme colour (a token such as "face") for the current mode.
+        void setColourTweak (const juce::String& token, juce::Colour c)
+        {
+            tweaks.colours[mode()][token] = c;
+            saveTweaks();
+            apply();
+        }
+
+        void setEffectTweak (const juce::String& name, float value)
+        {
+            tweaks.effects[mode()][name] = value;
+            saveTweaks();
+            apply();
+        }
+
+        void clearTweak (const juce::String& name, bool effect)
+        {
+            (effect ? tweaks.effects[mode()].erase (name) : tweaks.colours[mode()].erase (name));
+            saveTweaks();
+            apply();
+        }
+
+        void clearAllTweaks()
+        {
+            tweaks.colours[mode()].clear();
+            tweaks.effects[mode()].clear();
+            saveTweaks();
+            apply();
+        }
+
+        bool hasTweaks() const { return ! tweaks.colours[mode()].empty() || ! tweaks.effects[mode()].empty(); }
+
+        // The choice and the tweaks as a Classic Look theme file, which can be
+        // loaded again from the Themes page or shared.
+        juce::Result exportTheme (const juce::File& file, const juce::String& name) const
+        {
+            auto* root = new juce::DynamicObject();
+            auto* entry = new juce::DynamicObject();
+            const auto id = "custom-" + juce::File::createLegalFileName (name).toLowerCase().replaceCharacter (' ', '-');
+            entry->setProperty ("id", id);
+            entry->setProperty ("name", name);
+            entry->setProperty ("base", choice.theme);
+
+            auto* effects = new juce::DynamicObject();
+
+            for (const auto& [key, value] : tweaks.effects[mode()])
+                effects->setProperty (juce::Identifier (key), (double) value);
+
+            if (effects->getProperties().size() > 0)
+                entry->setProperty ("effects", effects);
+            else
+                delete effects;
+
+            for (int m = 0; m < 2; ++m)
+            {
+                auto* colours = new juce::DynamicObject();
+
+                for (const auto& [key, value] : tweaks.colours[m])
+                    colours->setProperty (juce::Identifier (key), "#" + value.toDisplayString (value.getAlpha() != 255));
+
+                entry->setProperty (m == 1 ? "dark" : "light", colours);
+            }
+
+            juce::Array<juce::var> themes;
+            themes.add (juce::var (entry));
+            root->setProperty ("themes", themes);
+
+            if (! file.getParentDirectory().createDirectory())
+                return juce::Result::fail ("Could not create " + file.getParentDirectory().getFullPathName());
+
+            return file.replaceWithText (juce::JSON::toString (juce::var (root))) ? juce::Result::ok()
+                                                                                  : juce::Result::fail ("Could not write " + file.getFullPathName());
+        }
+
         void set (const classic::ThemeChoice& newChoice, const juce::File& file)
         {
             choice = newChoice;
+            settingsFile = file;
             juce::PropertiesFile properties (file, juce::PropertiesFile::Options());
             choice.save (properties);
 
@@ -387,9 +494,79 @@ namespace theme
         const classic::ThemeChoice& get() const { return choice; }
 
     private:
+        // Written a moment after the last change, so dragging in a picker does not write a file each step.
+        void saveTweaks() { saver.startTimer (500); }
+
+        void saveTweaksNow()
+        {
+            if (settingsFile == juce::File())
+                return;
+
+            juce::PropertiesFile properties (settingsFile, juce::PropertiesFile::Options());
+
+            for (const auto& key : properties.getAllProperties().getAllKeys())
+                if (key.startsWith ("tw.") || key.startsWith ("fx."))
+                    properties.removeValue (key);
+
+            for (int m = 0; m < 2; ++m)
+            {
+                const juce::String prefix (m == 1 ? "dark." : "light.");
+
+                for (const auto& [key, value] : tweaks.colours[m])
+                    properties.setValue ("tw." + prefix + key, value.toString());
+
+                for (const auto& [key, value] : tweaks.effects[m])
+                    properties.setValue ("fx." + prefix + key, (double) value);
+            }
+
+            properties.saveIfNeeded();
+        }
+
         void apply()
         {
-            classic::apply (look, choice);
+            if (! hasTweaks())
+            {
+                classic::apply (look, choice);
+            }
+            else
+            {
+                // The tweaked palette goes in as a theme of its own, is applied,
+                // and is taken out again so it does not appear in the Theme list.
+                auto p = classic::makePalette (choice.theme, choice.darkMode, choice.colour);
+
+                classic::forEachColour (p, [this] (const char* token, juce::Colour& c)
+                {
+                    if (auto it = tweaks.colours[mode()].find (token); it != tweaks.colours[mode()].end())
+                        c = it->second;
+                });
+
+                classic::forEachEffect (p.fx, [this] (const char* name, float& value)
+                {
+                    if (auto it = tweaks.effects[mode()].find (name); it != tweaks.effects[mode()].end())
+                        value = it->second;
+                });
+
+                p.id = "ultrapatcher-tweaked";
+                p.name = "Tweaked";
+                classic::addTheme (p, p);
+                look.applyTheme (p.id, choice.darkMode, "default");
+
+                for (bool dark : { false, true })
+                {
+                    auto& list = classic::detail::registry (dark);
+                    list.erase (std::remove_if (list.begin(), list.end(), [] (const classic::Palette& x) { return x.id == "ultrapatcher-tweaked"; }),
+                                list.end());
+                }
+
+                auto& desktop = juce::Desktop::getInstance();
+
+                for (int i = desktop.getNumComponents(); --i >= 0;)
+                {
+                    desktop.getComponent (i)->sendLookAndFeelChange();
+                    desktop.getComponent (i)->repaint();
+                }
+            }
+
             look.refreshColours();
             auto& desktop = juce::Desktop::getInstance();
 
@@ -402,5 +579,13 @@ namespace theme
         Look look;
         classic::ThemeChoice choice;
         juce::Colour custom;
+        juce::File settingsFile;
+        Tweaks tweaks;
+
+        struct Saver : juce::Timer
+        {
+            void timerCallback() override { stopTimer(); owner->saveTweaksNow(); }
+            Shared* owner = nullptr;
+        } saver;
     };
 }

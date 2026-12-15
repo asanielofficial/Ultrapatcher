@@ -7,11 +7,11 @@
 // instance's sources. The patch lives on its own screen; the panel is what you
 // play. It is part of the preset.
 // New types go at the end: presets store the name, menus list them in this order.
-enum class WidgetType { knob, sliderV, sliderH, button, xy, label, box, meter, toggle, dropdown, readout, image, visualizer, keyboard };
+enum class WidgetType { knob, sliderV, sliderH, button, xy, label, box, meter, toggle, dropdown, readout, image, visualizer, keyboard, levelMeter };
 
 inline constexpr WidgetType kWidgetTypes[] = { WidgetType::knob, WidgetType::sliderV, WidgetType::sliderH, WidgetType::button,
                                                WidgetType::toggle, WidgetType::dropdown, WidgetType::xy, WidgetType::meter,
-                                               WidgetType::readout, WidgetType::visualizer, WidgetType::keyboard, WidgetType::label, WidgetType::box,
+                                               WidgetType::readout, WidgetType::visualizer, WidgetType::levelMeter, WidgetType::keyboard, WidgetType::label, WidgetType::box,
                                                WidgetType::image };
 
 struct PanelWidget
@@ -48,6 +48,10 @@ struct PanelWidget
     int keyLink = 0;         // 0: the first keyboard node, a node's id: that one, -1: on its own
     bool keyBar = true;      // the Hold and Release all buttons
 
+    // level meter (it also uses vizInput and vizRange)
+    int meterMode = 0;       // peak, RMS, momentary, short-term or integrated loudness
+    bool meterHold = true;   // peak hold line and clip mark
+
     bool operator== (const PanelWidget& o) const { return bounds == o.bounds && sameContent (o) && id == o.id; }
     bool operator!= (const PanelWidget& o) const { return ! operator== (o); }
 
@@ -59,7 +63,7 @@ struct PanelWidget
             && items == o.items && image == o.image && showLabel == o.showLabel && steps == o.steps
             && stepNames == o.stepNames && icon == o.icon && vizInput == o.vizInput && vizSpeed == o.vizSpeed
             && vizSmoothing == o.vizSmoothing && vizRange == o.vizRange && keyLow == o.keyLow && keyOctaves == o.keyOctaves
-            && keyLink == o.keyLink && keyBar == o.keyBar;
+            && keyLink == o.keyLink && keyBar == o.keyBar && meterMode == o.meterMode && meterHold == o.meterHold;
     }
 };
 
@@ -126,6 +130,7 @@ inline juce::StringArray widgetStyleNames (WidgetType t)
         case WidgetType::readout: return { "Percent", "0 to 1" };
         case WidgetType::image:   return pictureFitNames();
         case WidgetType::visualizer: return { "Spectrum", "Spectrogram", "Waveform", "Stereo field" };
+        case WidgetType::levelMeter: return { "Bars", "LEDs", "Analog needle", "Numeric" };
         case WidgetType::xy:
         case WidgetType::meter:
         case WidgetType::toggle:
@@ -153,6 +158,7 @@ inline const char* widgetTypeName (WidgetType t)
         case WidgetType::readout:  return "readout";
         case WidgetType::image:    return "image";
         case WidgetType::visualizer: return "visualizer";
+        case WidgetType::levelMeter: return "levelMeter";
         case WidgetType::keyboard: return "keyboard";
     }
 
@@ -185,6 +191,7 @@ inline juce::String widgetTypeLabel (WidgetType t)
         case WidgetType::readout:  return "Value readout";
         case WidgetType::image:    return "Picture";
         case WidgetType::visualizer: return "Visualizer";
+        case WidgetType::levelMeter: return "Level meter";
         case WidgetType::keyboard: return "Keyboard";
     }
 
@@ -208,6 +215,7 @@ inline juce::Point<int> defaultWidgetSize (WidgetType t)
         case WidgetType::readout:  return { 96, 48 };
         case WidgetType::image:    return { 200, 140 };
         case WidgetType::visualizer: return { 280, 140 };
+        case WidgetType::levelMeter: return { 110, 200 };
         case WidgetType::keyboard: return { 360, 112 };
     }
 
@@ -217,7 +225,7 @@ inline juce::Point<int> defaultWidgetSize (WidgetType t)
 inline bool widgetHasSource (WidgetType t)
 {
     return t != WidgetType::label && t != WidgetType::box && t != WidgetType::image && t != WidgetType::visualizer
-        && t != WidgetType::keyboard;
+        && t != WidgetType::keyboard && t != WidgetType::levelMeter;
 }
 
 // Meters and readouts only watch a source, so they can also follow a modulator.
@@ -232,12 +240,13 @@ inline bool widgetCanStep (WidgetType t)
 // Whether the type has a caption that can be hidden. A Label is nothing but text.
 inline bool widgetHasCaption (WidgetType t)
 {
-    return t != WidgetType::label && t != WidgetType::image && t != WidgetType::visualizer && t != WidgetType::keyboard;
+    return t != WidgetType::label && t != WidgetType::image && t != WidgetType::visualizer && t != WidgetType::keyboard
+        && t != WidgetType::levelMeter;
 }
 
 inline bool widgetCanHaveIcon (WidgetType t)
 {
-    return t != WidgetType::image && t != WidgetType::visualizer && t != WidgetType::keyboard;
+    return t != WidgetType::image && t != WidgetType::visualizer && t != WidgetType::keyboard && t != WidgetType::levelMeter;
 }
 
 inline juce::StringArray widgetChoices (const PanelWidget& w)
@@ -323,6 +332,14 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         if (w.stepNames.isNotEmpty())
             we->setAttribute ("stepNames", w.stepNames);
 
+        if (w.type == WidgetType::levelMeter)
+        {
+            we->setAttribute ("vizInput", w.vizInput);
+            we->setAttribute ("vizRange", w.vizRange);
+            we->setAttribute ("meterMode", w.meterMode);
+            we->setAttribute ("meterHold", w.meterHold);
+        }
+
         if (w.type == WidgetType::visualizer)
         {
             we->setAttribute ("vizInput", w.vizInput);
@@ -399,6 +416,8 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.vizSpeed = juce::jlimit (0, 2, we->getIntAttribute ("vizSpeed", 1));
         w.vizSmoothing = juce::jlimit (0, 100, we->getIntAttribute ("vizSmoothing", 50));
         w.vizRange = juce::jlimit (24, 120, we->getIntAttribute ("vizRange", 72));
+        w.meterMode = juce::jlimit (0, 4, we->getIntAttribute ("meterMode", 0));
+        w.meterHold = we->getBoolAttribute ("meterHold", true);
         w.keyLow = juce::jlimit (0, 8, we->getIntAttribute ("keyLow", 4));
         w.keyOctaves = juce::jlimit (1, 7, we->getIntAttribute ("keyOctaves", 2));
         w.keyLink = we->getIntAttribute ("keyLink", 0);

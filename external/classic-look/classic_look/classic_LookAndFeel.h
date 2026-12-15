@@ -5,6 +5,33 @@ namespace classic
 {
 enum class Style { bevel, gel, glass };
 
+// The gradients and overlays that give a style its look. A negative value means "use the style's default",
+// so a theme can change one effect and keep the rest. Strengths run from 0 to 1; radii are in pixels.
+struct Effects
+{
+    float radius = -1.0f, titleRadius = -1.0f, gloss = -1.0f, innerHighlight = -1.0f,
+          glow = -1.0f, titleSheen = -1.0f, windowSheen = -1.0f, windowGradient = -1.0f,
+          selectionLift = -1.0f,    // how much lighter the top of a selection is than its colour
+          selectionSink = -1.0f,    // how much darker the bottom is
+          selectionOutline = -1.0f, // how much darker than the selection its outline is (0: no outline)
+          selectionRim = -1.0f,     // white along the top (gel) or just inside the edge (glass)
+          selectionGloss = -1.0f,   // white over the upper half
+          inactiveSelection = -1.0f,// how far a selection without focus is mixed toward the face colour
+          fieldShade = -1.0f;       // shadow inside the top edge of fields and lists (stronger on dark palettes)
+    static constexpr int count = 15;
+};
+
+template <typename EffectsType, typename F>
+void forEachEffect (EffectsType& e, F&& f)
+{
+    f ("radius", e.radius);           f ("titleRadius", e.titleRadius); f ("gloss", e.gloss);
+    f ("innerHighlight", e.innerHighlight); f ("glow", e.glow);         f ("titleSheen", e.titleSheen);
+    f ("windowSheen", e.windowSheen); f ("windowGradient", e.windowGradient);
+    f ("selectionLift", e.selectionLift); f ("selectionSink", e.selectionSink); f ("selectionOutline", e.selectionOutline);
+    f ("selectionRim", e.selectionRim);   f ("selectionGloss", e.selectionGloss); f ("inactiveSelection", e.inactiveSelection);
+    f ("fieldShade", e.fieldShade);
+}
+
 struct Palette
 {
     juce::String id, name;
@@ -16,6 +43,8 @@ struct Palette
     // Optional. Left unset, each follows the style and whether the palette is dark.
     juce::Colour buttonOutline {}, hoverTop {}, hoverBottom {}, closeButton {}, titleButton {},
                  titleGlyph {}, tooltip {}, tooltipText {}, tooltipOutline {};
+
+    Effects fx {}; // Optional: the gradients and overlays; see Effects
 };
 
 // Calls f (tokenName, member) for every colour. The names are those used in theme files.
@@ -44,6 +73,22 @@ struct Metrics
 };
 
 inline Metrics& metrics() { static Metrics m; return m; }
+
+// The effects a palette uses: its own where set, else its style's. Keep in step with "effects" in spec/themes.json.
+inline Effects effectsOf (const Palette& p)
+{
+    static const Effects defaults[3] = {
+        { 0.0f, 0.0f, 0.0f,  0.0f,  0.0f, 0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f, 0.0f,  0.0f,  0.55f, 0.0f  },   // bevel
+        { 3.0f, 7.0f, 0.28f, 0.55f, 0.6f, 0.18f, 0.0f,  0.03f, 0.18f, 0.12f, 0.4f, 0.33f, 0.0f,  0.55f, 0.08f },   // gel
+        { 3.0f, 6.0f, 0.45f, 0.7f,  0.8f, 0.4f,  0.22f, 0.06f, 0.1f,  0.15f, 0.4f, 0.32f, 0.27f, 0.55f, 0.08f } }; // glass
+    auto result = defaults[(int) p.style];
+    float* target[Effects::count]; int n = 0;
+    forEachEffect (result, [&] (const char*, float& value) { target[n++] = &value; });
+    auto own = p.fx;
+    n = 0;
+    forEachEffect (own, [&] (const char*, float& mine) { if (mine >= 0.0f) *target[n] = mine; ++n; });
+    return result;
+}
 
 namespace detail
 {
@@ -316,8 +361,38 @@ inline void raised (juce::Graphics& g, juce::Rectangle<int> r, bool down, bool o
         fill.addColour (0.52, bottom.brighter (0.05f));
     }
     g.setGradientFill (fill);
-    const float corner = metrics().cornerSize;
+    const auto fx = effectsOf (p);
+    const float dim = isDark (p) ? 0.5f : 1.0f;
+    const float corner = metrics().cornerSize * fx.radius / 3.0f;
     g.fillRoundedRectangle (area, corner);
+    {
+        // Gloss: the upper half is lighter, softly for gel and with a hard edge for glass.
+        juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (area.getSmallestIntegerContainer());
+        const auto gloss = area.withHeight (area.getHeight() * (p.style == Style::glass ? 0.5f : 0.55f));
+        const auto sheen = juce::Colours::white.withAlpha (fx.gloss * dim * (down ? 0.3f : 1.0f));
+        if (p.style == Style::glass) { g.setColour (sheen); g.fillRoundedRectangle (gloss.withBottom (gloss.getBottom()), corner); }
+        else
+        {
+            g.setGradientFill (juce::ColourGradient (sheen, 0.0f, gloss.getY(), sheen.withAlpha (0.0f), 0.0f, gloss.getBottom(), false));
+            g.fillRect (gloss);
+        }
+        // Inner highlight: a one-pixel light line just inside the top edge.
+        if (! down)
+        {
+            g.setColour (juce::Colours::white.withAlpha (fx.innerHighlight * dim));
+            g.fillRect (area.getX() + corner * 0.5f, area.getY() + 1.0f, area.getWidth() - corner, 1.0f);
+        }
+    }
+    if (over && fx.glow > 0.0f)
+    {
+        // Hover glow: soft rings fading outwards from the edge.
+        for (int i = 3; i >= 1; --i)
+        {
+            g.setColour (p.hover.withAlpha (fx.glow * 0.18f / (float) i));
+            g.drawRoundedRectangle (area.expanded ((float) i * 0.5f), corner + (float) i * 0.5f, 1.0f);
+        }
+    }
     if (over && p.style == Style::gel)
     {
         g.setColour (p.hover);
@@ -326,6 +401,121 @@ inline void raised (juce::Graphics& g, juce::Rectangle<int> r, bool down, bool o
     const auto outline = p.style == Style::gel ? juce::Colour (isDark (p) ? 0xff6d8fc2 : 0xff24518f) : p.dark;
     g.setColour (p.style == Style::glass && over ? p.hover : orElse (p.buttonOutline, outline));
     g.drawRoundedRectangle (area, corner, 1.0f);
+}
+
+// Paints the window-body overlay: a light-to-face gradient from the top and, where the style has one, a diagonal
+// reflection. Call it from a window or panel's paint(), after filling the background with the palette's face colour.
+inline void paintWindowOverlay (juce::Graphics& g, juce::Rectangle<int> r, const Palette& p = pal())
+{
+    const auto fx = effectsOf (p);
+    if (r.isEmpty()) return;
+    if (fx.windowGradient > 0.0f)
+    {
+        g.setGradientFill (juce::ColourGradient (p.face.interpolatedWith (juce::Colours::white, fx.windowGradient), 0.0f, (float) r.getY(),
+                                                 p.face, 0.0f, (float) r.getY() + 0.6f * (float) r.getHeight(), false));
+        g.fillRect (r);
+    }
+    if (fx.windowSheen > 0.0f)
+    {
+        const auto strength = fx.windowSheen * (isDark (p) ? 0.5f : 1.0f);
+        const auto start = r.getTopLeft().toFloat();
+        const auto end = start + juce::Point<float> (0.38f * (float) r.getWidth(), 0.38f * (float) r.getWidth());
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (strength), start,
+                                                 juce::Colours::white.withAlpha (0.0f), end, false));
+        g.fillRect (r);
+    }
+}
+
+// What a selection looks like, as plain numbers and colours any toolkit can draw. See "Selection" in spec/THEMING.md.
+struct SelectionLook
+{
+    juce::Colour top, bottom, outline; // fill gradient (top to bottom) and outline; both fills are the same colour when flat
+    float rimAlpha = 0.0f, glossAlpha = 0.0f; // white strength after the dark-palette reduction
+    float radius = 0.0f;
+    bool hasOutline = false, hasGradient = false;
+};
+
+// Per channel: a + (b - a) * t in single precision, rounded to the nearest whole number. The other frameworks use the
+// same arithmetic, so every port gets the same colour.
+inline juce::Colour mixColours (juce::Colour a, juce::Colour b, float t)
+{
+    auto channel = [t] (int x, int y) { return (juce::uint8) std::lround ((float) x + ((float) y - (float) x) * t); };
+    return juce::Colour (channel (a.getRed(), b.getRed()), channel (a.getGreen(), b.getGreen()),
+                         channel (a.getBlue(), b.getBlue()), channel (a.getAlpha(), b.getAlpha()));
+}
+
+inline juce::Colour inactiveSelection (const Palette& p = pal())
+{
+    return mixColours (p.selection.withMultipliedSaturation (0.3f), p.face, effectsOf (p).inactiveSelection);
+}
+
+inline SelectionLook selectionLook (const Palette& p = pal(), bool active = true)
+{
+    const auto fx = effectsOf (p);
+    const auto base = active ? p.selection : inactiveSelection (p);
+    const float dim = isDark (p) ? 0.5f : 1.0f;
+    SelectionLook look;
+    look.top = fx.selectionLift > 0.0f ? base.brighter (fx.selectionLift) : base;
+    look.bottom = fx.selectionSink > 0.0f ? base.darker (fx.selectionSink) : base;
+    look.hasGradient = fx.selectionLift > 0.0f || fx.selectionSink > 0.0f;
+    look.hasOutline = fx.selectionOutline > 0.0f;
+    look.outline = base.darker (fx.selectionOutline * (active ? 1.0f : 0.625f));
+    look.rimAlpha = fx.selectionRim * dim;
+    look.glossAlpha = fx.selectionGloss * dim;
+    look.radius = fx.radius;
+    return look;
+}
+
+// The text colour to use over a selection.
+inline juce::Colour selectionTextColour (bool active = true, const Palette& p = pal())
+{
+    return active ? p.selectionText : p.text;
+}
+
+// Paints a selection highlight over a row, menu item or similar, from selectionLook(): flat when the style has no
+// gradient, otherwise a gradient with an outline; gel adds a light line along the top and glass a gloss over the upper
+// half and a rim just inside the edge. Pass active = false for a list that does not have focus.
+inline void paintSelection (juce::Graphics& g, juce::Rectangle<float> area, const Palette& p = pal(), bool active = true)
+{
+    const auto look = selectionLook (p, active);
+    if (! look.hasGradient && ! look.hasOutline && look.glossAlpha <= 0.0f && look.rimAlpha <= 0.0f)
+    {
+        g.setColour (look.top);
+        g.fillRect (area);
+        return;
+    }
+    const auto box = area.reduced (0.5f);
+    const float corner = juce::jmin (look.radius, box.getHeight() * 0.5f);
+    g.setGradientFill (juce::ColourGradient (look.top, 0.0f, box.getY(), look.bottom, 0.0f, box.getBottom(), false));
+    g.fillRoundedRectangle (box, corner);
+    if (look.glossAlpha > 0.0f)
+    {
+        g.setColour (juce::Colours::white.withAlpha (look.glossAlpha));
+        g.fillRoundedRectangle (box.withHeight (box.getHeight() * 0.5f), corner);
+    }
+    if (look.rimAlpha > 0.0f)
+    {
+        g.setColour (juce::Colours::white.withAlpha (look.rimAlpha));
+        if (p.style == Style::glass) g.drawRoundedRectangle (box.reduced (1.0f), juce::jmax (0.0f, corner - 1.0f), 1.0f);
+        else g.fillRect (box.getX() + corner, box.getY() + 1.0f, box.getWidth() - 2.0f * corner, 1.0f);
+    }
+    if (look.hasOutline)
+    {
+        g.setColour (look.outline);
+        g.drawRoundedRectangle (box, corner, 1.0f);
+    }
+}
+
+// The background of a list, text field, menu or similar: the window colour, with a shadow just inside the top edge
+// in gel and glass so it reads as sunken. The shadow is stronger on dark palettes.
+inline void paintFieldBackground (juce::Graphics& g, juce::Rectangle<int> area, const Palette& p = pal())
+{
+    g.setColour (p.window);
+    g.fillRect (area);
+    if (effectsOf (p).fieldShade <= 0.0f || area.isEmpty()) return;
+    g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (juce::jmin (1.0f, effectsOf (p).fieldShade * (isDark (p) ? 3.75f : 1.0f))), 0.0f, (float) area.getY(),
+                                             juce::Colours::transparentBlack, 0.0f, (float) area.getY() + 6.0f, false));
+    g.fillRect (area);
 }
 
 inline juce::Font font (bool bold = false)
@@ -347,6 +537,54 @@ inline int textWidth (const juce::Font& f, const juce::String& text)
    #else
     return juce::roundToInt (f.getStringWidthFloat (text));
    #endif
+}
+
+// Paints a caption bar: the shaded fill, then the style's gloss, reflections and highlight.
+inline void paintCaption (juce::Graphics& g, juce::Rectangle<int> bounds, const Palette& p, bool active)
+{
+    juce::Graphics::ScopedSaveState state (g);
+    g.reduceClipRegion (bounds);
+    g.setOrigin (bounds.getPosition());
+    const int w = bounds.getWidth(), h = bounds.getHeight();
+    const auto first = active ? p.title1 : p.title1.withSaturation (p.title1.getSaturation() * 0.3f);
+    const auto second = active ? p.title2 : p.title2.withSaturation (p.title2.getSaturation() * 0.3f);
+    // Classic captions fade left to right; the later styles shade top to bottom.
+    g.setGradientFill (p.style == Style::bevel ? juce::ColourGradient::horizontal (first, 0.0f, second, (float) w)
+                                               : juce::ColourGradient::vertical (first, 0.0f, second, (float) h));
+    g.fillRect (0, 0, w, h);
+    const auto fx = effectsOf (p);
+    if (p.style != Style::bevel)
+    {
+        const float dim = isDark (p) ? 0.5f : 1.0f;
+        // Gloss: a lighter upper half, with a hard edge for glass and a soft fade for gel.
+        if (p.style == Style::glass)
+        {
+            g.setColour (juce::Colours::white.withAlpha (fx.gloss * dim));
+            g.fillRect (0, 0, w, h / 2);
+        }
+        else
+        {
+            g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (fx.titleSheen * dim), 0.0f, 0.0f,
+                                                     juce::Colours::white.withAlpha (0.0f), 0.0f, (float) h * 0.45f, false));
+            g.fillRect (0, 0, w, h);
+        }
+        // Two soft diagonal reflections across the caption (glass).
+        if (fx.titleSheen > 0.0f && p.style == Style::glass)
+            for (auto [centre, scale] : { std::pair { 0.30f, 1.0f }, std::pair { 0.70f, 0.6f } })
+            {
+                const float x = centre * (float) w, spread = 0.13f * (float) w;
+                juce::Path streak;
+                streak.addQuadrilateral (x - spread, (float) h, x - spread + 0.1f * (float) h, 0.0f,
+                                         x + spread + 0.1f * (float) h, 0.0f, x + spread, (float) h);
+                const auto peak = juce::Colours::white.withAlpha (fx.titleSheen * scale * dim * 0.7f);
+                juce::ColourGradient fade (peak.withAlpha (0.0f), x - spread, 0.0f, peak.withAlpha (0.0f), x + spread, 0.0f, false);
+                fade.addColour (0.5, peak); // brightest down the middle, so the reflection has no hard sides
+                g.setGradientFill (fade);
+                g.fillPath (streak);
+            }
+        g.setColour (juce::Colours::white.withAlpha (fx.innerHighlight * dim));
+        g.fillRect (0, 0, w, 1);
+    }
 }
 
 class Look : public juce::LookAndFeel_V2
@@ -419,14 +657,19 @@ public:
             g.fillEllipse (box.toFloat());
             g.setColour (p.style == Style::bevel ? p.shadow.interpolatedWith (p.text, 0.2f) : p.border);
             g.drawEllipse (box.toFloat().reduced (0.5f), 1.2f);
-            g.setColour (p.text);
-            if (b.getToggleState()) g.fillEllipse (box.toFloat().reduced (4.0f));
+            if (b.getToggleState())
+            {
+                const auto dot = box.toFloat().reduced (4.0f);
+                if (p.style == Style::bevel) g.setColour (p.text);
+                else g.setGradientFill (juce::ColourGradient (p.selection.brighter (0.25f), 0.0f, dot.getY(), p.selection.darker (0.3f), 0.0f, dot.getBottom(), false));
+                g.fillEllipse (dot);
+            }
         }
         else
         {
-            g.fillRect (box);
+            paintFieldBackground (g, box);
             bevel (g, box, true);
-            g.setColour (p.text.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.5f));
+            g.setColour ((p.style == Style::bevel ? p.text : p.selection.darker (0.3f)).withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.5f));
             if (b.getToggleState())
                 for (int i = 0; i < 7; ++i) // pixel tick
                     g.fillRect (box.getX() + 3 + i, box.getY() + (i < 3 ? 5 + i : 9 - i), 1, 3);
@@ -436,7 +679,7 @@ public:
         g.drawText (b.getButtonText(), b.getLocalBounds().withTrimmedLeft (20), juce::Justification::centredLeft);
     }
 
-    void fillTextEditorBackground (juce::Graphics& g, int, int, juce::TextEditor&) override { g.fillAll (pal().window); }
+    void fillTextEditorBackground (juce::Graphics& g, int w, int h, juce::TextEditor&) override { paintFieldBackground (g, { 0, 0, w, h }); }
     void drawTextEditorOutline (juce::Graphics& g, int w, int h, juce::TextEditor&) override
     {
         bevel (g, { 0, 0, w, h }, true);
@@ -444,7 +687,7 @@ public:
 
     void drawComboBox (juce::Graphics& g, int w, int h, bool down, int, int, int, int, juce::ComboBox&) override
     {
-        g.fillAll (pal().window);
+        paintFieldBackground (g, { 0, 0, w, h });
         bevel (g, { 0, 0, w, h }, true);
         const juce::Rectangle<int> button (w - 18, 2, 16, h - 4);
         raised (g, button, down, false);
@@ -463,8 +706,57 @@ public:
     juce::Font getPopupMenuFont() override { return font(); }
     void drawPopupMenuBackground (juce::Graphics& g, int w, int h) override
     {
-        g.fillAll (pal().style == Style::bevel ? pal().face : pal().window);
+        if (pal().style == Style::bevel) g.fillAll (pal().face);
+        else paintFieldBackground (g, { 0, 0, w, h });
         bevel (g, { 0, 0, w, h }, false);
+    }
+
+    void drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool isSeparator, bool isActive,
+                            bool isHighlighted, bool isTicked, bool hasSubMenu, const juce::String& text,
+                            const juce::String& shortcutKeyText, const juce::Drawable* icon, const juce::Colour* textColour) override
+    {
+        const auto& p = pal();
+        if (isSeparator)
+        {
+            auto line = area.reduced (4, 0).withSizeKeepingCentre (area.getWidth() - 8, 2);
+            g.setColour (p.shadow); g.fillRect (line.removeFromTop (1));
+            g.setColour (p.light);  g.fillRect (line);
+            return;
+        }
+        const bool lit = isHighlighted && isActive;
+        if (lit) paintSelection (g, area.reduced (2, 1).toFloat(), p);
+        auto colour = lit ? p.selectionText : (textColour != nullptr ? *textColour : p.text);
+        g.setColour (colour.withMultipliedAlpha (isActive ? 1.0f : 0.5f));
+        g.setFont (font());
+        auto r = area.reduced (6, 0);
+        if (isTicked)
+        {
+            const auto centre = juce::Point<int> (r.getX() + 5, area.getCentreY());
+            for (int i = 0; i < 5; ++i) g.fillRect (centre.x - 3 + i, centre.y + (i < 2 ? i - 2 : 2 - i) , 1, 3); // small pixel tick
+        }
+        r.removeFromLeft (16);
+        if (icon != nullptr) icon->drawWithin (g, r.removeFromLeft (r.getHeight()).toFloat(), juce::RectanglePlacement::centred, 1.0f);
+        if (hasSubMenu)
+        {
+            auto arrow = r.removeFromRight (8);
+            juce::Path triangle;
+            triangle.addTriangle ((float) arrow.getX(), (float) area.getCentreY() - 4.0f, (float) arrow.getX(), (float) area.getCentreY() + 4.0f,
+                                  (float) arrow.getRight(), (float) area.getCentreY());
+            g.fillPath (triangle);
+        }
+        if (shortcutKeyText.isNotEmpty())
+        {
+            g.setColour (colour.withMultipliedAlpha (isActive ? 0.8f : 0.4f));
+            g.drawText (shortcutKeyText, r, juce::Justification::centredRight);
+            g.setColour (colour.withMultipliedAlpha (isActive ? 1.0f : 0.5f));
+        }
+        g.drawText (text, r, juce::Justification::centredLeft);
+    }
+
+    void fillResizableWindowBackground (juce::Graphics& g, int w, int h, const juce::BorderSize<int>&, juce::ResizableWindow&) override
+    {
+        g.fillAll (pal().face);
+        paintWindowOverlay (g, { 0, 0, w, h });
     }
 
     // Folder tree: dotted-era +/- boxes with connecting lines.
@@ -505,18 +797,19 @@ public:
     {
         g.fillAll (pal().face);
         bevel (g, { 0, 0, w, h }, true);
-        g.setColour (pal().selection);
-        if (value >= 0.0 && value <= 1.0)   // segmented blocks
+        // Segmented blocks, each drawn in the selection look (flat in bevel, a gradient in gel and glass)
+        auto block = [] (juce::Graphics& gg, int bx, int bw, int bh) { paintSelection (gg, juce::Rectangle<float> ((float) bx, 3.0f, (float) bw, (float) bh), pal()); };
+        if (value >= 0.0 && value <= 1.0)
         {
             const int end = 3 + juce::roundToInt (value * (w - 6));
             for (int x = 3; x < end; x += 10)
-                g.fillRect (x, 3, juce::jmin (8, end - x), h - 6);
+                block (g, x, juce::jmin (8, end - x), h - 6);
         }
         else
         {
             const int start = (int) (juce::Time::getMillisecondCounter() / 8 % (juce::uint32) juce::jmax (1, w - 36));
             for (int i = 0; i < 3; ++i)
-                g.fillRect (3 + start + i * 10, 3, 8, h - 6);
+                block (g, 3 + start + i * 10, 8, h - 6);
         }
     }
 
@@ -581,11 +874,10 @@ public:
                            juce::Slider::SliderStyle, juce::Slider&) override
     {
         const juce::Rectangle<int> track (x, y + h / 2 - 3, w, 6);
-        g.setColour (pal().window);
-        g.fillRect (track);
+        paintFieldBackground (g, track);
         bevel (g, track, true);
-        g.setColour (pal().selection); // filled up to the thumb
-        g.fillRect (track.reduced (1, 2).withRight ((int) pos));
+        // filled up to the thumb, in the selection look (a gradient in gel and glass)
+        paintSelection (g, track.reduced (1, 1).withRight ((int) pos).toFloat(), pal());
         const juce::Rectangle<int> thumb ((int) pos - 5, y + h / 2 - 10, 11, 20);
         raised (g, thumb, false, false);
     }
@@ -597,7 +889,7 @@ public:
     void drawMenuBarItem (juce::Graphics& g, int w, int h, int, const juce::String& text, bool over, bool open,
                           bool, juce::MenuBarComponent&) override
     {
-        if (over || open) { g.setColour (pal().selection); g.fillRect (0, 0, w, h); }
+        if (over || open) paintSelection (g, juce::Rectangle<float> (0.0f, 0.0f, (float) w, (float) h), pal());
         g.setColour (over || open ? pal().selectionText : pal().text);
         g.setFont (font());
         g.drawText (text, 0, 0, w, h, juce::Justification::centred);
@@ -613,18 +905,7 @@ public:
                                      int, int, const juce::Image*, bool) override
     {
         const auto& p = pal();
-        const bool active = window.isActiveWindow();
-        const auto first = active ? p.title1 : p.title1.withSaturation (p.title1.getSaturation() * 0.3f);
-        const auto second = active ? p.title2 : p.title2.withSaturation (p.title2.getSaturation() * 0.3f);
-        // Classic captions fade left to right; the later styles shade top to bottom.
-        g.setGradientFill (p.style == Style::bevel ? juce::ColourGradient::horizontal (first, 0.0f, second, (float) w)
-                                                   : juce::ColourGradient::vertical (first, 0.0f, second, (float) h));
-        g.fillRect (0, 0, w, h);
-        if (p.style == Style::glass)
-        {
-            g.setColour (juce::Colours::white.withAlpha (isDark (p) ? 0.08f : 0.35f));
-            g.fillRect (0, 0, w, h / 2);
-        }
+        paintCaption (g, { 0, 0, w, h }, p, window.isActiveWindow());
         g.setColour (p.titleText);
         g.setFont (font (true));
         g.drawText (window.getName(), 6, 0, w - 70, h, juce::Justification::centredLeft);
@@ -679,17 +960,35 @@ public:
         const auto& p = pal();
         const bool front = b.isFrontTab();
         auto r = b.getLocalBounds().withTrimmedTop (front ? 0 : 3);
-        g.setColour (front ? p.face : p.light);
-        g.fillRect (r);
-        g.setColour (p.style == Style::bevel ? p.edge : p.border);
-        g.fillRect (r.getX(), r.getY(), 1, r.getHeight());
-        g.fillRect (r.getX(), r.getY(), r.getWidth(), 1);
-        g.setColour (p.style == Style::bevel ? p.dark : p.border);
-        g.fillRect (r.getRight() - 1, r.getY() + 1, 1, r.getHeight() - 1);
-        if (p.style != Style::bevel && (front || over))
+        if (p.style == Style::bevel)
         {
-            g.setColour (p.style == Style::gel ? p.hover : p.selection);
-            g.fillRect (r.getX() + 1, r.getY() + 1, r.getWidth() - 2, 2);
+            g.setColour (front ? p.face : p.light);
+            g.fillRect (r);
+            g.setColour (p.edge);
+            g.fillRect (r.getX(), r.getY(), 1, r.getHeight());
+            g.fillRect (r.getX(), r.getY(), r.getWidth(), 1);
+            g.setColour (p.dark);
+            g.fillRect (r.getRight() - 1, r.getY() + 1, 1, r.getHeight() - 1);
+        }
+        else
+        {
+            // Rounded top corners. The front tab is lighter, with a selection-coloured bar along its top; the others are shaded.
+            const auto fx = effectsOf (p);
+            const float corner = fx.radius, dim = isDark (p) ? 0.5f : 1.0f;
+            juce::Path shape;
+            shape.addRoundedRectangle ((float) r.getX() + 0.5f, (float) r.getY() + 0.5f, (float) r.getWidth() - 1.0f, (float) r.getHeight() + 1.0f,
+                                       corner, corner, true, true, false, false);
+            const auto top = front ? p.face.interpolatedWith (juce::Colours::white, fx.windowGradient * 6.0f * dim) : p.light;
+            const auto bottom = front ? p.face : p.light.darker (0.05f);
+            g.setGradientFill (juce::ColourGradient (top, 0.0f, (float) r.getY(), bottom, 0.0f, (float) r.getBottom(), false));
+            g.fillPath (shape);
+            g.setColour (p.border);
+            g.strokePath (shape, juce::PathStrokeType (1.0f));
+            if (front || over)
+            {
+                auto bar = juce::Rectangle<float> ((float) r.getX() + 1.0f, (float) r.getY() + 1.0f, (float) r.getWidth() - 2.0f, 4.0f);
+                paintSelection (g, bar, p, front);
+            }
         }
         g.setColour (p.text);
         g.setFont (font());

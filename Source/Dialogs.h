@@ -19,6 +19,8 @@ namespace swatches
 
     inline constexpr int kCount = 10, kCustomId = 100, kPickId = 101;
 
+    inline void show (juce::ComboBox& box, juce::uint32 argb);
+
     // Auto, the named swatches, or any colour from the picker.
     inline void setUp (juce::ComboBox& box, const juce::String& autoName, std::function<void (juce::uint32)> apply)
     {
@@ -45,25 +47,35 @@ namespace swatches
             }
             else if (id == kPickId)
             {
+                // Starts from the colour in use, and offers opacity.
                 juce::Component::SafePointer<juce::ComboBox> safe (&box);
-                theme::pickColour (box, juce::Colour (0xff4c8dff), [safe, apply] (juce::Colour c)
+                const auto current = (juce::uint32) (juce::int64) box.getProperties().getWithDefault ("argb", (juce::int64) 0xff4c8dff);
+
+                theme::pickColour (box, current != 0 ? juce::Colour (current) : juce::Colour (0xff4c8dff),
+                                   [safe, apply] (juce::Colour c)
                 {
-                    if (safe != nullptr)
-                        apply (c.getARGB());
-                });
+                    if (safe == nullptr)
+                        return;
+
+                    const auto argb = c.getARGB();
+                    apply (argb != 0 ? argb : 0x01000000u);   // 0 means automatic
+                    safe->getProperties().set ("argb", (juce::int64) (juce::uint32) c.getARGB());
+                    show (*safe, argb != 0 ? argb : 0x01000000u);
+                }, true);
             }
         };
     }
 
     inline void show (juce::ComboBox& box, juce::uint32 argb)
     {
+        box.getProperties().set ("argb", (juce::int64) argb);
         int id = argb == 0 ? 1 : kCustomId;
 
         for (int i = 0; i < kCount; ++i)
             if (argb == all[i].argb)
                 id = 2 + i;
 
-        box.changeItemText (kCustomId, id == kCustomId ? "Custom #" + juce::Colour (argb).toDisplayString (false)
+        box.changeItemText (kCustomId, id == kCustomId ? "Custom #" + juce::Colour (argb).toDisplayString (juce::Colour (argb).getAlpha() != 255)
                                                        : juce::String ("Custom"));
         box.setSelectedId (id, juce::dontSendNotification);
     }

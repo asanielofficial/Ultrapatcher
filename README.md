@@ -81,6 +81,13 @@ Open **Panel** and press **Edit**.
   label. With nothing selected, **Hide every control's text** hides them all.
 - A **Visualizer** shows a spectrum, spectrogram, waveform or stereo field of
   the plugin's output or dry input, with speed, smoothing and level range.
+- A **Level meter** shows how loud the plugin's output or dry input is. Its Mode
+  is peak, RMS, or loudness in LUFS (momentary, short-term or integrated, measured
+  to ITU-R BS.1770 with its gates). Its Style is bars, LEDs, an analog needle or a
+  number; bars run vertically or horizontally to suit the shape you give it.
+  Peak mode has a hold line and a clip mark. On the panel, click the mode name to
+  step through the modes, and click the meter to clear holds (or restart the
+  integrated reading).
 - A **Keyboard** can span one to seven octaves from the key you choose.
 - **Arrange** aligns, spaces and resizes a selection. **Snap** and **Grid**
   control the editing grid.
@@ -149,6 +156,15 @@ JSON theme, for example:
 
 Click **Apply** to use the choice.
 
+**Settings > Colours** changes every colour of the theme (face, window, text,
+selection, title bar and so on) and its effects (gloss, glow, highlights, sheen,
+radius), live. Changes belong to the light or the dark version in use. **Reset**
+returns one value to the theme's own; **Save as theme file...** turns your changes
+into a theme you can load again or share.
+
+Every colour menu in the program (controls, text, backgrounds, icons, links) ends in
+**Pick a colour...**, which opens the picker at the colour in use, with an opacity slider.
+
 Settings, presets, loaded themes and imported icons are kept in `%APPDATA%\Ultrapatcher` on
 Windows, `~/Library/Ultrapatcher` on macOS and `~/.config/Ultrapatcher` on
 Linux.
@@ -169,7 +185,7 @@ The results are in `build/Ultrapatcher_artefacts/Release`. On Linux, install
 the packages listed in `.github/workflows/build.yml` first.
 
 GitHub Actions builds Windows, macOS and Linux on every push to `main`. Pushing
-a version tag such as `v0.6.0` publishes those builds as a pre-release.
+a version tag such as `v0.7.0` publishes those builds as a pre-release.
 
 The interface uses [Classic Look](https://github.com/asanielofficial/Classic-Look),
 vendored in `external/classic-look`.
