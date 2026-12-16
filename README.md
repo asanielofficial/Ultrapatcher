@@ -205,7 +205,7 @@ Linux.
 
 ## Building
 
-You need CMake 3.22 or newer and a C++17 compiler. JUCE is a git submodule:
+You need CMake 3.22 or newer and a C++17 compiler. JUCE and the CLAP headers are git submodules (Linux also needs `ladspa-sdk` for the LADSPA header):
 
 ```sh
 git clone https://github.com/asanielofficial/Ultrapatcher.git
