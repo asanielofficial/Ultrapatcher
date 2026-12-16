@@ -1,6 +1,5 @@
 #include "PluginProcessor.h"
-#include "ClapHost.h"
-#include "LadspaHost.h"
+#include "PluginFormats.h"
 #include "PluginEditor.h"
 #include "PoolParameter.h"
 #include <juce_audio_processors/format/juce_AudioPluginFormatManagerHelpers.h>
@@ -15,11 +14,11 @@ public:
     ScanThread (UltrapatcherProcessor& o, bool customOnly, juce::StringArray extraFolders)
         : juce::Thread ("Ultrapatcher plugin scan"), owner (o),
           customFoldersOnly (customOnly), folders (std::move (extraFolders)) {}
-    ~ScanThread() override { stopThread (15000); }
+    ~ScanThread() override { stopThread (20000); }
 
     void run() override
     {
-        const auto deadMans = owner.getSupportDirectory().getChildFile ("scan-deadmans.txt");
+        const auto scanner = findScanner();
 
         for (int i = 0; i < owner.formatManager.getNumFormats() && ! threadShouldExit(); ++i)
         {
@@ -33,10 +32,10 @@ public:
             for (const auto& folder : folders)
                 searchPath.add (juce::File (folder));
 
-            juce::PluginDirectoryScanner scanner (owner.knownPlugins, *format, searchPath,
-                                                  true, deadMans, false);
-            juce::String name;
-            while (! threadShouldExit() && scanner.scanNextFile (true, name)) {}
+            if (scanner.existsAsFile())
+                scanOutOfProcess (*format, searchPath, scanner);
+            else
+                scanInProcess (*format, searchPath);
         }
 
         juce::WeakReference<UltrapatcherProcessor> weak (&owner);
@@ -44,6 +43,124 @@ public:
     }
 
 private:
+    static juce::File findScanner()
+    {
+        const auto overridePath = juce::SystemStats::getEnvironmentVariable ("ULTRAPATCHER_SCANNER", {});
+
+        if (overridePath.isNotEmpty())
+            return juce::File (overridePath);
+
+        // Next to the app, or next to the plugin's own binary.
+        const auto here = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+       #if JUCE_WINDOWS
+        return here.getSiblingFile ("UltrapatcherScanner.exe");
+       #else
+        return here.getSiblingFile ("UltrapatcherScanner");
+       #endif
+    }
+
+    // Used when the helper is missing; a crashing plugin still takes the app down.
+    void scanInProcess (juce::AudioPluginFormat& format, const juce::FileSearchPath& searchPath)
+    {
+        const auto deadMans = owner.getSupportDirectory().getChildFile ("scan-deadmans.txt");
+        juce::PluginDirectoryScanner scanner (owner.knownPlugins, format, searchPath, true, deadMans, false);
+        juce::String name;
+        while (! threadShouldExit() && scanner.scanNextFile (true, name)) {}
+    }
+
+    void scanOutOfProcess (juce::AudioPluginFormat& format, const juce::FileSearchPath& searchPath, const juce::File& scanner)
+    {
+        auto& known = owner.knownPlugins;
+        juce::StringArray pending;
+
+        for (const auto& file : format.searchPathsForPlugins (searchPath, true, true))
+            if (! known.isListingUpToDate (file, format) && ! known.getBlacklistedFiles().contains (file))
+                pending.add (file);
+
+        if (pending.isEmpty())
+            return;
+
+        const auto timeoutText = juce::SystemStats::getEnvironmentVariable ("ULTRAPATCHER_SCAN_TIMEOUT_MS", {});
+        const int timeoutMs = timeoutText.getIntValue() > 0 ? timeoutText.getIntValue() : 90000;
+
+        const auto work = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                              .getNonexistentChildFile ("ultrapatcher-scan", "", false);
+
+        int start = 0;
+
+        while (start < pending.size() && ! threadShouldExit())
+        {
+            work.deleteRecursively();
+            work.createDirectory();
+
+            const auto list = work.getChildFile ("list.txt");
+            list.replaceWithText (juce::StringArray (pending.begin() + start, pending.size() - start).joinIntoString ("\n"));
+
+            juce::ChildProcess process;
+
+            if (! process.start (juce::StringArray { scanner.getFullPathName(), format.getName(), list.getFullPathName(), work.getFullPathName() }, 0))
+            {
+                // The helper will not start: scan the rest here.
+                scanInProcess (format, searchPath);
+                break;
+            }
+
+            int done = 0;
+            auto lastProgress = juce::Time::getMillisecondCounter();
+
+            const auto count = [&]
+            {
+                while (work.getChildFile (juce::String (done) + ".xml").existsAsFile())
+                    ++done;
+            };
+
+            while (process.isRunning())
+            {
+                if (threadShouldExit())
+                {
+                    process.kill();
+                    break;
+                }
+
+                wait (100);
+                const auto before = done;
+                count();
+
+                if (done != before)
+                    lastProgress = juce::Time::getMillisecondCounter();
+                else if (juce::Time::getMillisecondCounter() - lastProgress > (juce::uint32) timeoutMs)
+                {
+                    process.kill();    // hung on one plugin
+                    break;
+                }
+            }
+
+            process.waitForProcessToFinish (3000);
+            count();
+
+            for (int i = 0; i < done; ++i)
+                if (auto xml = juce::parseXML (work.getChildFile (juce::String (i) + ".xml")))
+                    for (auto* e : xml->getChildIterator())
+                    {
+                        juce::PluginDescription d;
+
+                        if (d.loadFromXml (*e))
+                            known.addType (d);
+                    }
+
+            start += done;
+
+            // Died or was killed before finishing the next one: that is the culprit.
+            if (start < pending.size() && ! threadShouldExit())
+            {
+                known.addToBlacklist (pending[start]);
+                ++start;
+            }
+        }
+
+        work.deleteRecursively();
+    }
+
     UltrapatcherProcessor& owner;
     const bool customFoldersOnly;
     const juce::StringArray folders;
@@ -55,9 +172,7 @@ UltrapatcherProcessor::UltrapatcherProcessor()
                           .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
-    juce::addDefaultFormatsToManager (formatManager);
-    formatManager.addFormat (std::make_unique<ClapPluginFormat>());
-    formatManager.addFormat (std::make_unique<PortableLadspaFormat>());
+    registerHostedFormats (formatManager);
 
     getSupportDirectory().createDirectory();
     settings.load (getSupportDirectory().getChildFile ("settings.xml"));

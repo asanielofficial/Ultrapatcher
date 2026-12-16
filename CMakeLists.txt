@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Ultrapatcher VERSION 0.9.0)
+project(Ultrapatcher VERSION 0.9.1)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -64,6 +64,28 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(Ultrapatcher PUBLIC CURL::libcurl)
 endif()
 
+# The scanner helper: plugins are probed in this separate process, so one that
+# crashes or hangs while being scanned cannot take the app down.
+add_executable(UltrapatcherScanner
+    Source/Scanner.cpp
+    Source/ClapHost.cpp
+    Source/LadspaHost.cpp)
+target_compile_definitions(UltrapatcherScanner PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_PLUGINHOST_LV2=1
+    $<$<BOOL:${APPLE}>:JUCE_PLUGINHOST_AU=1>
+    JUCE_STANDALONE_APPLICATION=1
+    JUCE_USE_XINPUT=0)
+target_include_directories(UltrapatcherScanner PRIVATE external/clap/include external/ladspa Source)
+target_link_libraries(UltrapatcherScanner
+    PRIVATE
+        juce::juce_audio_processors
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
 target_link_libraries(Ultrapatcher
     PRIVATE
         juce::juce_audio_utils
@@ -74,3 +96,15 @@ target_link_libraries(Ultrapatcher
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# Ship the scanner next to the standalone app and next to the plugin's binary.
+add_dependencies(Ultrapatcher UltrapatcherScanner)
+foreach(target Ultrapatcher_Standalone Ultrapatcher_VST3)
+    if(TARGET ${target})
+        add_dependencies(${target} UltrapatcherScanner)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:UltrapatcherScanner> $<TARGET_FILE_DIR:${target}>
+            VERBATIM)
+    endif()
+endforeach()

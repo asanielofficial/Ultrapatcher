@@ -763,7 +763,11 @@ FileSearchPath PortableLadspaFormat::getDefaultLocationsToSearch()
         const auto base = SystemStats::getEnvironmentVariable (variable, "");
 
         if (base.isNotEmpty())
+        {
             result.add (File (base).getChildFile ("LADSPA"));
+            result.add (File (base).getChildFile ("Audacity").getChildFile ("Plug-Ins"));
+            result.add (File (base).getChildFile ("Steinberg").getChildFile ("LADSPA"));
+        }
     }
 
     result.add (File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("LADSPA"));

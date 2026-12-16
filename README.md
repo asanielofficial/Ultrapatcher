@@ -131,6 +131,13 @@ macro settings, modulators, and the front panel layout.
 
 ## Plugin formats and kinds
 
+**Scanning** runs in a separate helper process (`UltrapatcherScanner`, shipped next to the
+app and inside the plugin bundle). A plugin that crashes or hangs while being scanned is
+blacklisted and skipped instead of taking Ultrapatcher down, and results are kept as they
+come in. Keep the helper beside the app; without it the scan falls back to in-process.
+LADSPA is hosted on Windows, macOS and Linux (Windows folders include
+`%ProgramFiles%\LADSPA`, `%ProgramFiles%\Audacity\Plug-Ins` and `LADSPA_PATH`).
+
 **Formats** (Scan finds them in the usual places; you can also drop a file on the
 window or use Add from file):
 
