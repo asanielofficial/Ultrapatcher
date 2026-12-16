@@ -83,30 +83,30 @@ int insideLADSPACallback = 0;
 #endif
 
 //==============================================================================
-class LADSPAModuleHandle final : public ReferenceCountedObject
+class PortableLadspaModule final : public ReferenceCountedObject
 {
 public:
-    LADSPAModuleHandle (const File& f)
+    PortableLadspaModule (const File& f)
         : file (f)
     {
         getActiveModules().add (this);
     }
 
-    ~LADSPAModuleHandle()
+    ~PortableLadspaModule()
     {
         getActiveModules().removeFirstMatchingValue (this);
         close();
     }
 
-    using Ptr = ReferenceCountedObjectPtr<LADSPAModuleHandle>;
+    using Ptr = ReferenceCountedObjectPtr<PortableLadspaModule>;
 
-    static Array<LADSPAModuleHandle*>& getActiveModules()
+    static Array<PortableLadspaModule*>& getActiveModules()
     {
-        static Array<LADSPAModuleHandle*> activeModules;
+        static Array<PortableLadspaModule*> activeModules;
         return activeModules;
     }
 
-    static LADSPAModuleHandle* findOrCreateModule (const File& file)
+    static PortableLadspaModule* findOrCreateModule (const File& file)
     {
         for (auto i = getActiveModules().size(); --i >= 0;)
         {
@@ -121,7 +121,7 @@ public:
 
         JUCE_LADSPA_LOG ("Loading LADSPA module: " + file.getFullPathName());
 
-        std::unique_ptr<LADSPAModuleHandle> m (new LADSPAModuleHandle (file));
+        std::unique_ptr<PortableLadspaModule> m (new PortableLadspaModule (file));
 
         if (! m->open())
             m = nullptr;
@@ -150,14 +150,14 @@ private:
         module.close();
     }
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LADSPAModuleHandle)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PortableLadspaModule)
 };
 
 //==============================================================================
-class LADSPAPluginInstance final    : public AudioPluginInstance
+class PortableLadspaInstance final    : public AudioPluginInstance
 {
 public:
-    LADSPAPluginInstance (const LADSPAModuleHandle::Ptr& m)
+    PortableLadspaInstance (const PortableLadspaModule::Ptr& m)
         : module (m)
     {
         ++insideLADSPACallback;
@@ -192,7 +192,7 @@ public:
         --insideLADSPACallback;
     }
 
-    ~LADSPAPluginInstance() override
+    ~PortableLadspaInstance() override
     {
         const ScopedLock sl (lock);
 
@@ -439,7 +439,7 @@ public:
     bool isValid() const                            { return handle != nullptr; }
 
     //==============================================================================
-    LADSPAModuleHandle::Ptr module;
+    PortableLadspaModule::Ptr module;
     const LADSPA_Descriptor* plugin = nullptr;
 
 private:
@@ -454,7 +454,7 @@ private:
             float scaled = 0, unscaled = 0;
         };
 
-        LADSPAParameter (LADSPAPluginInstance& parent, int parameterID,
+        LADSPAParameter (PortableLadspaInstance& parent, int parameterID,
                          const String& parameterName, bool parameterIsAutomatable)
             : pluginInstance (parent),
               paramID (parameterID),
@@ -593,7 +593,7 @@ private:
             return 0.0f;
         }
 
-        LADSPAPluginInstance& pluginInstance;
+        PortableLadspaInstance& pluginInstance;
         const int paramID;
         const String name;
         const bool automatable;
@@ -611,7 +611,7 @@ private:
     Array<int> inputs, outputs;
 
     //==============================================================================
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LADSPAPluginInstance)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PortableLadspaInstance)
 };
 
 
@@ -628,7 +628,7 @@ void PortableLadspaFormat::findAllTypesForFile (OwnedArray<PluginDescription>& r
     desc.uniqueId = desc.deprecatedUid = 0;
 
     auto createdInstance = createInstanceFromDescription (desc, 44100.0, 512);
-    auto instance = dynamic_cast<LADSPAPluginInstance*> (createdInstance.get());
+    auto instance = dynamic_cast<PortableLadspaInstance*> (createdInstance.get());
 
     if (instance == nullptr || ! instance->isValid())
         return;
@@ -661,7 +661,7 @@ void PortableLadspaFormat::createPluginInstance (const PluginDescription& desc,
                                                        int blockSize,
                                                        PluginCreationCallback callback)
 {
-    std::unique_ptr<LADSPAPluginInstance> result;
+    std::unique_ptr<PortableLadspaInstance> result;
 
     if (fileMightContainThisPluginType (desc.fileOrIdentifier))
     {
@@ -670,13 +670,13 @@ void PortableLadspaFormat::createPluginInstance (const PluginDescription& desc,
         auto previousWorkingDirectory = File::getCurrentWorkingDirectory();
         file.getParentDirectory().setAsCurrentWorkingDirectory();
 
-        const LADSPAModuleHandle::Ptr module (LADSPAModuleHandle::findOrCreateModule (file));
+        const PortableLadspaModule::Ptr module (PortableLadspaModule::findOrCreateModule (file));
 
         if (module != nullptr)
         {
             shellLADSPAUIDToCreate = desc.uniqueId != 0 ? desc.uniqueId : desc.deprecatedUid;
 
-            result.reset (new LADSPAPluginInstance (module));
+            result.reset (new PortableLadspaInstance (module));
 
             if (result->plugin != nullptr && result->isValid())
                 result->initialise (sampleRate, blockSize);
