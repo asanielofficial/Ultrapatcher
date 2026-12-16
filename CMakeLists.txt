@@ -79,6 +79,9 @@ target_compile_definitions(UltrapatcherScanner PRIVATE
     JUCE_STANDALONE_APPLICATION=1
     JUCE_USE_XINPUT=0)
 target_include_directories(UltrapatcherScanner PRIVATE external/clap/include external/ladspa Source)
+if(APPLE)
+    target_link_libraries(UltrapatcherScanner PRIVATE "-framework CoreAudioKit" "-framework AudioUnit")
+endif()
 target_link_libraries(UltrapatcherScanner
     PRIVATE
         juce::juce_audio_processors
