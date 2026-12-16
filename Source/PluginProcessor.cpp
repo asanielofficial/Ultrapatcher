@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "ClapHost.h"
 #include "PluginEditor.h"
 #include "PoolParameter.h"
 #include <juce_audio_processors/format/juce_AudioPluginFormatManagerHelpers.h>
@@ -54,6 +55,7 @@ UltrapatcherProcessor::UltrapatcherProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
     juce::addDefaultFormatsToManager (formatManager);
+    formatManager.addFormat (std::make_unique<ClapPluginFormat>());
 
     getSupportDirectory().createDirectory();
     settings.load (getSupportDirectory().getChildFile ("settings.xml"));

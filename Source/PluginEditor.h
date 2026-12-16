@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PluginKinds.h"
 #include "PluginProcessor.h"
 #include "PatchCanvas.h"
 #include "RackView.h"
@@ -93,6 +94,7 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void refresh();
     void applyFilter();
+    void showFilterMenu();
     void updateStatus();
     void updateButtons();
     juce::String getSelectedIdentifier() const;
@@ -175,6 +177,8 @@ private:
 
     // Plugin list
     juce::TextEditor searchBox;
+    juce::TextButton filterButton { "Filter" };
+    kinds::Filter pluginFilter;
     juce::ListBox    listBox { "plugins", this };
     juce::Label      statusLabel;
     bool errorStrip = false;

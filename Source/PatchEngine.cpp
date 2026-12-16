@@ -125,7 +125,15 @@ juce::Array<PatchNodeInfo> UltrapatcherProcessor::getPatchNodes() const
         info.producesMidi = p->producesMidi();
 
         if (auto* mixer = dynamic_cast<MixerProcessor*> (p))
+        {
             info.inputPorts = mixer->getNumChannels();
+            info.growingInputs = true;
+        }
+        else if (n.builtIn.isEmpty() && ! n.isContainer && ! n.isMaster && ! n.isStrip)
+        {
+            info.inputPorts  = juce::jmax (1, (info.audioIns  + 1) / 2);
+            info.outputPorts = juce::jmax (1, (info.audioOuts + 1) / 2);
+        }
 
         list.add (info);
     }
@@ -158,7 +166,8 @@ std::vector<UltrapatcherProcessor::Conn> UltrapatcherProcessor::connectionsFor (
         return out;
     }
 
-    const int ns = juce::jmin (2, audioOutputsOf (c.src));
+    const int srcFirst = 2 * c.srcPort;
+    const int ns = juce::jmin (2, audioOutputsOf (c.src) - srcFirst);
     const int first = 2 * c.port;
     const int nd = juce::jmin (2, audioInputsOf (c.dst) - first);
 
@@ -166,11 +175,11 @@ std::vector<UltrapatcherProcessor::Conn> UltrapatcherProcessor::connectionsFor (
         return out;
 
     if (ns == 1)
-        for (int ch = 0; ch < nd; ++ch) out.push_back ({ { s, 0 }, { d, first + ch } });
+        for (int ch = 0; ch < nd; ++ch) out.push_back ({ { s, srcFirst }, { d, first + ch } });
     else if (nd == 1)
-        for (int ch = 0; ch < ns; ++ch) out.push_back ({ { s, ch }, { d, first } });
+        for (int ch = 0; ch < ns; ++ch) out.push_back ({ { s, srcFirst + ch }, { d, first } });
     else
-        for (int ch = 0; ch < juce::jmin (ns, nd); ++ch) out.push_back ({ { s, ch }, { d, first + ch } });
+        for (int ch = 0; ch < juce::jmin (ns, nd); ++ch) out.push_back ({ { s, srcFirst + ch }, { d, first + ch } });
 
     return out;
 }
@@ -237,7 +246,8 @@ bool UltrapatcherProcessor::cordIsValid (const Cord& c, juce::String& why) const
             return false;
         }
     }
-    else if (audioOutputsOf (c.src) <= 0 || audioInputsOf (c.dst) <= 0 || c.port < 0 || 2 * c.port >= audioInputsOf (c.dst))
+    else if (audioOutputsOf (c.src) <= 0 || audioInputsOf (c.dst) <= 0 || c.port < 0 || 2 * c.port >= audioInputsOf (c.dst)
+             || c.srcPort < 0 || 2 * c.srcPort >= audioOutputsOf (c.src))
     {
         why = "Audio cords need an audio output and an audio input";
         return false;
@@ -394,7 +404,7 @@ bool UltrapatcherProcessor::insertNodeOnCord (NodeUid uid, const Cord& cord)
 
     removeCordInternal (cord);
 
-    const Cord a { cord.src, uid, cord.midi };
+    const Cord a { cord.src, uid, cord.midi, 0, cord.srcPort };
     const Cord b { uid, cord.dst, cord.midi, cord.port };
 
     if (addCordInternal (a) && addCordInternal (b))
@@ -414,6 +424,17 @@ bool UltrapatcherProcessor::insertNodeOnCord (NodeUid uid, const Cord& cord)
 
 //==============================================================================
 // Nodes.
+void UltrapatcherProcessor::enableAllBuses (juce::AudioProcessor& p)
+{
+    for (bool input : { true, false })
+        for (int i = 0; i < p.getBusCount (input); ++i)
+            if (auto* bus = p.getBus (input, i); bus != nullptr && ! bus->isEnabled())
+            {
+                if (! bus->enable (true))
+                    bus->setCurrentLayoutWithoutEnabling (bus->getDefaultLayout());
+            }
+}
+
 NodeUid UltrapatcherProcessor::installNode (std::unique_ptr<juce::AudioProcessor> processor,
                                             const juce::PluginDescription& desc,
                                             NodeUid fixedUid, juce::Point<float> pos,
@@ -429,6 +450,11 @@ NodeUid UltrapatcherProcessor::installNode (std::unique_ptr<juce::AudioProcessor
     const int n = (int) nodes.size();
     rec.pos = pos.x < 0.0f ? juce::Point<float> (200.0f + 180.0f * (float) (n % 2), 24.0f + 110.0f * (float) (n / 2))
                            : pos;
+
+    // Sidechain and extra output buses are off by default in most formats;
+    // switch them on so they get ports on the node.
+    if (dynamic_cast<BuiltInProcessor*> (processor.get()) == nullptr && dynamic_cast<UltrapatcherProcessor*> (processor.get()) == nullptr)
+        enableAllBuses (*processor);
 
     rec.graphNode = graph.addNode (std::move (processor), std::nullopt, UpdateKind::none);
 
@@ -630,7 +656,7 @@ void UltrapatcherProcessor::removeNode (NodeUid uid)
 
             for (const auto& i : ins)
                 for (const auto& o : outs)
-                    addCordInternal ({ i.src, o.dst, midi, o.port });
+                    addCordInternal ({ i.src, o.dst, midi, o.port, i.srcPort });
         }
 
         lastError.clear();
@@ -814,6 +840,9 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
 
         if (c.port != 0)
             e->setAttribute ("port", c.port);
+
+        if (c.srcPort != 0)
+            e->setAttribute ("srcPort", c.srcPort);
     }
 
     auto* surface = xml.createNewChildElement ("SURFACE");
@@ -950,7 +979,8 @@ UltrapatcherProcessor::SavedPatch UltrapatcherProcessor::parsePatch (const juce:
         if (auto* cordsXml = xml.getChildByName ("CORDS"))
             for (auto* e : cordsXml->getChildWithTagNameIterator ("CORD"))
                 p.cords.push_back ({ (NodeUid) e->getIntAttribute ("src"), (NodeUid) e->getIntAttribute ("dst"),
-                                     e->getBoolAttribute ("midi", false), e->getIntAttribute ("port", 0) });
+                                     e->getBoolAttribute ("midi", false), e->getIntAttribute ("port", 0),
+                                     e->getIntAttribute ("srcPort", 0) });
 
         if (auto* surface = xml.getChildByName ("SURFACE"))
         {

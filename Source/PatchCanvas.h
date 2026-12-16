@@ -58,7 +58,7 @@ private:
     const PatchNodeInfo* infoFor (NodeUid) const;
     juce::Rectangle<float> boundsOf (const PatchNodeInfo&) const;
     juce::Point<float> portPos (const PatchNodeInfo&, bool midi, bool output, int port = 0) const;
-    int portsShown (const PatchNodeInfo&) const;   // audio inputs drawn on a node
+    int portsShown (const PatchNodeInfo&, bool output = false) const;   // audio inputs drawn on a node
     int freePort (NodeUid) const;
     float heightOf (const PatchNodeInfo&) const;
     bool hasPort (const PatchNodeInfo&, bool midi, bool output) const;

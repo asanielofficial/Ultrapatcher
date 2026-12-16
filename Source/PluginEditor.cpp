@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "PluginKinds.h"
 #include "PluginSearch.h"
 #include "PoolParameter.h"
 
@@ -824,9 +825,16 @@ private:
 };
 
 //==============================================================================
-static bool isVst3Path (const juce::String& path)
+// Files and folders that look like a plugin of a format this build hosts.
+static bool isPluginPath (const juce::String& path)
 {
-    return path.trimCharactersAtEnd ("/\\").endsWithIgnoreCase (".vst3");
+    const auto trimmed = path.trimCharactersAtEnd ("/\\");
+
+    for (const char* extension : { ".vst3", ".clap", ".lv2", ".component", ".so" })
+        if (trimmed.endsWithIgnoreCase (extension))
+            return true;
+
+    return false;
 }
 
 UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
@@ -838,7 +846,7 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
     for (auto* c : std::initializer_list<juce::Component*> { &patcherButton, &rackButton, &panelButton, &panelView, &scanButton, &addButton,
                                                               &removeButton, &openButton, &bypassButton, &pinButton,
                                                               &nodeButton, &undoButton, &redoButton, &historyButton, &presetPrev, &presetNameButton, &presetNext,
-                                                              &presetSave, &presetMenuButton, &settingsButton, &searchBox, &listBox, &statusLabel,
+                                                              &presetSave, &presetMenuButton, &settingsButton, &searchBox, &filterButton, &listBox, &statusLabel,
                                                               &canvas, &rackView, &surface, &modPanel, &paramBrowser,
                                                               &pluginsTab, &paramsTab, &surfaceTab, &modsTab,
                                                               &viewButton, &leftSplitter, &bottomSplitter })
@@ -915,6 +923,8 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
     searchBox.setFont (makeFont (15.0f));
     searchBox.onTextChange = [this] { applyFilter(); };
     searchBox.onEscapeKey  = [this] { searchBox.clear(); };
+    filterButton.onClick = [this] { showFilterMenu(); };
+    filterButton.setTooltip ("Filter the list by kind, format and category");
 
     listBox.setRowHeight (36);
     listBox.setOutlineThickness (1);
@@ -956,7 +966,7 @@ void UltrapatcherEditor::lookAndFeelChanged()
 {
     presetSave.setColour (juce::TextButton::buttonOnColourId, theme::pal().selection);
     presetSave.setColour (juce::TextButton::textColourOnId, theme::pal().selectionText);
-    theme::refreshEditor (searchBox, "Search plugins...");
+    theme::refreshEditor (searchBox, "Search plugins, kinds, categories...");
     updateStatus();
     repaint();
 }
@@ -993,7 +1003,7 @@ void UltrapatcherEditor::paintOverChildren (juce::Graphics& g)
     theme::panel (g, message);
     g.setColour (theme::pal().text);
     g.setFont (makeFont (18.0f, juce::Font::bold));
-    g.drawText ("Drop a VST3 plugin to add it", message, juce::Justification::centred);
+    g.drawText ("Drop a plugin to add it", message, juce::Justification::centred);
 }
 
 void UltrapatcherEditor::resized()
@@ -1098,7 +1108,12 @@ void UltrapatcherEditor::resized()
     left.removeFromBottom (6);
     paramBrowser.setBounds (left);
 
-    searchBox.setBounds (left.removeFromTop (28));
+    {
+        auto searchRow = left.removeFromTop (28);
+        filterButton.setBounds (searchRow.removeFromRight (64));
+        searchRow.removeFromRight (4);
+        searchBox.setBounds (searchRow);
+    }
     left.removeFromTop (8);
     listBox.setBounds (left.reduced (2));
 
@@ -1133,11 +1148,11 @@ void UltrapatcherEditor::mouseDown (const juce::MouseEvent& e)
 }
 
 //==============================================================================
-// Drag and drop: any .vst3 dropped on the window is added to the patch.
+// Drag and drop: any plugin dropped on the window is added to the patch.
 bool UltrapatcherEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (const auto& f : files)
-        if (isVst3Path (f))
+        if (isPluginPath (f))
             return true;
 
     return false;
@@ -1162,7 +1177,7 @@ void UltrapatcherEditor::filesDropped (const juce::StringArray& files, int, int)
 
     for (const auto& f : files)
     {
-        if (isVst3Path (f))
+        if (isPluginPath (f))
         {
             proc.loadPluginFromFile (juce::File (f));
             return;
@@ -1196,7 +1211,11 @@ void UltrapatcherEditor::paintListBoxItem (int row, juce::Graphics& g, int width
 
     g.setColour (textColour.withAlpha (selected ? 0.85f : 0.65f));
     g.setFont (makeFont (11.0f));
-    g.drawText (d.manufacturerName + "  |  " + d.pluginFormatName, area, juce::Justification::topLeft, true);
+    const auto info = kinds::classify (d);
+    g.drawText (d.pluginFormatName + "  |  " + kinds::kindName (info.kind) + "  |  " + info.category
+                    + (info.sidechain ? "  |  sidechain" : "") + (info.multiOut ? "  |  multi-out" : "")
+                    + "  |  " + d.manufacturerName,
+                area, juce::Justification::topLeft, true);
 }
 
 void UltrapatcherEditor::selectedRowsChanged (int)
@@ -1297,6 +1316,43 @@ void UltrapatcherEditor::refresh()
     updateStatus();
 }
 
+void UltrapatcherEditor::showFilterMenu()
+{
+    juce::PopupMenu m;
+    const auto set = [this] (std::function<void (kinds::Filter&)> f)
+    {
+        f (pluginFilter);
+        filterButton.setButtonText (pluginFilter.active() ? "Filter *" : "Filter");
+        applyFilter();
+    };
+
+    m.addSectionHeader ("Kind");
+    m.addItem ("Any kind", true, pluginFilter.kind < 0, [=] { set ([] (kinds::Filter& f) { f.kind = -1; }); });
+    for (int k = 0; k < 3; ++k)
+        m.addItem (juce::String (kinds::kindName ((kinds::Kind) k)) + (k == 0 ? "s" : k == 1 ? "s" : "s"), true, pluginFilter.kind == k,
+                   [=] { set ([k] (kinds::Filter& f) { f.kind = k; }); });
+    m.addItem ("Sidechain effects only", true, pluginFilter.sidechainOnly,
+               [=] { set ([] (kinds::Filter& f) { f.sidechainOnly = ! f.sidechainOnly; }); });
+
+    m.addSectionHeader ("Format");
+    m.addItem ("Any format", true, pluginFilter.format.isEmpty(), [=] { set ([] (kinds::Filter& f) { f.format = {}; }); });
+    juce::StringArray formats;
+    for (const auto& d : allTypes) formats.addIfNotAlreadyThere (d.pluginFormatName);
+    formats.sort (true);
+    for (const auto& fmt : formats)
+        m.addItem (fmt, true, pluginFilter.format == fmt, [=] { set ([fmt] (kinds::Filter& f) { f.format = fmt; }); });
+
+    juce::PopupMenu cats;
+    cats.addItem ("Any category", true, pluginFilter.category.isEmpty(), [=] { set ([] (kinds::Filter& f) { f.category = {}; }); });
+    for (const auto& cat : kinds::categoryNames())
+        cats.addItem (cat, true, pluginFilter.category == cat, [=] { set ([cat] (kinds::Filter& f) { f.category = cat; }); });
+    m.addSubMenu ("Category", cats);
+
+    m.addSeparator();
+    m.addItem ("Clear filters", pluginFilter.active(), false, [=] { set ([] (kinds::Filter& f) { f = {}; }); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&filterButton));
+}
+
 // Live filter: every search term must hit the name, manufacturer or format.
 void UltrapatcherEditor::applyFilter()
 {
@@ -1306,7 +1362,7 @@ void UltrapatcherEditor::applyFilter()
     shownTypes.clear();
 
     for (const auto& d : allTypes)
-        if (pluginMatchesSearch (d, terms))
+        if (pluginFilter.accepts (d) && kinds::matchesSearch (d, terms))
             shownTypes.add (d);
 
     listBox.updateContent();
@@ -1375,7 +1431,7 @@ void UltrapatcherEditor::updateStatus()
 {
     const int total = allTypes.size();
     const int shown = shownTypes.size();
-    const bool filtering = searchBox.getText().trim().isNotEmpty();
+    const bool filtering = searchBox.getText().trim().isNotEmpty() || pluginFilter.active();
 
     auto count = [] (int n) { return juce::String (n) + (n == 1 ? " plugin" : " plugins"); };
 
@@ -1499,11 +1555,11 @@ void UltrapatcherEditor::requestMode (RackMode newMode)
 
 void UltrapatcherEditor::chooseAndLoadPluginFile()
 {
-    fileChooser = std::make_unique<juce::FileChooser> ("Select a VST3 plugin", juce::File(), "*.vst3");
+    fileChooser = std::make_unique<juce::FileChooser> ("Select a plugin", juce::File(), "*.vst3;*.clap;*.lv2;*.component;*.so");
 
     juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
 
-    // .vst3 is a single file on some platforms and a folder bundle on others.
+    // Plugins are single files on some platforms and folder bundles on others.
     fileChooser->launchAsync (juce::FileBrowserComponent::openMode
                                   | juce::FileBrowserComponent::canSelectFiles
                                   | juce::FileBrowserComponent::canSelectDirectories,
@@ -1602,10 +1658,12 @@ void UltrapatcherEditor::openNodeWindow (NodeUid uid)
 
     auto* hostedProcessor = proc.getNodeProcessor (uid);
 
-    if (hostedProcessor == nullptr || ! hostedProcessor->hasEditor())
+    if (hostedProcessor == nullptr)
         return;
 
-    auto* hostedEditor = hostedProcessor->createEditorAndMakeActive();
+    // A plugin without a window of its own (LADSPA, MIDI tools) gets its parameters as sliders.
+    auto* hostedEditor = hostedProcessor->hasEditor() ? hostedProcessor->createEditorAndMakeActive()
+                                                       : new juce::GenericAudioProcessorEditor (*hostedProcessor);
 
     if (hostedEditor == nullptr)
         return;
@@ -1725,6 +1783,7 @@ void UltrapatcherEditor::updateVisibility()
     pluginsTab.setVisible (showLeft);
     paramsTab.setVisible (showLeft);
     searchBox.setVisible (showLeft && ! showingParameters);
+    filterButton.setVisible (showLeft && ! showingParameters);
     listBox.setVisible (showLeft && ! showingParameters);
     paramBrowser.setVisible (showLeft && showingParameters);
 

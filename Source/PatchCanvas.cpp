@@ -40,11 +40,18 @@ const PatchNodeInfo* PatchCanvas::infoFor (NodeUid uid) const
     return nullptr;
 }
 
-// The mixer shows the inputs in use and one spare.
-int PatchCanvas::portsShown (const PatchNodeInfo& i) const
+// The mixer shows the inputs in use and one spare; a plugin shows all of its
+// stereo buses (main input, then sidechains).
+int PatchCanvas::portsShown (const PatchNodeInfo& i, bool output) const
 {
+    if (output)
+        return juce::jmax (1, i.outputPorts);
+
     if (i.inputPorts <= 1)
         return 1;
+
+    if (! i.growingInputs)
+        return i.inputPorts;
 
     int highest = -1;
 
@@ -69,7 +76,9 @@ int PatchCanvas::freePort (NodeUid uid) const
 
 float PatchCanvas::heightOf (const PatchNodeInfo& i) const
 {
-    return juce::jmax (kNodeH, 58.0f + 16.0f * (float) portsShown (i));
+    const int rows = juce::jmax (portsShown (i, false), portsShown (i, true));
+    const bool midiRow = i.acceptsMidi || i.producesMidi;
+    return juce::jmax (kNodeH, 58.0f + 16.0f * (float) rows + (midiRow && rows > 1 ? 16.0f : 0.0f));
 }
 
 // A negative x means "right-aligned" (the Output node until it is moved).
@@ -95,7 +104,9 @@ bool PatchCanvas::hasPort (const PatchNodeInfo& i, bool midi, bool output) const
 juce::Point<float> PatchCanvas::portPos (const PatchNodeInfo& i, bool midi, bool output, int port) const
 {
     const auto b = boundsOf (i);
-    return { output ? b.getRight() : b.getX(), b.getY() + (midi ? 66.0f : 50.0f + 16.0f * (float) port) };
+    const int rows = juce::jmax (portsShown (i, false), portsShown (i, true));
+    return { output ? b.getRight() : b.getX(),
+             b.getY() + (midi ? 50.0f + 16.0f * (float) rows : 50.0f + 16.0f * (float) port) };
 }
 
 PatchCanvas::PortHit PatchCanvas::hitPort (juce::Point<float> p) const
@@ -110,7 +121,7 @@ PatchCanvas::PortHit PatchCanvas::hitPort (juce::Point<float> p) const
                 if (! hasPort (i, midi, output))
                     continue;
 
-                const int ports = ! midi && ! output ? portsShown (i) : 1;
+                const int ports = ! midi ? portsShown (i, output) : 1;
 
                 for (int port = 0; port < ports; ++port)
                 {
@@ -156,7 +167,7 @@ int PatchCanvas::hitCord (juce::Point<float> p, float tolerance) const
         if (s == nullptr || d == nullptr)
             continue;
 
-        const auto a = portPos (*s, cords[(size_t) c].midi, true);
+        const auto a = portPos (*s, cords[(size_t) c].midi, true, cords[(size_t) c].srcPort);
         const auto b = portPos (*d, cords[(size_t) c].midi, false, cords[(size_t) c].port);
         const float dx = juce::jmax (40.0f, std::abs (b.x - a.x) * 0.5f);
         const auto c1 = a.translated (dx, 0.0f), c2 = b.translated (-dx, 0.0f);
@@ -297,7 +308,7 @@ void PatchCanvas::paint (juce::Graphics& g)
         if (s == nullptr || d == nullptr)
             continue;
 
-        const auto path = cordPath (portPos (*s, cord.midi, true), portPos (*d, cord.midi, false, cord.port));
+        const auto path = cordPath (portPos (*s, cord.midi, true, cord.srcPort), portPos (*d, cord.midi, false, cord.port));
         const bool cordSelected = c == selectedCord, hinted = c == insertHint;
         auto colour = cord.midi ? midiColour : audioColour;
 
@@ -359,9 +370,14 @@ void PatchCanvas::paint (juce::Graphics& g)
             if (hasPort (i, midi, false) && ! midi && i.inputPorts > 1)
             {
                 for (int port = 0; port < portsShown (i); ++port)
-                    g.drawText ("in " + juce::String (port + 1),
+                {
+                    const auto label = i.growingInputs ? "in " + juce::String (port + 1)
+                                     : port == 0 ? juce::String ("in")
+                                     : (i.inputPorts > 2 ? "side " + juce::String (port) : juce::String ("side"));
+                    g.drawText (label,
                                 juce::Rectangle<float> (b.getX() + 10.0f, portPos (i, false, false, port).y - 6.0f, 40.0f, 12.0f),
                                 juce::Justification::centredLeft);
+                }
             }
             else if (hasPort (i, midi, false))
                 g.drawText (midi ? "midi" : "audio",
@@ -369,9 +385,14 @@ void PatchCanvas::paint (juce::Graphics& g)
                             juce::Justification::centredLeft);
 
             if (hasPort (i, midi, true))
-                g.drawText (midi ? "midi" : "audio",
-                            juce::Rectangle<float> (b.getRight() - 50.0f, portPos (i, midi, true).y - 6.0f, 40.0f, 12.0f),
-                            juce::Justification::centredRight);
+            {
+                const int outs = midi ? 1 : portsShown (i, true);
+
+                for (int port = 0; port < outs; ++port)
+                    g.drawText (midi ? "midi" : outs > 1 ? "out " + juce::String (port + 1) : juce::String ("audio"),
+                                juce::Rectangle<float> (b.getRight() - 50.0f, portPos (i, midi, true, port).y - 6.0f, 40.0f, 12.0f),
+                                juce::Justification::centredRight);
+            }
         }
 
         // ports
@@ -387,7 +408,7 @@ void PatchCanvas::paint (juce::Graphics& g)
                 if (dragMode == DragMode::cord && cordFrom.valid)
                     compatible = ! output && midi == cordFrom.midi && i.uid != cordFrom.uid;
 
-                const int ports = ! midi && ! output ? portsShown (i) : 1;
+                const int ports = ! midi ? portsShown (i, output) : 1;
 
                 for (int port = 0; port < ports; ++port)
                 {
@@ -413,7 +434,7 @@ void PatchCanvas::paint (juce::Graphics& g)
     {
         g.setColour (p.text.interpolatedWith (p.window, 0.35f));
         g.setFont (juce::Font (juce::FontOptions (14.0f)));
-        g.drawFittedText ("Pick a plugin in the list and press Add, or drop a .vst3 here.\n"
+        g.drawFittedText ("Pick a plugin in the list and press Add, or drop a plugin here.\n"
                           "Drag from a port to connect. Drop a node on a cord to splice it in.",
                           getLocalBounds().reduced (60), juce::Justification::centred, 3);
     }
@@ -615,7 +636,7 @@ void PatchCanvas::mouseUp (const juce::MouseEvent& e)
         cordFrom = {};
 
         if (targetUid != 0 && targetUid != from.uid)
-            proc.addCord ({ from.uid, targetUid, from.midi, targetPort });
+            proc.addCord ({ from.uid, targetUid, from.midi, targetPort, from.midi ? 0 : from.port });
 
         refresh();
         return;

@@ -10,6 +10,8 @@ result. Builds as a VST3 and as a standalone application.
   Drag from a port to connect, or drop a node on a cord to splice it in.
 - **Rack view:** the same plugins as parallel chains, each with volume, pan,
   mute and solo, all summing into a master.
+- **Plugin formats and kinds:** VST3, CLAP, LV2, Audio Units and LADSPA; instruments,
+  MIDI effects, sidechains and multi-out plugins. See below.
 - **Mixer and keyboard:** built in, see below.
 - **Nested nodes:** a rack or a patcher can be a node inside another.
 - **Surface knobs:** each knob can drive many parameters, each with its own
@@ -127,6 +129,38 @@ macro settings, modulators, and the front panel layout.
 - Plugin parameters and macro knob positions are playing, not editing, so they are
   not in the history. Loading or starting a preset clears it.
 
+## Plugin formats and kinds
+
+**Formats** (Scan finds them in the usual places; you can also drop a file on the
+window or use Add from file):
+
+| Format | Where it is hosted |
+| --- | --- |
+| VST3 | Windows, macOS, Linux |
+| CLAP | Windows, macOS, Linux (`.clap`; extra folders through `CLAP_PATH`) |
+| LV2 | Windows, macOS, Linux |
+| Audio Units | macOS |
+| LADSPA | Linux |
+
+Plugins without an editor of their own (LADSPA, some LV2) get a generic one.
+CLAP plugins open in their own window from a small panel; embedded CLAP windows
+and CLAP note expressions are not supported yet.
+
+**Kinds.** Every plugin is sorted automatically from what it reports: Instrument,
+Effect or MIDI effect, plus a category (Reverb, Delay, Dynamics, EQ / Filter,
+Distortion, Modulation, Pitch, Spatial, Synth, Sampler, Analyzer, Utility,
+Generator, MIDI, Other). The plugin list shows them under each name, the search
+box matches them ("instrument", "reverb", "clap") and **Filter** narrows the list
+by kind, format, category or sidechain.
+
+- **Instruments** get MIDI from the Input and send audio to the Output when added;
+  in a rack chain an instrument starts the audio of that chain.
+- **MIDI effects** are put in the MIDI path.
+- **Sidechains.** Every stereo input bus of a plugin gets its own port ("in",
+  "side"); drag any audio cord to it. Extra stereo outputs ("out 1", "out 2" ...)
+  work the same way on the output side. Sidechain inputs and extra outputs are
+  Patcher features; a rack chain uses the first stereo pair.
+
 ## Window and options
 
 - **View** shows or hides the left list and the bottom pane, sets the zoom
@@ -185,7 +219,7 @@ The results are in `build/Ultrapatcher_artefacts/Release`. On Linux, install
 the packages listed in `.github/workflows/build.yml` first.
 
 GitHub Actions builds Windows, macOS and Linux on every push to `main`. Pushing
-a version tag such as `v0.7.0` publishes those builds as a pre-release.
+a version tag such as `v0.8.0` publishes those builds as a pre-release.
 
 The interface uses [Classic Look](https://github.com/asanielofficial/Classic-Look),
 vendored in `external/classic-look`.

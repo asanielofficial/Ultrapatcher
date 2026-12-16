@@ -29,7 +29,9 @@ struct PatchNodeInfo
     juce::Point<float> pos;
     int audioIns = 0, audioOuts = 0;
     bool acceptsMidi = false, producesMidi = false;
-    int inputPorts = 1;       // stereo audio inputs, more than one on the mixer
+    int inputPorts = 1;       // stereo audio inputs: the mixer's, or a plugin's sidechain buses
+    int outputPorts = 1;      // stereo audio outputs: more than one on multi-out plugins
+    bool growingInputs = false;   // mixer: shows the ports in use plus one spare
 };
 
 // A cable from one node's output to another node's input. Audio cords carry
@@ -39,9 +41,11 @@ struct Cord
 {
     NodeUid src = 0, dst = 0;
     bool midi = false;
-    int port = 0;   // which stereo input of the destination (the mixer has several)
+    int port = 0;   // which stereo input of the destination (mixer channels, sidechains)
+    int srcPort = 0;   // which stereo output of the source (multi-out plugins)
 
-    bool operator== (const Cord& o) const noexcept { return src == o.src && dst == o.dst && midi == o.midi && port == o.port; }
+    bool operator== (const Cord& o) const noexcept
+    { return src == o.src && dst == o.dst && midi == o.midi && port == o.port && srcPort == o.srcPort; }
 };
 
 // One parameter a knob drives. The knob's 0..1 maps to rangeMin..rangeMax,
@@ -360,6 +364,7 @@ private:
     std::vector<Conn> connectionsFor (const Cord&) const;
     bool cordIsValid (const Cord&, juce::String& why) const;
     bool addCordInternal (const Cord&);
+    static void enableAllBuses (juce::AudioProcessor&);
     void removeCordInternal (const Cord&);
     NodeUid installNode (std::unique_ptr<juce::AudioProcessor>, const juce::PluginDescription&,
                          NodeUid fixedUid, juce::Point<float> pos, bool bypassed, bool autoWire);

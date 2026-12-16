@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Ultrapatcher VERSION 0.7.0)
+project(Ultrapatcher VERSION 0.8.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -34,6 +34,7 @@ target_sources(Ultrapatcher PRIVATE
     Source/ModulatorPanel.cpp
     Source/ParameterBrowser.cpp
     Source/PresetBrowser.cpp
+    Source/ClapHost.cpp
     Source/PluginEditor.cpp)
 
 target_compile_definitions(Ultrapatcher PUBLIC
@@ -43,6 +44,18 @@ target_compile_definitions(Ultrapatcher PUBLIC
     JUCE_PLUGINHOST_VST3=1
     JUCE_STRICT_REFCOUNTEDPOINTER=1
     JUCE_USE_XINPUT=0)
+
+# The plugin formats this build can host. VST3 and LV2 everywhere (JUCE brings its
+# own LV2 libraries), Audio Units on macOS, LADSPA on Linux.
+target_compile_definitions(Ultrapatcher PUBLIC JUCE_PLUGINHOST_LV2=1)
+
+if(APPLE)
+    target_compile_definitions(Ultrapatcher PUBLIC JUCE_PLUGINHOST_AU=1)
+elseif(UNIX)
+    target_compile_definitions(Ultrapatcher PUBLIC JUCE_PLUGINHOST_LADSPA=1)
+endif()
+
+target_include_directories(Ultrapatcher PRIVATE external/clap/include)
 
 target_link_libraries(Ultrapatcher
     PRIVATE
