@@ -129,6 +129,7 @@ private:
     void showPanelView (bool show);
     void updateVisibility();
     void openSettings();
+    void openLibrary();
     void applyOptions();
     void showViewMenu();
     void changeOptions (std::function<void (UiOptions&)>);
@@ -162,6 +163,7 @@ private:
     ToolButton paramsTab      { "Parameters", "faders" };
     ToolButton surfaceTab     { "Surface", "knob" };
     ToolButton modsTab        { "Modulators", "sine" };
+    ToolButton libraryButton  { "Library", "book", "Plugin library: installed plugins and open-source plugins" };
     ToolButton settingsButton { "Settings", "gear", "Settings" };
     ToolButton viewButton     { "View", "eye", "View options" };
 
@@ -193,6 +195,7 @@ private:
     juce::Array<juce::PluginDescription> allTypes, shownTypes;
     std::map<NodeUid, std::unique_ptr<HostedPluginWindow>> pluginWindows;
     std::unique_ptr<SettingsWindow> settingsWindow;
+    std::unique_ptr<juce::DocumentWindow> libraryWindow;
     std::unique_ptr<juce::FileChooser> fileChooser;
     int lastPatchGeneration = -1;
     NodeUid lastSelectedNode = 0;

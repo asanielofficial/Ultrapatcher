@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "ClapHost.h"
+#include "LadspaHost.h"
 #include "PluginEditor.h"
 #include "PoolParameter.h"
 #include <juce_audio_processors/format/juce_AudioPluginFormatManagerHelpers.h>
@@ -56,6 +57,7 @@ UltrapatcherProcessor::UltrapatcherProcessor()
 {
     juce::addDefaultFormatsToManager (formatManager);
     formatManager.addFormat (std::make_unique<ClapPluginFormat>());
+    formatManager.addFormat (std::make_unique<PortableLadspaFormat>());
 
     getSupportDirectory().createDirectory();
     settings.load (getSupportDirectory().getChildFile ("settings.xml"));

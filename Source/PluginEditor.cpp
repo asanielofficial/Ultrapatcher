@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "PluginKinds.h"
+#include "PluginLibrary.h"
 #include "PluginSearch.h"
 #include "PoolParameter.h"
 
@@ -846,7 +847,7 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
     for (auto* c : std::initializer_list<juce::Component*> { &patcherButton, &rackButton, &panelButton, &panelView, &scanButton, &addButton,
                                                               &removeButton, &openButton, &bypassButton, &pinButton,
                                                               &nodeButton, &undoButton, &redoButton, &historyButton, &presetPrev, &presetNameButton, &presetNext,
-                                                              &presetSave, &presetMenuButton, &settingsButton, &searchBox, &filterButton, &listBox, &statusLabel,
+                                                              &presetSave, &presetMenuButton, &libraryButton, &settingsButton, &searchBox, &filterButton, &listBox, &statusLabel,
                                                               &canvas, &rackView, &surface, &modPanel, &paramBrowser,
                                                               &pluginsTab, &paramsTab, &surfaceTab, &modsTab,
                                                               &viewButton, &leftSplitter, &bottomSplitter })
@@ -910,6 +911,7 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
     openButton.onClick     = [this] { for (auto uid : selectedPlugins()) openNodeWindow (uid); };
     pinButton.onClick      = [this] { proc.setWindowAlwaysOnTop (pinButton.getToggleState()); };
     settingsButton.onClick = [this] { openSettings(); };
+    libraryButton.onClick  = [this] { openLibrary(); };
     nodeButton.onClick     = [this] { showNewNodeMenu(); };
 
     presetPrev.onClick       = [this] { stepPreset (-1); };
@@ -979,6 +981,7 @@ UltrapatcherEditor::~UltrapatcherEditor()
     overlay.reset();
     pluginWindows.clear();   // hosted editors must die before anything else
     settingsWindow.reset();
+    libraryWindow.reset();
 }
 
 //==============================================================================
@@ -1021,7 +1024,7 @@ void UltrapatcherEditor::resized()
                                       { &openButton, 56, 6, 2 }, { &bypassButton, 66, 6, 4 }, { &pinButton, 44, 6, 1 },
                                       { &nodeButton, 84, 14, 0 }, { &undoButton, 0, 2, 0 }, { &redoButton, 0, 2, 0 },
                                       { &historyButton, 0, 0, 0 } };
-    const std::vector<Slot> barRight { { &settingsButton, 74, 4, 0 }, { &viewButton, 50, 0, 0 } };
+    const std::vector<Slot> barRight { { &libraryButton, 70, 4, 1 }, { &settingsButton, 74, 4, 0 }, { &viewButton, 50, 0, 0 } };
 
     updateButtonStyles (options.buttonStyle);
 
@@ -1648,6 +1651,26 @@ void UltrapatcherEditor::openSettings()
     });
 }
 
+void UltrapatcherEditor::openLibrary()
+{
+    if (libraryWindow != nullptr)
+    {
+        libraryWindow->toFront (true);
+        return;
+    }
+
+    juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
+
+    libraryWindow = openLibraryWindow (proc, [safeThis]
+    {
+        juce::MessageManager::callAsync ([safeThis]
+        {
+            if (safeThis != nullptr)
+                safeThis->libraryWindow.reset();
+        });
+    });
+}
+
 void UltrapatcherEditor::openNodeWindow (NodeUid uid)
 {
     if (auto it = pluginWindows.find (uid); it != pluginWindows.end())
@@ -1867,7 +1890,7 @@ void UltrapatcherEditor::updatePresetLabel()
 void UltrapatcherEditor::updateButtonStyles (int style)
 {
     for (auto* b : { &patcherButton, &rackButton, &panelButton, &scanButton, &addButton, &removeButton, &openButton,
-                     &bypassButton, &pinButton, &nodeButton, &presetSave, &settingsButton, &viewButton })
+                     &bypassButton, &pinButton, &nodeButton, &presetSave, &libraryButton, &settingsButton, &viewButton })
         b->setStyle (style);
 
     for (auto* b : { &undoButton, &redoButton, &historyButton, &presetPrev, &presetNext, &presetMenuButton })

@@ -140,7 +140,7 @@ window or use Add from file):
 | CLAP | Windows, macOS, Linux (`.clap`; extra folders through `CLAP_PATH`) |
 | LV2 | Windows, macOS, Linux |
 | Audio Units | macOS |
-| LADSPA | Linux |
+| LADSPA | Windows, macOS, Linux (own host; `LADSPA_PATH` adds folders) |
 
 Plugins without an editor of their own (LADSPA, some LV2) get a generic one.
 CLAP plugins open in their own window from a small panel; embedded CLAP windows
@@ -160,6 +160,33 @@ by kind, format, category or sidechain.
   "side"); drag any audio cord to it. Extra stereo outputs ("out 1", "out 2" ...)
   work the same way on the output side. Sidechain inputs and extra outputs are
   Patcher features; a rack chain uses the first stereo pair.
+
+## Plugin library
+
+**Library** in the toolbar opens the plugin database, with two views.
+
+- **Installed** lists every scanned plugin. Mark favourites, give star ratings,
+  add tags and notes, and add a plugin to the patch from here. Your data is kept
+  in `catalog.json` in the settings folder.
+- **Browse** is an index of open-source plugins and collections (Surge XT,
+  Cardinal, Dexed, Dragonfly Reverb, LSP, Calf, x42, ZamAudio, SWH, TAP, ...). It
+  starts from a bundled list. *Discover on GitHub* adds more by topic
+  (`clap-plugin`, `lv2-plugin`, `ladspa-plugins`, `vst3-plugin`, open licences
+  only) and *Check latest release* reads one project's licence, stars and release
+  files. Results are cached in `index.json`.
+
+Filters in both views: kind, category, format, vendor, library or collection,
+licence and tag, plus favourites and rating (Installed) or "runs on" system,
+source and open-source-only (Browse). The search box looks at all of those.
+
+**One-click install** (Browse). Pick a release file for your system and choose
+*Download and install*. It is offered only for open-source licences and only
+for `https://github.com` downloads, shows the exact URL and folders first,
+checks GitHub's SHA-256 when it provides one, refuses archives with unsafe
+paths, and copies just the plugins this app can host into your user plugin
+folders (no admin rights), then scans. Installers (`.exe`, `.pkg`, `.dmg`,
+`.deb`) are never run: use *Open page* for those. GitHub allows 60 requests an
+hour without a token; set `GITHUB_TOKEN` to raise that.
 
 ## Window and options
 
@@ -205,7 +232,7 @@ Linux.
 
 ## Building
 
-You need CMake 3.22 or newer and a C++17 compiler. JUCE and the CLAP headers are git submodules (Linux also needs `ladspa-sdk` for the LADSPA header):
+You need CMake 3.22 or newer and a C++17 compiler. JUCE and the CLAP headers are git submodules (Linux also needs `libcurl4-openssl-dev` for the online plugin index):
 
 ```sh
 git clone https://github.com/asanielofficial/Ultrapatcher.git

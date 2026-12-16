@@ -278,6 +278,7 @@ public:
     void removeScanFolder (int index);
     bool isWindowAlwaysOnTop() const { return settings.windowAlwaysOnTop; }
     void setWindowAlwaysOnTop (bool);
+    juce::File getDataFolder() const { return getSupportDirectory(); }
     juce::File getUiFile() const     { return getSupportDirectory().getChildFile ("ui.settings"); }
     juce::File getThemeFolder() const { return getSupportDirectory().getChildFile ("themes"); }
     juce::File getIconFolder() const { return getSupportDirectory().getChildFile ("icons"); }
