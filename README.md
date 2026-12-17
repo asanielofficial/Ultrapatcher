@@ -191,9 +191,38 @@ source and open-source-only (Browse). The search box looks at all of those.
 for `https://github.com` downloads, shows the exact URL and folders first,
 checks GitHub's SHA-256 when it provides one, refuses archives with unsafe
 paths, and copies just the plugins this app can host into your user plugin
-folders (no admin rights), then scans. Installers (`.exe`, `.pkg`, `.dmg`,
-`.deb`) are never run: use *Open page* for those. GitHub allows 60 requests an
-hour without a token; set `GITHUB_TOKEN` to raise that.
+folders (no admin rights), then scans.
+
+**Plugins that come as installers.** On Windows `.exe` and `.msi`, and on macOS
+`.pkg` and `.dmg`, can be installed with one click after a confirmation that
+names the file. Inno Setup and NSIS setups (recognised from the file) and `.msi`
+run without their wizard; other `.exe` files show their own screens. Windows asks
+for permission when the installer needs it. A `.pkg` goes through macOS's
+installer and asks for your password; a `.dmg` is mounted, the `.pkg` inside is
+installed, or the disk is opened if there is none. Installers can change anything
+on your computer, so only use ones you trust. On Linux, `.deb`, `.rpm` and
+AppImage files are not run: use *Open page*. GitHub allows 60 requests an hour
+without a token; set `GITHUB_TOKEN` to raise that.
+
+## Installing and updating Ultrapatcher
+
+Each release carries one installer per system:
+
+| System  | File | What it does |
+| ------- | ---- | ------------ |
+| Windows | `Ultrapatcher-Windows-Setup.exe` | Installs the app (Start menu entry, uninstaller) and, if ticked, the VST3 |
+| macOS   | `Ultrapatcher-macOS.pkg` | App to Applications, VST3 to `/Library/Audio/Plug-Ins/VST3` (not signed yet: right-click, Open) |
+| Linux   | `Ultrapatcher-Linux.deb` | App in `/usr/lib/ultrapatcher`, VST3 in `/usr/lib/vst3`, menu entry |
+| Linux   | `Ultrapatcher-Linux-x86_64.AppImage` | One file, no install |
+
+The **Updates** button (down arrow, top right) looks at this repository's
+releases, pre-releases included, shows the notes and installs the newer version
+for how you installed it: Windows runs the setup and starts the app again, macOS
+opens the installer, a `.deb` is installed through your system's password prompt,
+and an AppImage replaces itself and restarts. In a DAW the installer starts but
+the host is not closed, so close it first. The app also looks once when it
+starts, which can be turned off in the Updates window, and a version can be
+skipped. The update check needs the repository to be public.
 
 ## Window and options
 

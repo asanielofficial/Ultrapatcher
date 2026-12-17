@@ -142,6 +142,7 @@ namespace icons
             { "history", "Interface", "M3 12 A9 9 0 1 0 6 5.5 M3 4 V9 H8 M12 7 V12 L15 14", "" },
             { "search", "Interface", "M10 3 A7 7 0 1 0 10 17 A7 7 0 1 0 10 3 M15 15 L21 21", "" },
             { "trash", "Interface", "M4 7 H20 M9 7 V4 H15 V7 M6 7 L7 21 H17 L18 7 M10 11 V17 M14 11 V17", "" },
+            { "update", "Interface", "M12 3 V15 M7 10 L12 15 L17 10 M5 20 H19", "" },
             { "book", "Interface", "M5 4 H19 V20 H5 Z M9 4 V20 M12 9 H16 M12 13 H16", "" },
             { "folder", "Interface", "M3 6 H10 L12 8 H21 V19 H3 Z", "" },
             { "pin", "Interface", "M9 3 H15 L14 10 L18 13 H6 L10 10 Z M12 13 V21", "" },

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Ultrapatcher VERSION 0.9.1)
+project(Ultrapatcher VERSION 0.10.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,6 +38,8 @@ target_sources(Ultrapatcher PRIVATE
     Source/LadspaHost.cpp
     Source/PluginInstall.cpp
     Source/PluginLibrary.cpp
+    Source/Updater.cpp
+    Source/UpdateWindow.cpp
     Source/PluginEditor.cpp)
 
 target_compile_definitions(Ultrapatcher PUBLIC

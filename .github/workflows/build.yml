@@ -164,6 +164,39 @@ jobs:
           Compress-Archive -Path "build/Ultrapatcher_artefacts/${{ env.BUILD_TYPE }}/VST3", "build/Ultrapatcher_artefacts/${{ env.BUILD_TYPE }}/Standalone" `
             -DestinationPath "Ultrapatcher-Windows.zip"
 
+      # The installers are what a release carries, and what the updater inside
+      # Ultrapatcher downloads. Names matter: Source/Updater.cpp looks for them.
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          VERSION=$(sed -n 's/^project(Ultrapatcher VERSION \([0-9.]*\)).*/\1/p' CMakeLists.txt)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Installers (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          ART="$GITHUB_WORKSPACE/build/Ultrapatcher_artefacts/${{ env.BUILD_TYPE }}"
+          installer/linux/build-deb.sh "$ART" "${{ steps.version.outputs.version }}" "$GITHUB_WORKSPACE/Ultrapatcher-Linux.deb"
+          installer/linux/build-appimage.sh "$ART" "$GITHUB_WORKSPACE/Ultrapatcher-Linux-x86_64.AppImage"
+
+      - name: Installer (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          installer/macos/build-pkg.sh "$GITHUB_WORKSPACE/build/Ultrapatcher_artefacts/${{ env.BUILD_TYPE }}" \
+            "${{ steps.version.outputs.version }}" "$GITHUB_WORKSPACE/Ultrapatcher-macOS.pkg"
+
+      - name: Installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" `
+            "/DBuildDir=$env:GITHUB_WORKSPACE\build\Ultrapatcher_artefacts\${{ env.BUILD_TYPE }}" `
+            "/DOutDir=$env:GITHUB_WORKSPACE" installer\windows\Ultrapatcher.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -172,7 +205,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           shopt -s nullglob
-          gh release upload "$GITHUB_REF_NAME" Ultrapatcher-*.tar.gz Ultrapatcher-*.zip --clobber
+          gh release upload "$GITHUB_REF_NAME" Ultrapatcher-Windows-Setup.exe Ultrapatcher-macOS.pkg Ultrapatcher-Linux.deb Ultrapatcher-Linux-x86_64.AppImage --clobber
 
       # Handy for trying a branch, but optional: a full storage quota should
       # not mark a good build as failed.
@@ -185,6 +218,10 @@ jobs:
           path: |
             Ultrapatcher-*.tar.gz
             Ultrapatcher-*.zip
+            Ultrapatcher-Windows-Setup.exe
+            Ultrapatcher-macOS.pkg
+            Ultrapatcher-Linux.deb
+            Ultrapatcher-Linux-x86_64.AppImage
           if-no-files-found: error
           retention-days: 14
 

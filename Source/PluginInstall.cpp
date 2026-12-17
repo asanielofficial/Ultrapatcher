@@ -2,6 +2,11 @@
 
 #include <juce_cryptography/juce_cryptography.h>
 
+#if JUCE_WINDOWS
+ #include <windows.h>
+ #include <shellapi.h>
+#endif
+
 namespace library
 {
 //==============================================================================
@@ -274,9 +279,11 @@ std::vector<AssetChoice> chooseAssets (const Release& release, const juce::Strin
 
         if (installer)
         {
-            c.installable = false;
-            c.note = "installer: open the page and run it yourself";
-            c.score -= 10;
+            c.isInstaller = true;
+            c.installable = canRunInstaller (name, os);
+            c.note = c.installable ? "installer: runs after you confirm"
+                                   : "installer: open the page and run it yourself";
+            c.score -= c.installable ? 2 : 10;
         }
         else
         {
@@ -555,5 +562,184 @@ juce::String downloadAsset (const Asset& asset, const juce::File& destination,
     }
 
     return {};
+}
+
+//==============================================================================
+InstallerKind installerKindFor (const juce::File& file)
+{
+    const auto name = file.getFileName().toLowerCase();
+
+    if (name.endsWith (".msi")) return InstallerKind::msi;
+    if (name.endsWith (".pkg")) return InstallerKind::pkg;
+    if (name.endsWith (".dmg")) return InstallerKind::dmg;
+
+    if (! name.endsWith (".exe"))
+        return InstallerKind::none;
+
+    // Setup builders leave their name in the program; Inno Setup and NSIS are the common ones.
+    juce::FileInputStream in (file);
+
+    if (! in.openedOk())
+        return InstallerKind::exe;
+
+    juce::MemoryBlock block;
+    in.readIntoMemoryBlock (block, 4 * 1024 * 1024);
+    const juce::String text = juce::String::fromUTF8 ((const char*) block.getData(), (int) block.getSize());
+
+    if (text.contains ("Inno Setup"))     return InstallerKind::innoSetup;
+    if (text.contains ("Nullsoft"))       return InstallerKind::nsis;
+
+    return InstallerKind::exe;
+}
+
+juce::String silentArguments (InstallerKind kind)
+{
+    switch (kind)
+    {
+        case InstallerKind::innoSetup: return "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-";
+        case InstallerKind::nsis:      return "/S";
+        default:                       break;
+    }
+
+    return {};
+}
+
+bool canRunInstaller (const juce::String& fileName, const juce::String& os)
+{
+    const auto n = fileName.toLowerCase();
+
+    if (os == "windows") return n.endsWith (".exe") || n.endsWith (".msi");
+    if (os == "macos")   return n.endsWith (".pkg") || n.endsWith (".dmg");
+
+    return false;
+}
+
+juce::String sanitiseFileName (const juce::String& name)
+{
+    juce::String out;
+
+    for (auto c : name)
+        out << ((juce::CharacterFunctions::isLetterOrDigit (c) && c < 128) || c == '.' || c == '-' || c == '_' ? c : (juce::juce_wchar) '_');
+
+    return out.isEmpty() ? juce::String ("installer") : out;
+}
+
+namespace
+{
+   #if JUCE_WINDOWS
+    // Runs a program through the shell (so a setup asking for administrator rights shows its prompt) and waits.
+    juce::String shellRun (const juce::String& program, const juce::String& parameters, bool elevate)
+    {
+        SHELLEXECUTEINFOW info {};
+        info.cbSize = sizeof (info);
+        info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+        info.lpVerb = elevate ? L"runas" : L"open";
+        const auto file = program.toWideCharPointer();
+        const auto params = parameters.toWideCharPointer();
+        info.lpFile = file;
+        info.lpParameters = params;
+        info.nShow = SW_SHOWNORMAL;
+
+        if (! ShellExecuteExW (&info) || info.hProcess == nullptr)
+            return "Could not start the installer (it may have been declined)";
+
+        WaitForSingleObject (info.hProcess, 30 * 60 * 1000);
+        DWORD code = 0;
+        GetExitCodeProcess (info.hProcess, &code);
+        CloseHandle (info.hProcess);
+
+        if (code != 0 && code != 3010)    // 3010: done, restart needed
+            return "The installer ended with code " + juce::String ((int) code);
+
+        return {};
+    }
+   #endif
+
+    juce::String runAndWait (const juce::StringArray& command, juce::String* output = nullptr, int timeoutMs = 30 * 60 * 1000)
+    {
+        juce::ChildProcess process;
+
+        if (! process.start (command))
+            return "Could not start " + command[0];
+
+        const auto text = process.readAllProcessOutput();
+
+        if (output != nullptr)
+            *output = text;
+
+        if (! process.waitForProcessToFinish (timeoutMs))
+            return command[0] + " did not finish";
+
+        if (process.getExitCode() != 0)
+            return command[0] + " failed: " + text.trim().substring (0, 300);
+
+        return {};
+    }
+
+    juce::String installPackage (const juce::File& pkg)
+    {
+        // The system installer needs administrator rights; the password prompt comes from macOS.
+        const auto script = "do shell script \"/usr/sbin/installer -pkg '" + pkg.getFullPathName() + "' -target /\" with administrator privileges";
+        return runAndWait ({ "osascript", "-e", script });
+    }
+}
+
+juce::String runInstaller (const juce::File& installer, bool& usedWizard)
+{
+    usedWizard = false;
+
+    if (! installer.existsAsFile())
+        return "The downloaded installer is missing";
+
+    const auto kind = installerKindFor (installer);
+
+   #if JUCE_WINDOWS
+    if (kind == InstallerKind::msi)
+        return shellRun ("msiexec.exe", "/i \"" + installer.getFullPathName() + "\" /qn /norestart", true);
+
+    if (kind == InstallerKind::innoSetup || kind == InstallerKind::nsis)
+        return shellRun (installer.getFullPathName(), silentArguments (kind), false);
+
+    if (kind == InstallerKind::exe)
+    {
+        usedWizard = true;
+        return shellRun (installer.getFullPathName(), {}, false);
+    }
+
+    return "This kind of installer cannot be run on Windows";
+   #elif JUCE_MAC
+    if (kind == InstallerKind::pkg)
+        return installPackage (installer);
+
+    if (kind == InstallerKind::dmg)
+    {
+        const auto mount = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("ultrapatcher-dmg", "", false);
+        mount.createDirectory();
+
+        auto error = runAndWait ({ "hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount.getFullPathName(), installer.getFullPathName() }, nullptr, 120000);
+
+        if (error.isNotEmpty())
+            return error;
+
+        const auto packages = mount.findChildFiles (juce::File::findFiles, false, "*.pkg");
+
+        if (! packages.isEmpty())
+        {
+            error = installPackage (packages.getFirst());
+            runAndWait ({ "hdiutil", "detach", "-force", mount.getFullPathName() }, nullptr, 60000);
+            return error;
+        }
+
+        // No package inside: show the disk so the plugin or app can be dragged where it belongs.
+        usedWizard = true;
+        mount.startAsProcess();
+        return {};
+    }
+
+    return "This kind of installer cannot be run on macOS";
+   #else
+    juce::ignoreUnused (kind);
+    return "Installers are not run on Linux; install the downloaded file with your package manager";
+   #endif
 }
 }

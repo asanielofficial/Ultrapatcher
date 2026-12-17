@@ -9,6 +9,8 @@ struct UltrapatcherSettings
     juce::StringArray scanFolders;     // extra folders scanned for plugins
     bool windowAlwaysOnTop = false;    // keep the hosted plugin's window pinned on top
     juce::String presetFolder;         // empty: the default folder in the support directory
+    bool checkUpdates = true;          // look for a newer Ultrapatcher when it starts
+    juce::String skippedVersion;       // an update the user chose not to be asked about again
 
     void load (const juce::File& file)
     {
@@ -26,6 +28,8 @@ struct UltrapatcherSettings
 
         windowAlwaysOnTop = xml->getBoolAttribute ("windowAlwaysOnTop", false);
         presetFolder = xml->getStringAttribute ("presetFolder");
+        checkUpdates = xml->getBoolAttribute ("checkUpdates", true);
+        skippedVersion = xml->getStringAttribute ("skippedVersion");
     }
 
     bool save (const juce::File& file) const
@@ -34,6 +38,8 @@ struct UltrapatcherSettings
         xml.setAttribute ("version", 1);
         xml.setAttribute ("windowAlwaysOnTop", windowAlwaysOnTop);
         xml.setAttribute ("presetFolder", presetFolder);
+        xml.setAttribute ("checkUpdates", checkUpdates);
+        xml.setAttribute ("skippedVersion", skippedVersion);
 
         auto* folders = xml.createNewChildElement ("SCAN_FOLDERS");
 

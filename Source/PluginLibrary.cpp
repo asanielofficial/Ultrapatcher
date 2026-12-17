@@ -890,8 +890,17 @@ private:
         }
 
         juce::StringArray folders;
+        if (! choice.isInstaller)
         for (const auto& ext : extensions) folders.addIfNotAlreadyThere (userFolderFor (ext, thisPlatform()).getFullPathName());
-        if (ladspa) folders.addIfNotAlreadyThere (userFolderFor (".ladspa", thisPlatform()).getFullPathName());
+        if (ladspa && ! choice.isInstaller) folders.addIfNotAlreadyThere (userFolderFor (".ladspa", thisPlatform()).getFullPathName());
+
+        const auto installerKind = installerKindFor (juce::File (choice.asset.name));
+        const auto what = choice.isInstaller
+            ? juce::String ("\n\nThis is an installer program. It is run for you after the download")
+                  + (thisPlatform() == "windows" ? (installerKind == InstallerKind::exe ? ", showing its own screens." : ", without its screens where it supports that. Windows may ask for permission first.")
+                                                 : ". macOS asks for your password.")
+                  + "\nIt can install files anywhere on your computer."
+            : "\n\nPlugins in it will be copied to:\n" + folders.joinIntoString ("\n");
 
         juce::Component::SafePointer<LibraryComponent> safe (this);
 
@@ -900,7 +909,7 @@ private:
                 .withIconType (juce::MessageBoxIconType::QuestionIcon)
                 .withTitle ("Install " + entry.name + "?")
                 .withMessage ("Download " + choice.asset.name + " (" + formatBytes (choice.asset.size) + ") from\n" + choice.asset.url
-                              + "\n\nLicence: " + entry.licence + "\n\nPlugins in it will be copied to:\n" + folders.joinIntoString ("\n")
+                              + "\n\nLicence: " + entry.licence + what
                               + "\n\nOnly install software you trust.")
                 .withButton ("Install")
                 .withButton ("Cancel"),
@@ -930,12 +939,20 @@ private:
         juce::Thread::launch ([safe, cancel, progress, os, asset, name, extensions, ladspa]
         {
             const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                                  .getChildFile ("ultrapatcher-" + juce::String::toHexString (asset.name.hashCode64()) + "-" + asset.name);
+                                  .getChildFile ("ultrapatcher-" + juce::String::toHexString (asset.name.hashCode64()) + "-" + sanitiseFileName (asset.name));
 
             auto error = downloadAsset (asset, file, [cancel, progress] (double p) { progress->store (p); return ! cancel->load(); });
             InstallResult result;
 
-            if (error.isEmpty())
+            const bool isInstaller = canRunInstaller (asset.name, os);
+            bool wizard = false;
+
+            if (error.isEmpty() && isInstaller)
+            {
+                error = runInstaller (file, wizard);
+                result.installed.add (asset.name);
+            }
+            else if (error.isEmpty())
             {
                 result = installArchive (file, extensions, [os] (const juce::String& ext) { return userFolderFor (ext, os); }, ladspa);
                 error = result.error;
@@ -943,7 +960,7 @@ private:
 
             file.deleteFile();
 
-            juce::MessageManager::callAsync ([safe, error, result, name]
+            juce::MessageManager::callAsync ([safe, error, result, name, isInstaller, wizard]
             {
                 if (safe == nullptr)
                     return;
@@ -959,7 +976,9 @@ private:
                     return;
                 }
 
-                safe->setStatus ("Installed " + name + " (" + juce::String (result.installed.size()) + " files). Scanning...");
+                safe->setStatus (isInstaller ? (wizard ? "The installer for " + name + " has finished or was left open. Scanning..."
+                                                       : "Installed " + name + ". Scanning...")
+                                             : "Installed " + name + " (" + juce::String (result.installed.size()) + " files). Scanning...");
                 safe->proc.startScan();
             });
         });

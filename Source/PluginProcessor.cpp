@@ -332,6 +332,18 @@ void UltrapatcherProcessor::removeScanFolder (int index)
     sendChangeMessage();
 }
 
+void UltrapatcherProcessor::setCheckUpdates (bool shouldCheck)
+{
+    settings.checkUpdates = shouldCheck;
+    saveSettings();
+}
+
+void UltrapatcherProcessor::setSkippedVersion (const juce::String& tag)
+{
+    settings.skippedVersion = tag;
+    saveSettings();
+}
+
 void UltrapatcherProcessor::setWindowAlwaysOnTop (bool shouldBeOnTop)
 {
     if (settings.windowAlwaysOnTop == shouldBeOnTop)

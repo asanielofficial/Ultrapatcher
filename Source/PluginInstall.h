@@ -41,7 +41,8 @@ namespace library
     {
         Asset asset;
         int score = 0;
-        bool installable = false;     // an archive we can unpack (zip or tar.gz)
+        bool installable = false;     // an archive we can unpack, or an installer we can run here
+        bool isInstaller = false;     // an installer program (.exe, .msi, .pkg, .dmg) rather than an archive
         juce::String note;            // why not, or what it is
     };
 
@@ -65,6 +66,29 @@ namespace library
     InstallResult installArchive (const juce::File& archive, const juce::StringArray& wantedExtensions,
                                   const std::function<juce::File (const juce::String&)>& folderFor,
                                   bool includeLadspa);
+
+    //==========================================================================
+    // Installer programs
+    enum class InstallerKind { none, innoSetup, nsis, msi, exe, pkg, dmg };
+
+    // By file extension; a .exe is opened to see which setup builder made it.
+    InstallerKind installerKindFor (const juce::File&);
+
+    // Arguments that make a Windows installer run without its wizard; empty if unknown.
+    juce::String silentArguments (InstallerKind);
+
+    // Which installers can be run on this system at all.
+    bool canRunInstaller (const juce::String& fileName, const juce::String& os);
+
+    // Run an installer and wait for it. Windows: setup programs run silently when their kind is
+    // known, otherwise with their own wizard. macOS: .pkg through the system installer (asks for
+    // your password); .dmg is mounted and the .pkg inside installed, or the disk is opened.
+    // `usedWizard` says the installer showed its own screens. Blocking; background thread.
+    // Returns an error, or empty on success.
+    juce::String runInstaller (const juce::File& installer, bool& usedWizard);
+
+    // Safe to put in a command line or a path.
+    juce::String sanitiseFileName (const juce::String&);
 
     // https only, and only GitHub hosts.
     bool isAllowedDownloadUrl (const juce::String& url);

@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "PluginKinds.h"
 #include "PluginLibrary.h"
+#include "UpdateWindow.h"
 #include "PluginSearch.h"
 #include "PoolParameter.h"
 
@@ -847,7 +848,7 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
     for (auto* c : std::initializer_list<juce::Component*> { &patcherButton, &rackButton, &panelButton, &panelView, &scanButton, &addButton,
                                                               &removeButton, &openButton, &bypassButton, &pinButton,
                                                               &nodeButton, &undoButton, &redoButton, &historyButton, &presetPrev, &presetNameButton, &presetNext,
-                                                              &presetSave, &presetMenuButton, &libraryButton, &settingsButton, &searchBox, &filterButton, &listBox, &statusLabel,
+                                                              &presetSave, &presetMenuButton, &libraryButton, &settingsButton, &updateButton, &searchBox, &filterButton, &listBox, &statusLabel,
                                                               &canvas, &rackView, &surface, &modPanel, &paramBrowser,
                                                               &pluginsTab, &paramsTab, &surfaceTab, &modsTab,
                                                               &viewButton, &leftSplitter, &bottomSplitter })
@@ -912,6 +913,7 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
     pinButton.onClick      = [this] { proc.setWindowAlwaysOnTop (pinButton.getToggleState()); };
     settingsButton.onClick = [this] { openSettings(); };
     libraryButton.onClick  = [this] { openLibrary(); };
+    updateButton.onClick   = [this] { openUpdates(); };
     nodeButton.onClick     = [this] { showNewNodeMenu(); };
 
     presetPrev.onClick       = [this] { stepPreset (-1); };
@@ -962,6 +964,11 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
     showBottomTab (options.startOnModulators);
     refresh();
     sendLookAndFeelChange();   // lets every child pick up the theme's colours
+
+    {
+        juce::Component::SafePointer<UltrapatcherEditor> safe (this);
+        checkForUpdateAtStart (proc, [safe] { if (safe != nullptr) safe->openUpdates(); });
+    }
 }
 
 void UltrapatcherEditor::lookAndFeelChanged()
@@ -982,6 +989,7 @@ UltrapatcherEditor::~UltrapatcherEditor()
     pluginWindows.clear();   // hosted editors must die before anything else
     settingsWindow.reset();
     libraryWindow.reset();
+    updateWindow.reset();
 }
 
 //==============================================================================
@@ -1024,7 +1032,7 @@ void UltrapatcherEditor::resized()
                                       { &openButton, 56, 6, 2 }, { &bypassButton, 66, 6, 4 }, { &pinButton, 44, 6, 1 },
                                       { &nodeButton, 84, 14, 0 }, { &undoButton, 0, 2, 0 }, { &redoButton, 0, 2, 0 },
                                       { &historyButton, 0, 0, 0 } };
-    const std::vector<Slot> barRight { { &libraryButton, 70, 4, 1 }, { &settingsButton, 74, 4, 0 }, { &viewButton, 50, 0, 0 } };
+    const std::vector<Slot> barRight { { &libraryButton, 70, 4, 1 }, { &settingsButton, 74, 4, 0 }, { &updateButton, 0, 4, 0 }, { &viewButton, 50, 0, 0 } };
 
     updateButtonStyles (options.buttonStyle);
 
@@ -1063,7 +1071,7 @@ void UltrapatcherEditor::resized()
 
     for (const auto& slot : barRight)
     {
-        slot.button->setBounds (bar.removeFromRight (slot.button->widthFor (slot.textWidth)));
+        slot.button->setBounds (bar.removeFromRight (slot.textWidth == 0 ? 30 : slot.button->widthFor (slot.textWidth)));
         bar.removeFromRight (slot.gapAfter);
     }
 
@@ -1671,6 +1679,26 @@ void UltrapatcherEditor::openLibrary()
     });
 }
 
+void UltrapatcherEditor::openUpdates()
+{
+    if (updateWindow != nullptr)
+    {
+        updateWindow->toFront (true);
+        return;
+    }
+
+    juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
+
+    updateWindow = openUpdateWindow (proc, [safeThis]
+    {
+        juce::MessageManager::callAsync ([safeThis]
+        {
+            if (safeThis != nullptr)
+                safeThis->updateWindow.reset();
+        });
+    });
+}
+
 void UltrapatcherEditor::openNodeWindow (NodeUid uid)
 {
     if (auto it = pluginWindows.find (uid); it != pluginWindows.end())
@@ -1892,6 +1920,8 @@ void UltrapatcherEditor::updateButtonStyles (int style)
     for (auto* b : { &patcherButton, &rackButton, &panelButton, &scanButton, &addButton, &removeButton, &openButton,
                      &bypassButton, &pinButton, &nodeButton, &presetSave, &libraryButton, &settingsButton, &viewButton })
         b->setStyle (style);
+
+    updateButton.setStyle (ToolButton::iconOnly);
 
     for (auto* b : { &undoButton, &redoButton, &historyButton, &presetPrev, &presetNext, &presetMenuButton })
         b->setStyle (ToolButton::iconOnly);

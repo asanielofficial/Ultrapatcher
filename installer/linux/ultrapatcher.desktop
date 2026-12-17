@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ultrapatcher
+Comment=Plugin patcher and host
+Exec=ultrapatcher
+Icon=ultrapatcher
+Categories=AudioVideo;Audio;Midi;
+Terminal=false
