@@ -43,7 +43,8 @@
 #include <ladspa.h>
 
 #if JUCE_WINDOWS
- #include <windows.h>   // SetDllDirectoryW
+ // Declared here because <windows.h> defines `interface`, which this file uses as a name.
+ extern "C" __declspec (dllimport) int __stdcall SetDllDirectoryW (const wchar_t*);
 #endif
 
 using namespace juce;
