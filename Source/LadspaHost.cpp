@@ -42,6 +42,10 @@
 #include <juce_audio_processors_headless/utilities/juce_CommonProcessorUtilities.h>
 #include <ladspa.h>
 
+#if JUCE_WINDOWS
+ #include <windows.h>   // SetDllDirectoryW
+#endif
+
 using namespace juce;
 
 namespace
@@ -139,7 +143,14 @@ private:
 
     bool open()
     {
+       #if JUCE_WINDOWS
+        // Libraries a plugin needs often sit beside it; Windows does not look there by default.
+        SetDllDirectoryW (file.getParentDirectory().getFullPathName().toWideCharPointer());
         module.open (file.getFullPathName());
+        SetDllDirectoryW (nullptr);
+       #else
+        module.open (file.getFullPathName());
+       #endif
         moduleMain = (LADSPA_Descriptor_Function) module.getFunction ("ladspa_descriptor");
 
         return (moduleMain != nullptr);

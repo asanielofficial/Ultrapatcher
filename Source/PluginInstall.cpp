@@ -1,6 +1,7 @@
 #include "PluginInstall.h"
 
 #include <juce_cryptography/juce_cryptography.h>
+#include <cstring>
 
 #if JUCE_WINDOWS
  #include <windows.h>
@@ -424,12 +425,46 @@ namespace
             {
                 collect (f, extensions, ladspa, found);
             }
-            else if (ladspa && (ext == ".so" || ext == ".dll" || ext == ".dylib")
-                     && f.getParentDirectory().getFileName().containsIgnoreCase ("ladspa"))
+            else if (ladspa && (ext == ".so" || ext == ".dll" || ext == ".dylib") && looksLikeLadspaPlugin (f))
             {
                 found.add (f);
             }
         }
+    }
+}
+
+bool looksLikeLadspaPlugin (const juce::File& file)
+{
+    // A LADSPA plugin is a shared library that exports "ladspa_descriptor". Look for that name in
+    // the file instead of loading it, so nothing from an unknown archive is run while installing.
+    if (! file.existsAsFile() || file.getSize() > 128ll * 1024 * 1024)
+        return false;
+
+    juce::FileInputStream in (file);
+
+    if (! in.openedOk())
+        return false;
+
+    static const char needle[] = "ladspa_descriptor";
+    constexpr int needleLength = (int) sizeof (needle) - 1;
+    juce::HeapBlock<char> buffer (1 << 20);
+    int carry = 0;
+
+    for (;;)
+    {
+        const auto got = in.read (buffer.get() + carry, (1 << 20) - carry);
+
+        if (got <= 0)
+            return false;
+
+        const int total = carry + got;
+
+        for (int i = 0; i + needleLength <= total; ++i)
+            if (buffer[i] == 'l' && std::memcmp (buffer.get() + i, needle, (size_t) needleLength) == 0)
+                return true;
+
+        carry = juce::jmin (needleLength - 1, total);
+        std::memmove (buffer.get(), buffer.get() + total - carry, (size_t) carry);
     }
 }
 
@@ -460,6 +495,21 @@ InstallResult installArchive (const juce::File& archive, const juce::StringArray
 
     juce::Array<juce::File> found;
     collect (temp, wantedExtensions, includeLadspa, found);
+
+    // Windows plugins usually need the DLLs that sit beside them (runtime and helper libraries),
+    // so those go to the same folder.
+    if (includeLadspa)
+    {
+        juce::Array<juce::File> companions;
+
+        for (const auto& item : found)
+            if (item.hasFileExtension ("dll"))
+                for (const auto& sibling : item.getParentDirectory().findChildFiles (juce::File::findFiles, false, "*.dll"))
+                    if (! found.contains (sibling) && ! companions.contains (sibling))
+                        companions.add (sibling);
+
+        found.addArray (companions);
+    }
 
     for (const auto& item : found)
     {

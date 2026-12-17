@@ -87,6 +87,9 @@ namespace library
     // Returns an error, or empty on success.
     juce::String runInstaller (const juce::File& installer, bool& usedWizard);
 
+    // True for a shared library (.so, .dll, .dylib) that exports "ladspa_descriptor".
+    bool looksLikeLadspaPlugin (const juce::File&);
+
     // Safe to put in a command line or a path.
     juce::String sanitiseFileName (const juce::String&);
 

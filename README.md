@@ -191,7 +191,9 @@ source and open-source-only (Browse). The search box looks at all of those.
 for `https://github.com` downloads, shows the exact URL and folders first,
 checks GitHub's SHA-256 when it provides one, refuses archives with unsafe
 paths, and copies just the plugins this app can host into your user plugin
-folders (no admin rights), then scans.
+folders (no admin rights), then scans. LADSPA plugins are recognised by the
+`ladspa_descriptor` export inside the library, wherever it sits in the archive, and
+the DLLs next to a Windows plugin are installed and found with it.
 
 **Plugins that come as installers.** On Windows `.exe` and `.msi`, and on macOS
 `.pkg` and `.dmg`, can be installed with one click after a confirmation that
