@@ -204,8 +204,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          # Each system builds only its own installers; upload whichever exist here.
           shopt -s nullglob
-          gh release upload "$GITHUB_REF_NAME" Ultrapatcher-Windows-Setup.exe Ultrapatcher-macOS.pkg Ultrapatcher-Linux.deb Ultrapatcher-Linux-x86_64.AppImage --clobber
+          files=(Ultrapatcher-Windows-Setup.exe Ultrapatcher-macOS.pkg Ultrapatcher-Linux.deb Ultrapatcher-Linux-x86_64.AppImage)
+          existing=()
+          for f in "${files[@]}"; do [ -f "$f" ] && existing+=("$f"); done
+          echo "Uploading: ${existing[*]}"
+          gh release upload "$GITHUB_REF_NAME" "${existing[@]}" --clobber
 
       # Handy for trying a branch, but optional: a full storage quota should
       # not mark a good build as failed.
