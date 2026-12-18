@@ -27,6 +27,7 @@ public:
     std::function<void()> onEditingChanged;
 
     PanelContent& getContent() { return *content; }
+    void releasePluginGuis (unsigned int uid);   // 0: all. Gives hosted editors back before a window or a node needs them
     void applyOptions();                  // snap and grid, after Settings changes them
 
     void paint (juce::Graphics&) override;

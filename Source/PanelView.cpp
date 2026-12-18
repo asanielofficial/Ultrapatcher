@@ -215,6 +215,74 @@ private:
 };
 
 //==============================================================================
+// A hosted plugin's own editor, scaled to fit the control and clipped to it.
+// A plugin has one editor at a time: this one takes it whenever nothing else
+// (a floating window) has it, and gives it back when asked.
+class PluginGuiHolder : public juce::Component
+{
+public:
+    PluginGuiHolder (UltrapatcherProcessor& p, NodeUid n) : proc (p), uid (n) {}
+    ~PluginGuiHolder() override { release(); }
+
+    bool isAttached() const { return editor != nullptr; }
+
+    // Called from the control's timer. Shows the editor only while it can be seen.
+    void sync (bool wanted)
+    {
+        auto* node = uid != 0 ? proc.getNodeProcessor (uid) : nullptr;
+
+        if (! wanted || node == nullptr)
+        {
+            release();
+            return;
+        }
+
+        if (editor == nullptr && node->getActiveEditor() == nullptr)
+        {
+            editor.reset (node->hasEditor() ? node->createEditorAndMakeActive()
+                                            : new juce::GenericAudioProcessorEditor (*node));
+
+            if (editor != nullptr)
+            {
+                nativeW = juce::jmax (1, editor->getWidth());
+                nativeH = juce::jmax (1, editor->getHeight());
+                addAndMakeVisible (*editor);
+                fit();
+            }
+        }
+    }
+
+    void release()
+    {
+        editor.reset();
+    }
+
+    void resized() override { fit(); }
+
+private:
+    void fit()
+    {
+        if (editor == nullptr || getWidth() <= 0 || getHeight() <= 0)
+            return;
+
+        // never larger than the plugin draws itself: a bigger box just has margin
+        const float scale = juce::jlimit (0.1f, 4.0f, juce::jmin ((float) getWidth() / (float) nativeW,
+                                                                   (float) getHeight() / (float) nativeH));
+        editor->setScaleFactor (scale);
+
+        // whatever it ended up as, centre it; what still does not fit is clipped
+        const auto b = editor->getBoundsInParent();
+        editor->setTopLeftPosition (editor->getX() + (getWidth() - b.getWidth()) / 2 - b.getX(),
+                                    editor->getY() + (getHeight() - b.getHeight()) / 2 - b.getY());
+    }
+
+    UltrapatcherProcessor& proc;
+    NodeUid uid;
+    std::unique_ptr<juce::AudioProcessorEditor> editor;
+    int nativeW = 1, nativeH = 1;
+};
+
+//==============================================================================
 // One panel control. In play mode it hosts a real JUCE control bound to its
 // knob; in edit mode it is only drawn, and the PanelContent handles the mouse.
 class WidgetView : public juce::Component
@@ -256,6 +324,15 @@ public:
         if (levelMeter != nullptr)
             levelMeter->tick();
 
+        if (gui != nullptr)
+        {
+            const bool had = gui->isAttached();
+            gui->sync (! editing && isShowing());
+
+            if (had != gui->isAttached())
+                repaint();
+        }
+
         if (widget.type == WidgetType::keyboard && proc.getKeyboardUid (widget.keyLink) != keyUid)
         {
             rebuildChildren();   // its keyboard node was added, removed or replaced
@@ -278,6 +355,13 @@ public:
     }
 
     const PanelWidget& getWidget() const { return widget; }
+
+    // Gives a plugin's editor back (to its own window, or before it is deleted). 0 means every one.
+    void releaseGui (NodeUid uid)
+    {
+        if (gui != nullptr && (uid == 0 || (NodeUid) widget.guiNode == uid))
+            gui->release();
+    }
 
     juce::Colour colour() const
     {
@@ -423,6 +507,24 @@ public:
                 break;
             }
 
+            case WidgetType::pluginGui:
+            {
+                if (gui == nullptr || ! gui->isAttached())
+                {
+                    theme::field (g, getLocalBounds());
+                    g.setColour (p.text.interpolatedWith (p.window, 0.35f));
+                    g.setFont (fontOf (juce::jmax (11.0f, textSize (13.0f))));
+                    const auto name = widget.guiNode != 0 ? proc.getNodeName ((NodeUid) widget.guiNode) : juce::String();
+                    g.drawFittedText (widget.guiNode == 0 ? juce::String ("Choose a plugin in the inspector")
+                                      : name.isEmpty() ? juce::String ("Plugin not found")
+                                      : editing ? name + " (its window shows when you leave Edit)"
+                                                : name + " (open in its own window)",
+                                      getLocalBounds().reduced (8), juce::Justification::centred, 4);
+                }
+
+                break;
+            }
+
             case WidgetType::knob:
             case WidgetType::sliderV:
             case WidgetType::sliderH:
@@ -491,6 +593,10 @@ public:
                 if (levelMeter != nullptr) levelMeter->setBounds (area);
                 break;
 
+            case WidgetType::pluginGui:
+                if (gui != nullptr) gui->setBounds (area);
+                break;
+
             case WidgetType::keyboard:
                 if (latchBar != nullptr) latchBar->setBounds (area.removeFromTop (LatchBar::kHeight));
                 if (keys != nullptr) keys->setBounds (area);
@@ -515,6 +621,7 @@ private:
         button.reset();
         combo.reset();
         xy.reset();
+        gui.reset();    // gives the plugin's editor back
         keys.reset();   // lets go of any held notes
         latchBar.reset();
         captionView.reset();
@@ -737,6 +844,11 @@ private:
                 addAndMakeVisible (*keys);
                 break;
 
+            case WidgetType::pluginGui:
+                gui = std::make_unique<PluginGuiHolder> (proc, (NodeUid) widget.guiNode);
+                addAndMakeVisible (*gui);
+                break;
+
             case WidgetType::visualizer:
                 if (visualizer == nullptr)
                 {
@@ -787,6 +899,7 @@ private:
     std::unique_ptr<CaptionView> captionView;
     std::unique_ptr<Visualizer> visualizer;
     std::unique_ptr<LevelMeter> levelMeter;
+    std::unique_ptr<PluginGuiHolder> gui;
     juce::Image picture;
     std::unique_ptr<juce::SliderParameterAttachment> sliderAttachment;
     std::unique_ptr<juce::ButtonParameterAttachment> buttonAttachment;
@@ -932,6 +1045,12 @@ public:
 
         applyEffective();
         repaint();
+    }
+
+    void releaseGuis (NodeUid uid)
+    {
+        for (auto& v : views)
+            v->releaseGui (uid);
     }
 
     int getDesignWidth() const  { return designW; }
@@ -1854,6 +1973,13 @@ public:
         for (int n = 0; n <= 8; ++n)
             lowBox.addItem (juce::MidiMessage::getMidiNoteName (n * 12, true, true, 3), n + 1);   // as printed on the keys
 
+        guiBox_.onChange = [this]
+        {
+            const int id = guiBox_.getSelectedId();
+            const int node = id >= 10 && id - 10 < (int) guiNodes.size() ? (int) guiNodes[(size_t) id - 10] : 0;
+            change ("guiNode", [node] (PanelWidget& w) { w.guiNode = node; });
+        };
+
         linkBox.onChange = [this]
         {
             const int id = linkBox.getSelectedId();
@@ -2021,7 +2147,26 @@ public:
         const bool viz = single && type == WidgetType::visualizer;
         const bool piano = single && type == WidgetType::keyboard;
         const bool meter = single && type == WidgetType::levelMeter;
-        captionRow.setVisible (single && ! picture && ! viz && ! piano && ! meter);
+        const bool guiBox = single && type == WidgetType::pluginGui;
+
+        guiNodes.clear();
+        guiBox_.clear (juce::dontSendNotification);
+        guiBox_.addItem ("(none)", 1);
+
+        for (const auto& n : proc.getPatchNodes())
+            if (! n.isIO && n.subtitle != "Chain mixer" && n.subtitle != "Rack master")
+            {
+                guiNodes.push_back (n.uid);
+                guiBox_.addItem (n.name, 10 + (int) guiNodes.size() - 1);
+            }
+
+        {
+            const auto at = std::find (guiNodes.begin(), guiNodes.end(), (NodeUid) current.guiNode);
+            guiBox_.setSelectedId (at != guiNodes.end() ? 10 + (int) (at - guiNodes.begin()) : 1, juce::dontSendNotification);
+        }
+
+        guiRow.setVisible (guiBox);
+        captionRow.setVisible (single && ! picture && ! viz && ! piano && ! meter && ! guiBox);
         octavesRow.setVisible (piano);
         linkRow.setVisible (piano);
         keyBarRow.setVisible (piano);
@@ -2042,9 +2187,9 @@ public:
         styleRow.setVisible (! styles.isEmpty());
         itemsRow.setVisible (single && type == WidgetType::dropdown);
         pictureRow.setVisible (picture);
-        colourRow.setVisible (! panelMode && ! picture);
-        textColourRow.setVisible (! panelMode && ! picture && ! viz && ! piano && ! meter);
-        textSizeRow.setVisible (! panelMode && ! picture && ! viz && ! piano && ! meter);
+        colourRow.setVisible (! panelMode && ! picture && ! guiBox);
+        textColourRow.setVisible (! panelMode && ! picture && ! viz && ! piano && ! meter && ! guiBox);
+        textSizeRow.setVisible (! panelMode && ! picture && ! viz && ! piano && ! meter && ! guiBox);
         valueRow.setVisible (single && (type == WidgetType::knob || type == WidgetType::sliderV || type == WidgetType::sliderH));
         positionRow.setVisible (single);
         sizeRow.setVisible (single || panelMode);
@@ -2140,7 +2285,7 @@ private:
     std::vector<Row*> rows()
     {
         return { &captionRow, &labelRow, &iconRow, &sourceRow, &source2Row, &styleRow, &modeRow, &holdRow, &audioRow, &speedRow,
-                 &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
+                 &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &guiRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
                  &valueRow, &linksRow, &positionRow, &sizeRow, &hideLabelsRow, &backgroundRow, &backgroundPictureRow,
                  &backgroundFitRow };
     }
@@ -2317,7 +2462,8 @@ private:
     juce::ComboBox audioBox, speedBox, smoothingBox, rangeBox, octavesBox, lowBox, linkBox, modeBox;
     juce::ToggleButton holdToggle { "Peak hold and clip mark" };
     juce::ToggleButton keyBarToggle { "Show Hold buttons" };
-    std::vector<NodeUid> keyNodes;
+    std::vector<NodeUid> keyNodes, guiNodes;
+    juce::ComboBox guiBox_;
     juce::TextButton pictureButton { "Choose picture..." }, backgroundChoose { "Choose..." }, backgroundClear { "Remove" };
     juce::TextButton duplicateButton { "Duplicate" }, deleteButton { "Delete" },
                      frontButton { "To front" }, backButton { "To back" };
@@ -2339,6 +2485,7 @@ private:
         smoothingRow { "Smoothing", { &smoothingBox } }, rangeRow { "Level range", { &rangeBox } },
         octavesRow { "Octaves", { &octavesBox } }, lowRow { "Lowest key", { &lowBox } },
         linkRow { "Plays through", { &linkBox } }, keyBarRow { "Hold", { &keyBarToggle } },
+        guiRow { "Plugin", { &guiBox_ } },
         hideLabelsRow { "Labels", { &hideLabelsToggle } };
 };
 
@@ -2462,6 +2609,11 @@ void PanelView::setEditing (bool shouldEdit)
 
     if (onEditingChanged)
         onEditingChanged();
+}
+
+void PanelView::releasePluginGuis (unsigned int uid)
+{
+    content->releaseGuis ((NodeUid) uid);
 }
 
 void PanelView::updateUndoButtons()

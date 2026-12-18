@@ -73,7 +73,7 @@ text. Presets carry their own copy of imported icons.
 Open **Panel** and press **Edit**.
 
 - **Add control** places a knob, slider, button, switch, dropdown, XY pad,
-  meter, value readout, visualizer, keyboard, label, box or picture. Dropping a parameter from the
+  meter, value readout, visualizer, keyboard, plugin GUI, label, box or picture. Dropping a parameter from the
   Parameters list makes a knob already mapped to it.
 - The inspector on the right sets source, style, colours, text size and whether
   the number is shown. With nothing selected it sets the panel's size and
@@ -90,6 +90,10 @@ Open **Panel** and press **Edit**.
   Peak mode has a hold line and a clip mark. On the panel, click the mode name to
   step through the modes, and click the meter to clear holds (or restart the
   integrated reading).
+- A **Plugin GUI** shows a hosted plugin's own window inside the panel. Pick the plugin in
+  the inspector; resize the box and the window scales to fit, centred, and is clipped if the
+  plugin will not scale. While you edit it is a placeholder. A plugin has one window, so
+  opening it from the Patcher or Rack takes it off the panel until that window is closed.
 - A **Keyboard** can span one to seven octaves from the key you choose.
 - **Arrange** aligns, spaces and resizes a selection. **Snap** and **Grid**
   control the editing grid.

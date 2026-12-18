@@ -986,6 +986,7 @@ UltrapatcherEditor::~UltrapatcherEditor()
     proc.knownPlugins.removeChangeListener (this);
     sharedTheme->optionsChanged.removeChangeListener (this);
     overlay.reset();
+    panelView.releasePluginGuis (0);
     pluginWindows.clear();   // hosted editors must die before anything else
     settingsWindow.reset();
     libraryWindow.reset();
@@ -1266,6 +1267,7 @@ void UltrapatcherEditor::changeListenerCallback (juce::ChangeBroadcaster* source
     {
         const auto uid = proc.getChangingUid();
 
+        panelView.releasePluginGuis ((unsigned int) uid);
         rackView.releaseRows();   // rows hold parameter attachments into nodes about to be destroyed
 
         if (uid == 0)
@@ -1711,6 +1713,8 @@ void UltrapatcherEditor::openNodeWindow (NodeUid uid)
 
     if (hostedProcessor == nullptr)
         return;
+
+    panelView.releasePluginGuis ((unsigned int) uid);   // a plugin has one editor: the panel gets it back when this window closes
 
     // A plugin without a window of its own (LADSPA, MIDI tools) gets its parameters as sliders.
     auto* hostedEditor = hostedProcessor->hasEditor() ? hostedProcessor->createEditorAndMakeActive()

@@ -7,11 +7,11 @@
 // instance's sources. The patch lives on its own screen; the panel is what you
 // play. It is part of the preset.
 // New types go at the end: presets store the name, menus list them in this order.
-enum class WidgetType { knob, sliderV, sliderH, button, xy, label, box, meter, toggle, dropdown, readout, image, visualizer, keyboard, levelMeter };
+enum class WidgetType { knob, sliderV, sliderH, button, xy, label, box, meter, toggle, dropdown, readout, image, visualizer, keyboard, levelMeter, pluginGui };
 
 inline constexpr WidgetType kWidgetTypes[] = { WidgetType::knob, WidgetType::sliderV, WidgetType::sliderH, WidgetType::button,
                                                WidgetType::toggle, WidgetType::dropdown, WidgetType::xy, WidgetType::meter,
-                                               WidgetType::readout, WidgetType::visualizer, WidgetType::levelMeter, WidgetType::keyboard, WidgetType::label, WidgetType::box,
+                                               WidgetType::readout, WidgetType::visualizer, WidgetType::levelMeter, WidgetType::keyboard, WidgetType::pluginGui, WidgetType::label, WidgetType::box,
                                                WidgetType::image };
 
 struct PanelWidget
@@ -52,6 +52,9 @@ struct PanelWidget
     int meterMode = 0;       // peak, RMS, momentary, short-term or integrated loudness
     bool meterHold = true;   // peak hold line and clip mark
 
+    // plugin GUI
+    int guiNode = 0;         // the node whose editor is shown (0: none chosen)
+
     bool operator== (const PanelWidget& o) const { return bounds == o.bounds && sameContent (o) && id == o.id; }
     bool operator!= (const PanelWidget& o) const { return ! operator== (o); }
 
@@ -63,7 +66,8 @@ struct PanelWidget
             && items == o.items && image == o.image && showLabel == o.showLabel && steps == o.steps
             && stepNames == o.stepNames && icon == o.icon && vizInput == o.vizInput && vizSpeed == o.vizSpeed
             && vizSmoothing == o.vizSmoothing && vizRange == o.vizRange && keyLow == o.keyLow && keyOctaves == o.keyOctaves
-            && keyLink == o.keyLink && keyBar == o.keyBar && meterMode == o.meterMode && meterHold == o.meterHold;
+            && keyLink == o.keyLink && keyBar == o.keyBar && meterMode == o.meterMode && meterHold == o.meterHold
+            && guiNode == o.guiNode;
     }
 };
 
@@ -135,7 +139,8 @@ inline juce::StringArray widgetStyleNames (WidgetType t)
         case WidgetType::meter:
         case WidgetType::toggle:
         case WidgetType::dropdown:
-        case WidgetType::keyboard: break;
+        case WidgetType::keyboard:
+        case WidgetType::pluginGui: break;
     }
 
     return {};
@@ -159,6 +164,7 @@ inline const char* widgetTypeName (WidgetType t)
         case WidgetType::image:    return "image";
         case WidgetType::visualizer: return "visualizer";
         case WidgetType::levelMeter: return "levelMeter";
+        case WidgetType::pluginGui: return "pluginGui";
         case WidgetType::keyboard: return "keyboard";
     }
 
@@ -192,6 +198,7 @@ inline juce::String widgetTypeLabel (WidgetType t)
         case WidgetType::image:    return "Picture";
         case WidgetType::visualizer: return "Visualizer";
         case WidgetType::levelMeter: return "Level meter";
+        case WidgetType::pluginGui: return "Plugin GUI";
         case WidgetType::keyboard: return "Keyboard";
     }
 
@@ -216,6 +223,7 @@ inline juce::Point<int> defaultWidgetSize (WidgetType t)
         case WidgetType::image:    return { 200, 140 };
         case WidgetType::visualizer: return { 280, 140 };
         case WidgetType::levelMeter: return { 110, 200 };
+        case WidgetType::pluginGui: return { 400, 300 };
         case WidgetType::keyboard: return { 360, 112 };
     }
 
@@ -225,7 +233,7 @@ inline juce::Point<int> defaultWidgetSize (WidgetType t)
 inline bool widgetHasSource (WidgetType t)
 {
     return t != WidgetType::label && t != WidgetType::box && t != WidgetType::image && t != WidgetType::visualizer
-        && t != WidgetType::keyboard && t != WidgetType::levelMeter;
+        && t != WidgetType::keyboard && t != WidgetType::levelMeter && t != WidgetType::pluginGui;
 }
 
 // Meters and readouts only watch a source, so they can also follow a modulator.
@@ -241,12 +249,12 @@ inline bool widgetCanStep (WidgetType t)
 inline bool widgetHasCaption (WidgetType t)
 {
     return t != WidgetType::label && t != WidgetType::image && t != WidgetType::visualizer && t != WidgetType::keyboard
-        && t != WidgetType::levelMeter;
+        && t != WidgetType::levelMeter && t != WidgetType::pluginGui;
 }
 
 inline bool widgetCanHaveIcon (WidgetType t)
 {
-    return t != WidgetType::image && t != WidgetType::visualizer && t != WidgetType::keyboard && t != WidgetType::levelMeter;
+    return t != WidgetType::image && t != WidgetType::visualizer && t != WidgetType::keyboard && t != WidgetType::levelMeter && t != WidgetType::pluginGui;
 }
 
 inline juce::StringArray widgetChoices (const PanelWidget& w)
@@ -348,6 +356,9 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
             we->setAttribute ("vizRange", w.vizRange);
         }
 
+        if (w.type == WidgetType::pluginGui)
+            we->setAttribute ("guiNode", w.guiNode);
+
         if (w.type == WidgetType::keyboard)
         {
             we->setAttribute ("keyLow", w.keyLow);
@@ -422,6 +433,7 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.keyOctaves = juce::jlimit (1, 7, we->getIntAttribute ("keyOctaves", 2));
         w.keyLink = we->getIntAttribute ("keyLink", 0);
         w.keyBar = we->getBoolAttribute ("keyBar", true);
+        w.guiNode = we->getIntAttribute ("guiNode", 0);
         w.icon = IconSpec::fromXml (*we);
         panel.nextId = juce::jmax (panel.nextId, w.id + 1);
         panel.widgets.push_back (std::move (w));
