@@ -54,6 +54,7 @@ struct PanelWidget
 
     // plugin GUI
     int guiNode = 0;         // the node whose editor is shown (0: none chosen)
+    float guiAspect = 0.0f;  // width / height of that editor, measured from the plugin (0: not seen yet). Not part of equality
 
     bool operator== (const PanelWidget& o) const { return bounds == o.bounds && sameContent (o) && id == o.id; }
     bool operator!= (const PanelWidget& o) const { return ! operator== (o); }
@@ -358,6 +359,7 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
 
         if (w.type == WidgetType::pluginGui)
             we->setAttribute ("guiNode", w.guiNode);
+            we->setAttribute ("guiAspect", (double) w.guiAspect);
 
         if (w.type == WidgetType::keyboard)
         {
@@ -434,6 +436,7 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.keyLink = we->getIntAttribute ("keyLink", 0);
         w.keyBar = we->getBoolAttribute ("keyBar", true);
         w.guiNode = we->getIntAttribute ("guiNode", 0);
+        w.guiAspect = (float) we->getDoubleAttribute ("guiAspect", 0.0);
         w.icon = IconSpec::fromXml (*we);
         panel.nextId = juce::jmax (panel.nextId, w.id + 1);
         panel.widgets.push_back (std::move (w));

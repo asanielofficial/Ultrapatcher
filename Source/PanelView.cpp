@@ -226,6 +226,46 @@ public:
 
     bool isAttached() const { return editor != nullptr; }
 
+    // The shape of the plugin's own window (width / height), or 0 if it is not open here.
+    float getNativeAspect() const { return editor != nullptr ? (float) nativeW / (float) nativeH : 0.0f; }
+
+    // Opens the plugin's editor for a moment just to learn its shape. 0 if it cannot be asked
+    // (no editor of its own, or another window has it: the panel then learns it later).
+    static float probeAspect (UltrapatcherProcessor& proc, NodeUid uid)
+    {
+        auto* node = uid != 0 ? proc.getNodeProcessor (uid) : nullptr;
+
+        if (node == nullptr || ! node->hasEditor() || node->getActiveEditor() != nullptr)
+            return 0.0f;
+
+        std::unique_ptr<juce::AudioProcessorEditor> probe (node->createEditorAndMakeActive());
+        return probe != nullptr && probe->getHeight() > 0 ? (float) probe->getWidth() / (float) probe->getHeight() : 0.0f;
+    }
+
+    // The box that keeps the width and takes the plugin's shape, and still fits the panel.
+    static juce::Rectangle<int> fitBoxToAspect (juce::Rectangle<int> b, float aspect, int panelW, int panelH)
+    {
+        if (aspect <= 0.0f)
+            return b;
+
+        int w = juce::jmax (16, b.getWidth());
+        int h = juce::jmax (16, juce::roundToInt ((float) w / aspect));
+
+        if (b.getY() + h > panelH)
+        {
+            h = juce::jmax (16, panelH - b.getY());
+            w = juce::jmax (16, juce::roundToInt ((float) h * aspect));
+        }
+
+        if (b.getX() + w > panelW)
+        {
+            w = juce::jmax (16, panelW - b.getX());
+            h = juce::jmax (16, juce::roundToInt ((float) w / aspect));
+        }
+
+        return { b.getX(), b.getY(), w, h };
+    }
+
     // Called from the control's timer. Shows the editor only while it can be seen.
     void sync (bool wanted)
     {
@@ -331,6 +371,11 @@ public:
 
             if (had != gui->isAttached())
                 repaint();
+
+            const float seen = gui->getNativeAspect();
+
+            if (seen > 0.0f && std::abs (seen - widget.guiAspect) > 0.002f && onGuiAspect)
+                onGuiAspect (widget.id, seen);
         }
 
         if (widget.type == WidgetType::keyboard && proc.getKeyboardUid (widget.keyLink) != keyUid)
@@ -355,6 +400,10 @@ public:
     }
 
     const PanelWidget& getWidget() const { return widget; }
+
+    std::function<void (int, float)> onGuiAspect;   // the plugin's window turned out to have this shape
+
+    void setGuiAspect (float a) { widget.guiAspect = a; }
 
     // Gives a plugin's editor back (to its own window, or before it is deleted). 0 means every one.
     void releaseGui (NodeUid uid)
@@ -1006,6 +1055,7 @@ public:
             else
             {
                 auto v = std::make_unique<WidgetView> (proc, w);
+                v->onGuiAspect = [this] (int id, float a) { applyGuiAspect (id, a); };
                 v->setEditing (editing);
                 addAndMakeVisible (*v);
                 ordered.push_back (std::move (v));
@@ -1045,6 +1095,29 @@ public:
 
         applyEffective();
         repaint();
+    }
+
+    // A plugin window's shape was measured: remember it, and let the box take that shape.
+    void applyGuiAspect (int id, float aspect)
+    {
+        for (auto& w : layout.widgets)
+        {
+            if (w.id != id)
+                continue;
+
+            w.guiAspect = aspect;
+            w.bounds = PluginGuiHolder::fitBoxToAspect (w.bounds, aspect, designW, designH);
+            proc.setWidgetGuiAspect (id, aspect, w.bounds);
+
+            if (auto* v = findView (id))
+            {
+                v->setGuiAspect (aspect);
+                applyBounds (id, w.bounds);
+            }
+
+            changed();   // the inspector shows the new size
+            return;
+        }
     }
 
     void releaseGuis (NodeUid uid)
@@ -1614,7 +1687,22 @@ public:
                 h = juce::jmax (16, (h + grid / 2) / grid * grid);
             }
 
-            applyBounds (active, { b.getX(), b.getY(), juce::jmin (w, designW - b.getX()), juce::jmin (h, designH - b.getY()) });
+            auto box = juce::Rectangle<int> (b.getX(), b.getY(), juce::jmin (w, designW - b.getX()), juce::jmin (h, designH - b.getY()));
+
+            // a plugin window keeps its own shape: follow whichever way you pulled further
+            if (auto* v = findView (active); v != nullptr && v->getWidget().type == WidgetType::pluginGui && v->getWidget().guiAspect > 0.0f)
+            {
+                const float a = v->getWidget().guiAspect;
+                const float pull = juce::jmax ((float) box.getWidth() / (float) b.getWidth(), (float) box.getHeight() / (float) b.getHeight());
+                int fw = juce::jmax (16, juce::roundToInt ((float) b.getWidth() * pull));
+
+                if (snap)
+                    fw = juce::jmax (16, (fw + grid / 2) / grid * grid);
+
+                box = PluginGuiHolder::fitBoxToAspect ({ b.getX(), b.getY(), fw, b.getHeight() }, a, designW, designH);
+            }
+
+            applyBounds (active, box);
             return;
         }
 
@@ -1977,7 +2065,12 @@ public:
         {
             const int id = guiBox_.getSelectedId();
             const int node = id >= 10 && id - 10 < (int) guiNodes.size() ? (int) guiNodes[(size_t) id - 10] : 0;
-            change ("guiNode", [node] (PanelWidget& w) { w.guiNode = node; });
+            change ("guiNode", [node] (PanelWidget& w) { w.guiNode = node; w.guiAspect = 0.0f; });
+
+            // learn the new plugin's window shape now, so the box can follow it while you design
+            if (node != 0 && current.id != 0)
+                if (const float a = PluginGuiHolder::probeAspect (proc, (NodeUid) node); a > 0.0f)
+                    content.applyGuiAspect (current.id, a);
         };
 
         linkBox.onChange = [this]

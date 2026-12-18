@@ -92,7 +92,9 @@ Open **Panel** and press **Edit**.
   integrated reading).
 - A **Plugin GUI** shows a hosted plugin's own window inside the panel. Pick the plugin in
   the inspector; resize the box and the window scales to fit, centred, and is clipped if the
-  plugin will not scale. While you edit it is a placeholder. A plugin has one window, so
+  plugin will not scale. The box learns the plugin window's shape when you pick it (or the
+  first time it opens) and keeps that shape while you resize, so there are no empty margins.
+  While you edit it is a placeholder. A plugin has one window, so
   opening it from the Patcher or Rack takes it off the panel until that window is closed.
 - A **Keyboard** can span one to seven octaves from the key you choose.
 - **Arrange** aligns, spaces and resizes a selection. **Snap** and **Grid**

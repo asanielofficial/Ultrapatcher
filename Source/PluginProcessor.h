@@ -205,6 +205,7 @@ public:
     int addWidget (PanelWidget);                       // returns the new id; the id field is ignored
     void updateWidget (const PanelWidget&);            // by id
     void setWidgetBounds (int id, juce::Rectangle<int>);   // quiet: no broadcast, for dragging
+    void setWidgetGuiAspect (int id, float aspect, juce::Rectangle<int>);   // quiet: a measured plugin window shape and the box that follows it
     void removeWidget (int id);
     int duplicateWidget (int id);                      // returns the copy's id, or 0
     void reorderWidget (int id, bool toFront);

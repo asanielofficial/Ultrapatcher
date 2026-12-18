@@ -54,6 +54,20 @@ void UltrapatcherProcessor::setWidgetBounds (int id, juce::Rectangle<int> bounds
     }
 }
 
+void UltrapatcherProcessor::setWidgetGuiAspect (int id, float aspect, juce::Rectangle<int> bounds)
+{
+    for (auto& w : panel.widgets)
+    {
+        if (w.id == id)
+        {
+            w.guiAspect = aspect;
+            w.bounds = clampToPanel (bounds, panel);
+            markDirty();
+            return;
+        }
+    }
+}
+
 void UltrapatcherProcessor::removeWidget (int id)
 {
     const auto before = panel.widgets.size();
