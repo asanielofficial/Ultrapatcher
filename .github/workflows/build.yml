@@ -56,8 +56,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Not ubuntu-latest: the Linux binary needs the C library of the system it
+          # was built on or newer, and the newest runner makes a release that will
+          # not start on Linux Mint 21/22 or Ubuntu 22.04/24.04 (it asked for glibc 2.43).
           - name: Linux
-            os: ubuntu-latest
+            os: ubuntu-22.04
             archive: tar
           - name: Windows
             os: windows-latest
