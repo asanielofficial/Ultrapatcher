@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Ultrapatcher VERSION 0.11.2)
+project(Ultrapatcher VERSION 0.12.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,7 @@ target_sources(Ultrapatcher PRIVATE
     Source/PluginInstall.cpp
     Source/PluginLibrary.cpp
     Source/Updater.cpp
+    Source/PanelLooks.cpp
     Source/UpdateWindow.cpp
     Source/PluginEditor.cpp)
 

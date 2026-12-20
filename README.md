@@ -96,6 +96,14 @@ Open **Panel** and press **Edit**.
   first time it opens) and keeps that shape while you resize, so there are no empty margins.
   While you edit it is a placeholder. A plugin has one window, so
   opening it from the Patcher or Rack takes it off the panel until that window is closed.
+- Every control resizes freely and its drawing scales to fit: knobs, switches,
+  thumbs, text and dropdowns all grow or shrink with the box. A selected control has eight
+  handles (corners and edge midpoints); hold Shift to keep its proportions. Text size,
+  when set, overrides the automatic size.
+- Most controls have many **Styles** (knobs, sliders, buttons, switches, dropdowns, meters,
+  readouts, XY pads, keyboards, boxes and labels). New styles are added after the older
+  ones, so existing presets look the same. Where they apply, the inspector also offers
+  **Ticks**, **Glow**, **Rounded** and **Line weight**.
 - A **Keyboard** can span one to seven octaves from the key you choose.
 - **Arrange** aligns, spaces and resizes a selection. **Snap** and **Grid**
   control the editing grid.

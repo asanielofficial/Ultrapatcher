@@ -4,6 +4,28 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <classic_look/classic_look.h>
 
+// Extra looks for panel controls (PanelLooks.cpp). Their options travel as
+// component properties: "ticks", "glow", "rounded", "thickness", "uiScale".
+namespace looks
+{
+    struct Opts
+    {
+        bool ticks = false, glow = false, rounded = false;
+        float thick = 1.0f;    // line thickness factor
+        float scale = 1.0f;    // how much bigger or smaller than the default size the control is drawn
+    };
+
+    Opts optsOf (const juce::Component&);
+
+    // `variant` 3 and up for knobs, 2 and up for sliders. area/rect are what the slider gives its look.
+    void drawKnob (juce::Graphics&, juce::Rectangle<float> area, float proportion, float startAngle, float endAngle,
+                   int variant, const Opts&, juce::Slider&);
+    void drawLinear (juce::Graphics&, juce::Rectangle<int> area, float pos, bool vertical, int variant, const Opts&, juce::Slider&);
+
+    // A soft halo, used by several looks.
+    void halo (juce::Graphics&, juce::Rectangle<float>, juce::Colour, bool ellipse, float scale);
+}
+
 // Ultrapatcher's side of Classic Look: the drawing helpers its own views use,
 // the controls the shared module does not cover, and the saved theme choice.
 namespace theme
@@ -176,8 +198,17 @@ namespace theme
             }
 
             const bool vertical = style == juce::Slider::LinearVertical;
-            const auto track = vertical ? juce::Rectangle<int> (x + w / 2 - 3, y, 6, h)
-                                        : juce::Rectangle<int> (x, y + h / 2 - 3, w, 6);
+            const auto o = looks::optsOf (s);
+
+            if (const int look = s.getProperties().getWithDefault ("sliderStyle", 0); look >= 2)
+            {
+                looks::drawLinear (g, { x, y, w, h }, pos, vertical, look, o, s);
+                return;
+            }
+
+            const int half = juce::jmax (3, juce::roundToInt (3.0f * o.scale));
+            const auto track = vertical ? juce::Rectangle<int> (x + w / 2 - half, y, half * 2, h)
+                                        : juce::Rectangle<int> (x, y + h / 2 - half, w, half * 2);
 
             if (const int steps = s.getProperties().getWithDefault ("steps", 0); steps > 1 && steps <= 64)
             {
@@ -187,8 +218,10 @@ namespace theme
                 {
                     const float at = s.getPositionOfValue ((double) i / (steps - 1));
 
-                    if (vertical) g.fillRect ((float) (x + w / 2 - 13), at - 0.5f, 26.0f, 1.0f);
-                    else          g.fillRect (at - 0.5f, (float) (y + h / 2 - 13), 1.0f, 26.0f);
+                    const float reach = 13.0f * o.scale;
+
+                    if (vertical) g.fillRect ((float) (x + w / 2) - reach, at - 0.5f, reach * 2.0f, 1.0f);
+                    else          g.fillRect (at - 0.5f, (float) (y + h / 2) - reach, 1.0f, reach * 2.0f);
                 }
             }
 
@@ -197,9 +230,16 @@ namespace theme
             g.fillRect (vertical ? track.reduced (2, 1).withTop ((int) pos)
                                  : track.reduced (1, 2).withRight ((int) pos));
 
-            const auto thumb = vertical ? juce::Rectangle<int> (x + w / 2 - 10, (int) pos - 5, 20, 11)
-                                        : juce::Rectangle<int> ((int) pos - 5, y + h / 2 - 10, 11, 20);
+            const int tl = juce::roundToInt (20.0f * o.scale), ts = juce::roundToInt (11.0f * o.scale);
+            const auto thumb = vertical ? juce::Rectangle<int> (x + w / 2 - tl / 2, (int) pos - ts / 2, tl, ts)
+                                        : juce::Rectangle<int> ((int) pos - ts / 2, y + h / 2 - tl / 2, ts, tl);
             classic::raised (g, thumb, false, s.isMouseOverOrDragging());
+        }
+
+        static bool steps_unused (juce::Slider& s)
+        {
+            const int steps = s.getProperties().getWithDefault ("steps", 0);
+            return ! (steps > 1 && steps <= 64);
         }
 
         // A raised round knob with a pointer, inside an arc showing its value.
@@ -207,8 +247,14 @@ namespace theme
                                float startAngle, float endAngle, juce::Slider& s) override
         {
             const auto& p = pal();
-            const int variant = s.getProperties().getWithDefault ("knobStyle", 0);   // 0 classic, 1 arc, 2 dot
+            const int variant = s.getProperties().getWithDefault ("knobStyle", 0);   // 0 classic, 1 arc, 2 dot, then PanelLooks
             const auto area = juce::Rectangle<int> (x, y, w, h).toFloat();
+
+            if (variant >= 3)
+            {
+                looks::drawKnob (g, area, proportion, startAngle, endAngle, variant, looks::optsOf (s), s);
+                return;
+            }
             float radius = juce::jmin (area.getWidth(), area.getHeight()) * 0.5f - 2.0f;
             const auto centre = area.getCentre();
 
@@ -226,8 +272,25 @@ namespace theme
 
                 radius -= tick + 1.5f;
             }
+            const auto opts = looks::optsOf (s);
+
+            // the shared options on the older looks: tick marks, line weight and a glow on the arc
+            if (opts.ticks && steps_unused (s))
+            {
+                const float len = juce::jmax (3.0f, radius * 0.12f);
+                g.setColour (p.text.withAlpha (0.7f));
+
+                for (int i = 0; i < 11; ++i)
+                {
+                    const float a = startAngle + (float) i / 10.0f * (endAngle - startAngle);
+                    g.drawLine ({ centre.getPointOnCircumference (radius - len, a), centre.getPointOnCircumference (radius + 1.0f, a) }, juce::jmax (1.0f, radius / 30.0f));
+                }
+
+                radius -= len + 2.0f;
+            }
+
             const float angle = startAngle + proportion * (endAngle - startAngle);
-            const float thickness = juce::jmax (2.0f, radius * (variant == 1 ? 0.3f : 0.14f));
+            const float thickness = juce::jmax (2.0f, radius * (variant == 1 ? 0.3f : 0.14f) * opts.thick);
 
             auto arc = [&] (float to, juce::Colour c)
             {
@@ -245,7 +308,18 @@ namespace theme
                 arc (endAngle, p.window);
 
                 if (s.isEnabled())
+                {
+                    if (opts.glow)
+                        for (int i = 3; i >= 1; --i)
+                        {
+                            juce::Path glowPath;
+                            glowPath.addCentredArc (centre.x, centre.y, radius - thickness * 0.5f, radius - thickness * 0.5f, 0.0f, startAngle, angle, true);
+                            g.setColour (fill.withAlpha (0.1f));
+                            g.strokePath (glowPath, juce::PathStrokeType (thickness + (float) i * 2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                        }
+
                     arc (angle, fill);
+                }
             }
 
             if (variant == 1)
@@ -282,6 +356,24 @@ namespace theme
             pointer.lineTo (centre.getPointOnCircumference (body * 0.85f, angle));
             g.setColour (p.text.withMultipliedAlpha (s.isEnabled() ? 1.0f : 0.4f));
             g.strokePath (pointer, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
+        // A slider's number box and a dropdown follow the control's size.
+        juce::Font getLabelFont (juce::Label& l) override
+        {
+            auto f = classic::Look::getLabelFont (l);
+
+            if (auto* parent = l.getParentComponent())
+                if (parent->getProperties().contains ("uiScale"))
+                    return f.withHeight (f.getHeight() * (float) (double) parent->getProperties()["uiScale"]);
+
+            return f;
+        }
+
+        juce::Font getComboBoxFont (juce::ComboBox& c) override
+        {
+            auto f = classic::Look::getComboBoxFont (c);
+            return c.getProperties().contains ("uiScale") ? f.withHeight (f.getHeight() * (float) (double) c.getProperties()["uiScale"]) : f;
         }
 
         // A panel button can ask for its own text size.

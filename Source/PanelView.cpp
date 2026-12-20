@@ -4,6 +4,7 @@
 #include "Visualizer.h"
 #include "LevelMeter.h"
 #include "LinkEditor.h"
+#include "Theme.h"
 
 namespace
 {
@@ -61,6 +62,35 @@ namespace
                                                          : juce::RectanglePlacement (juce::RectanglePlacement::fillDestination));
     }
 
+    // What the shared options and the control's size ask of a drawn control.
+    struct LookState
+    {
+        juce::Colour accent = juce::Colours::orange;
+        bool glow = false, rounded = false;
+        float scale = 1.0f;
+    };
+
+    // The fill of a field: square and sunken, or rounded when asked.
+    void drawField (juce::Graphics& g, juce::Rectangle<int> r, bool rounded, float scale)
+    {
+        const auto& p = theme::pal();
+
+        if (! rounded)
+        {
+            theme::field (g, r);
+            return;
+        }
+
+        const float radius = juce::jmax (4.0f, 6.0f * scale);
+        g.setColour (p.window);
+        g.fillRoundedRectangle (r.toFloat(), radius);
+        g.setColour (p.border);
+        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), radius, 1.0f);
+    }
+
+    // A tick of paper-thin text colour, for the cheap looks.
+    juce::Colour softInk() { return theme::pal().text.withAlpha (0.55f); }
+
     // An on/off switch with its caption beside it.
     class SwitchButton : public juce::Button
     {
@@ -70,54 +100,488 @@ namespace
         juce::Colour onColour, textColour;
         float textSize = 13.0f;
         IconSpec icon;
+        int look = 0;               // 0 switch, 1 pill, 2 checkbox, 3 radio, 4 lamp, 5 rocker, 6 flat
+        LookState state;
 
         void paintButton (juce::Graphics& g, bool over, bool) override
         {
+            const auto& p = theme::pal();
             const float alpha = isEnabled() ? 1.0f : 0.5f;
+            const bool on = getToggleState();
+            const auto accent = onColour.withMultipliedAlpha (alpha);
             auto area = getLocalBounds().reduced (2);
-            const int height = juce::jmin (22, area.getHeight());
-            auto track = area.removeFromLeft (juce::jmin (area.getWidth(), height * 2)).withSizeKeepingCentre (height * 2, height);
+            const int height = juce::jlimit (12, juce::jmax (12, area.getHeight()), juce::roundToInt (22.0f * state.scale));
+            const int pad = juce::jmax (2, juce::roundToInt (2.0f * state.scale));
+            const bool glow = on && state.glow;
 
-            theme::field (g, track);
-
-            if (getToggleState())
+            switch (look)
             {
-                g.setColour (onColour.withMultipliedAlpha (alpha));
-                g.fillRect (track.reduced (2));
+                case 1:   // pill
+                {
+                    auto track = area.removeFromLeft (juce::jmin (area.getWidth(), height * 2)).withSizeKeepingCentre (height * 2, height).toFloat();
+
+                    if (glow)
+                        looks::halo (g, track, accent, false, state.scale * 0.5f);
+
+                    g.setColour (on ? accent : p.window);
+                    g.fillRoundedRectangle (track, track.getHeight() * 0.5f);
+                    g.setColour (on ? accent.darker (0.3f) : p.border);
+                    g.drawRoundedRectangle (track.reduced (0.5f), track.getHeight() * 0.5f, 1.0f);
+                    const float d = track.getHeight() - (float) pad * 2.0f;
+                    g.setColour (over ? p.face.brighter (0.25f) : p.face.brighter (0.1f));
+                    g.fillEllipse (juce::Rectangle<float> (d, d).withPosition (on ? track.getRight() - d - (float) pad : track.getX() + (float) pad, track.getY() + (float) pad));
+                    break;
+                }
+
+                case 2:   // checkbox
+                {
+                    const auto box = area.removeFromLeft (height).withSizeKeepingCentre (height, height);
+                    drawField (g, box, state.rounded, state.scale);
+
+                    if (on)
+                    {
+                        if (glow)
+                            looks::halo (g, box.toFloat(), accent, false, state.scale * 0.4f);
+
+                        g.setColour (accent);
+                        g.fillRoundedRectangle (box.toFloat().reduced (3.0f), state.rounded ? 3.0f : 0.0f);
+                        juce::Path tick;
+                        const auto b = box.toFloat();
+                        tick.startNewSubPath (b.getX() + b.getWidth() * 0.26f, b.getCentreY());
+                        tick.lineTo (b.getX() + b.getWidth() * 0.44f, b.getY() + b.getHeight() * 0.7f);
+                        tick.lineTo (b.getX() + b.getWidth() * 0.76f, b.getY() + b.getHeight() * 0.3f);
+                        g.setColour (theme::blackOrWhiteOn (accent));
+                        g.strokePath (tick, juce::PathStrokeType (juce::jmax (1.5f, height * 0.11f)));
+                    }
+
+                    break;
+                }
+
+                case 3:   // radio
+                case 4:   // lamp
+                {
+                    const float d = look == 3 ? (float) height : (float) height * 0.85f;
+                    const auto dot = juce::Rectangle<float> (d, d).withCentre ({ (float) area.getX() + (float) height * 0.5f, (float) area.getCentreY() });
+                    area.removeFromLeft (height);
+
+                    if (look == 3)
+                    {
+                        g.setColour (p.window);
+                        g.fillEllipse (dot);
+                        g.setColour (over ? accent : p.border);
+                        g.drawEllipse (dot.reduced (0.5f), juce::jmax (1.2f, 1.5f * state.scale));
+
+                        if (on)
+                        {
+                            if (glow)
+                                looks::halo (g, dot.reduced (d * 0.25f), accent, true, state.scale * 0.4f);
+
+                            g.setColour (accent);
+                            g.fillEllipse (dot.reduced (d * 0.25f));
+                        }
+                    }
+                    else
+                    {
+                        if (glow)
+                            looks::halo (g, dot, accent, true, state.scale * 0.6f);
+
+                        g.setGradientFill (juce::ColourGradient (on ? accent.brighter (0.5f) : p.window.brighter (0.15f), dot.getCentreX() - d * 0.2f, dot.getY() + d * 0.15f,
+                                                                 on ? accent.darker (0.2f) : p.window.darker (0.3f), dot.getRight(), dot.getBottom(), true));
+                        g.fillEllipse (dot);
+                        g.setColour (p.edge);
+                        g.drawEllipse (dot, 1.0f);
+                    }
+
+                    break;
+                }
+
+                case 5:   // rocker
+                {
+                    const auto body = area.removeFromLeft (juce::jmin (area.getWidth(), juce::roundToInt ((float) height * 1.2f)))
+                                          .withSizeKeepingCentre (juce::roundToInt ((float) height * 1.2f), height);
+                    drawField (g, body, state.rounded, state.scale);
+                    auto paddle = body.reduced (pad);
+                    paddle = on ? paddle.removeFromTop (paddle.getHeight() * 55 / 100) : paddle.removeFromBottom (paddle.getHeight() * 55 / 100);
+
+                    if (glow)
+                        looks::halo (g, paddle.toFloat(), accent, false, state.scale * 0.3f);
+
+                    classic::raised (g, paddle, false, over);
+                    g.setColour (on ? accent : p.text.withAlpha (0.35f));
+                    g.fillEllipse (juce::Rectangle<float> (height * 0.2f, height * 0.2f).withCentre (paddle.toFloat().getCentre()));
+                    break;
+                }
+
+                case 6:   // flat
+                {
+                    const auto track = area.removeFromLeft (juce::jmin (area.getWidth(), height * 2)).withSizeKeepingCentre (height * 2, height).toFloat();
+
+                    if (glow)
+                        looks::halo (g, track, accent, false, state.scale * 0.4f);
+
+                    const float r = state.rounded ? 4.0f * state.scale : 0.0f;
+                    g.setColour (on ? accent : p.window.brighter (0.12f));
+                    g.fillRoundedRectangle (track, r);
+                    const float d = track.getHeight() - (float) pad * 2.0f;
+                    g.setColour (on ? theme::blackOrWhiteOn (accent) : p.text.withAlpha (0.7f));
+                    g.fillRoundedRectangle (juce::Rectangle<float> (d, d).withPosition (on ? track.getRight() - d - (float) pad : track.getX() + (float) pad, track.getY() + (float) pad), r * 0.6f);
+                    break;
+                }
+
+                default:  // the classic sunken track with a raised thumb
+                {
+                    auto track = area.removeFromLeft (juce::jmin (area.getWidth(), height * 2)).withSizeKeepingCentre (height * 2, height);
+
+                    if (glow)
+                        looks::halo (g, track.toFloat(), accent, false, state.scale * 0.4f);
+
+                    drawField (g, track, state.rounded, state.scale);
+
+                    if (on)
+                    {
+                        g.setColour (accent);
+                        g.fillRect (track.reduced (2));
+                    }
+
+                    auto thumb = track.reduced (2);
+                    thumb = on ? thumb.removeFromRight (height - 2) : thumb.removeFromLeft (height - 2);
+                    classic::raised (g, thumb, false, over);
+                    break;
+                }
             }
 
-            auto thumb = track.reduced (2);
-            thumb = getToggleState() ? thumb.removeFromRight (height - 2) : thumb.removeFromLeft (height - 2);
-            classic::raised (g, thumb, false, over);
-
-            icons::drawWithText (g, icon, getButtonText(), area.withTrimmedLeft (8), fontOf (textSize),
+            icons::drawWithText (g, icon, getButtonText(), area.withTrimmedLeft (juce::roundToInt (8.0f * state.scale)), fontOf (textSize),
                                  textColour.withMultipliedAlpha (alpha), juce::Justification::centredLeft);
         }
     };
 
-    // A push button whose face can carry an icon.
+    // A push button whose face can carry an icon, and which has a few looks of its own.
     class IconButton : public juce::TextButton
     {
     public:
         IconSpec icon;
         juce::String text;
         float textSize = 13.0f;
+        int look = 0;               // 0 the theme's button, 1 flat, 2 pill, 3 outline, 4 lamp, 5 rocker
+        LookState state;
 
         void paintButton (juce::Graphics& g, bool over, bool down) override
         {
-            if (! icon.isSet())
+            if (look == 0)
             {
-                juce::TextButton::paintButton (g, over, down);
+                if (! icon.isSet())
+                {
+                    juce::TextButton::paintButton (g, over, down);
+                    return;
+                }
+
+                getLookAndFeel().drawButtonBackground (g, *this, findColour (getToggleState() ? buttonOnColourId : buttonColourId),
+                                                       over, down);
+                const auto colour = findColour (getToggleState() ? textColourOnId : textColourOffId)
+                                        .withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f);
+                icons::drawWithText (g, icon, text, getLocalBounds().reduced (6, 4), fontOf (textSize), colour,
+                                     juce::Justification::centred);
                 return;
             }
 
-            getLookAndFeel().drawButtonBackground (g, *this, findColour (getToggleState() ? buttonOnColourId : buttonColourId),
-                                                   over, down);
-            const auto colour = findColour (getToggleState() ? textColourOnId : textColourOffId)
-                                    .withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f);
-            icons::drawWithText (g, icon, text, getLocalBounds().reduced (6, 4), fontOf (textSize), colour,
-                                 juce::Justification::centred);
+            const auto& p = theme::pal();
+            const float alpha = isEnabled() ? 1.0f : 0.5f;
+            const bool on = getToggleState() || down;
+            const auto accent = (isColourSpecified (buttonOnColourId) ? findColour (buttonOnColourId) : p.selection).withMultipliedAlpha (alpha);
+            // a glow is drawn outside the shape, so leave it room inside the box
+            const float room = state.glow ? juce::jmin ((float) getHeight() * 0.18f, 4.4f * state.scale) : 0.0f;
+            const auto whole = getLocalBounds().toFloat().reduced (1.5f + room);
+            const float radius = look == 2 ? whole.getHeight() * 0.5f : state.rounded ? juce::jmin (whole.getHeight() * 0.3f, 12.0f * state.scale) : 0.0f;
+            auto content = getLocalBounds().reduced (juce::roundToInt (6.0f * state.scale), 2);
+            juce::Colour ink = p.text;
+
+            if (on && state.glow && look != 4)
+                looks::halo (g, whole, accent, false, state.scale * 0.5f);
+
+            switch (look)
+            {
+                case 1:   // flat
+                case 2:   // pill
+                {
+                    auto face = on ? accent : p.face;
+
+                    if (over && ! on)
+                        face = face.brighter (0.12f);
+
+                    g.setColour (face.withMultipliedAlpha (alpha));
+                    g.fillRoundedRectangle (whole, radius);
+
+                    if (look == 2)
+                    {
+                        g.setColour (on ? accent.darker (0.3f) : p.border);
+                        g.drawRoundedRectangle (whole.reduced (0.5f), radius, 1.0f);
+                    }
+
+                    ink = theme::readableOn (p.text, face, 4.5f);
+                    break;
+                }
+
+                case 3:   // outline
+                {
+                    const float line = juce::jmax (1.5f, 2.0f * state.scale);
+                    g.setColour (on ? accent.withAlpha (0.22f * alpha) : (over ? p.face.withAlpha (0.4f) : juce::Colours::transparentBlack));
+                    g.fillRoundedRectangle (whole, radius);
+                    g.setColour (on ? accent : p.text.withAlpha (0.45f * alpha));
+                    g.drawRoundedRectangle (whole.reduced (line * 0.5f), radius, line);
+                    ink = on ? theme::readableOn (accent, p.face, 3.0f) : p.text;
+                    break;
+                }
+
+                case 4:   // lamp
+                {
+                    drawField (g, getLocalBounds(), state.rounded, state.scale);
+                    const float d = juce::jmin (whole.getHeight() * 0.5f, (float) getWidth() * 0.4f);
+                    const auto dot = juce::Rectangle<float> (d, d).withCentre ({ (float) getLocalBounds().getX() + d + 6.0f * state.scale, whole.getCentreY() });
+                    content.removeFromLeft (juce::roundToInt (d * 2.0f + 8.0f * state.scale));
+
+                    if (on && state.glow)
+                        looks::halo (g, dot, accent, true, state.scale * 0.6f);
+
+                    g.setGradientFill (juce::ColourGradient (on ? accent.brighter (0.5f) : p.window.brighter (0.15f), dot.getCentreX() - d * 0.2f, dot.getY() + d * 0.15f,
+                                                             on ? accent.darker (0.2f) : p.window.darker (0.3f), dot.getRight(), dot.getBottom(), true));
+                    g.fillEllipse (dot);
+                    g.setColour (p.edge);
+                    g.drawEllipse (dot, 1.0f);
+                    ink = p.text;
+                    break;
+                }
+
+                default:  // rocker
+                {
+                    drawField (g, getLocalBounds(), state.rounded, state.scale);
+                    auto inner = getLocalBounds().reduced (juce::jmax (2, juce::roundToInt (3.0f * state.scale)));
+                    auto paddle = on ? inner.removeFromTop (inner.getHeight() * 56 / 100) : inner.removeFromBottom (inner.getHeight() * 56 / 100);
+                    classic::raised (g, paddle, false, over);
+
+                    if (on)
+                    {
+                        g.setColour (accent);
+                        g.fillRect (paddle.withHeight (juce::jmax (2, paddle.getHeight() / 8)));
+                    }
+
+                    content = paddle.reduced (4, 0);
+                    ink = p.text;
+                    break;
+                }
+            }
+
+            icons::drawWithText (g, icon, text, content, fontOf (textSize), ink.withMultipliedAlpha (alpha), juce::Justification::centred);
         }
+    };
+
+    // A choice from a list, drawn as a flat menu, a row of buttons, a stepper or a list.
+    class ChoiceView : public juce::Component
+    {
+    public:
+        enum Mode { flat, segmented, stepper, list };
+
+        Mode mode = flat;
+        juce::StringArray items;
+        LookState state;
+        juce::Colour textColour;
+        float textSize = 13.0f;
+        std::function<void (int)> onChange;
+
+        void setIndex (int i)
+        {
+            index = juce::jlimit (0, juce::jmax (0, items.size() - 1), i);
+            repaint();
+        }
+
+        int getIndex() const { return index; }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto& p = theme::pal();
+            const float alpha = isEnabled() ? 1.0f : 0.5f;
+            const auto ink = textColour.withMultipliedAlpha (alpha);
+            const auto accent = state.accent.withMultipliedAlpha (alpha);
+            const auto font = fontOf (textSize);
+            const auto all = getLocalBounds();
+
+            switch (mode)
+            {
+                case flat:
+                {
+                    drawField (g, all, state.rounded, state.scale);
+                    g.setColour (ink);
+                    g.setFont (font);
+                    g.drawText (items[index], all.reduced (juce::roundToInt (8.0f * state.scale), 0).withTrimmedRight (all.getHeight()),
+                                juce::Justification::centredLeft, true);
+                    juce::Path chevron;
+                    const auto c = juce::Rectangle<float> ((float) all.getRight() - (float) all.getHeight(), (float) all.getY(), (float) all.getHeight(), (float) all.getHeight()).getCentre();
+                    const float s = (float) all.getHeight() * 0.14f;
+                    chevron.startNewSubPath (c.x - s * 1.6f, c.y - s * 0.8f);
+                    chevron.lineTo (c.x, c.y + s * 0.8f);
+                    chevron.lineTo (c.x + s * 1.6f, c.y - s * 0.8f);
+                    g.setColour (accent);
+                    g.strokePath (chevron, juce::PathStrokeType (juce::jmax (1.5f, s * 0.7f)));
+                    break;
+                }
+
+                case segmented:
+                {
+                    const int n = juce::jmax (1, items.size());
+                    const bool across = all.getWidth() >= all.getHeight();
+                    const float radius = state.rounded ? juce::jmin (12.0f * state.scale, (float) juce::jmin (all.getWidth(), all.getHeight()) * 0.3f) : 0.0f;
+                    const auto whole = all.toFloat().reduced (1.0f);
+                    g.setColour (p.window);
+                    g.fillRoundedRectangle (whole, radius);
+
+                    for (int i = 0; i < n; ++i)
+                    {
+                        auto cell = across ? juce::Rectangle<float> (whole.getX() + whole.getWidth() * (float) i / (float) n, whole.getY(), whole.getWidth() / (float) n, whole.getHeight())
+                                           : juce::Rectangle<float> (whole.getX(), whole.getY() + whole.getHeight() * (float) i / (float) n, whole.getWidth(), whole.getHeight() / (float) n);
+                        const bool sel = i == index;
+
+                        if (sel)
+                        {
+                            if (state.glow)
+                                looks::halo (g, cell.reduced (2.0f), accent, false, state.scale * 0.3f);
+
+                            g.setColour (accent);
+                            g.fillRoundedRectangle (cell.reduced (2.0f), juce::jmax (0.0f, radius - 2.0f));
+                        }
+
+                        g.setColour (sel ? theme::blackOrWhiteOn (accent) : ink);
+                        g.setFont (font);
+                        g.drawFittedText (items[i], cell.toNearestInt().reduced (2, 0), juce::Justification::centred, 1);
+                    }
+
+                    g.setColour (p.border);
+                    g.drawRoundedRectangle (whole, radius, 1.0f);
+                    break;
+                }
+
+                case stepper:
+                {
+                    drawField (g, all, state.rounded, state.scale);
+                    const int arrow = juce::jmin (all.getHeight(), all.getWidth() / 3);
+
+                    for (int side = 0; side < 2; ++side)
+                    {
+                        const auto zone = side == 0 ? all.withWidth (arrow) : all.withLeft (all.getRight() - arrow);
+                        const bool usable = side == 0 ? index > 0 : index < items.size() - 1;
+                        const auto c = zone.toFloat().getCentre();
+                        const float s = (float) arrow * 0.16f;
+                        juce::Path tri;
+                        const float dir = side == 0 ? -1.0f : 1.0f;
+                        tri.addTriangle (c.x + dir * s, c.y, c.x - dir * s, c.y - s * 1.4f, c.x - dir * s, c.y + s * 1.4f);
+                        g.setColour (usable ? accent : p.text.withAlpha (0.2f));
+                        g.fillPath (tri);
+                    }
+
+                    g.setColour (ink);
+                    g.setFont (font);
+                    g.drawText (items[index], all.withTrimmedLeft (arrow).withTrimmedRight (arrow), juce::Justification::centred, true);
+                    break;
+                }
+
+                case list:
+                {
+                    const int n = juce::jmax (1, items.size());
+                    const float row = juce::jlimit (16.0f, juce::jmax (16.0f, 34.0f * state.scale), (float) all.getHeight() / (float) n);
+
+                    for (int i = 0; i < items.size(); ++i)
+                    {
+                        const auto cell = juce::Rectangle<float> ((float) all.getX(), (float) all.getY() + row * (float) i, (float) all.getWidth(), row);
+                        const float d = juce::jmin (row * 0.55f, 18.0f * state.scale + 4.0f);
+                        const auto dot = juce::Rectangle<float> (d, d).withCentre ({ cell.getX() + d * 0.5f + 4.0f, cell.getCentreY() });
+                        g.setColour (p.window);
+                        g.fillEllipse (dot);
+                        g.setColour (i == index ? accent : p.border);
+                        g.drawEllipse (dot.reduced (0.5f), 1.4f);
+
+                        if (i == index)
+                        {
+                            if (state.glow)
+                                looks::halo (g, dot.reduced (d * 0.25f), accent, true, state.scale * 0.4f);
+
+                            g.setColour (accent);
+                            g.fillEllipse (dot.reduced (d * 0.26f));
+                        }
+
+                        g.setColour (ink);
+                        g.setFont (font);
+                        g.drawText (items[i], cell.withTrimmedLeft (d + 10.0f).toNearestInt(), juce::Justification::centredLeft, true);
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            if (! isEnabled() || items.isEmpty() || e.mouseWasDraggedSinceMouseDown())
+                return;
+
+            const auto all = getLocalBounds();
+            const int n = items.size();
+            int next = index;
+
+            switch (mode)
+            {
+                case flat:
+                {
+                    juce::PopupMenu menu;
+
+                    for (int i = 0; i < n; ++i)
+                        menu.addItem (i + 1, items[i], true, i == index);
+
+                    juce::Component::SafePointer<ChoiceView> safe (this);
+                    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMinimumWidth (getWidth()),
+                                        [safe] (int result) { if (safe != nullptr && result > 0) safe->choose (result - 1); });
+                    return;
+                }
+
+                case segmented:
+                    next = all.getWidth() >= all.getHeight() ? e.x * n / juce::jmax (1, all.getWidth()) : e.y * n / juce::jmax (1, all.getHeight());
+                    break;
+
+                case stepper:
+                {
+                    const int arrow = juce::jmin (all.getHeight(), all.getWidth() / 3);
+
+                    if (e.x < arrow)                    next = index - 1;
+                    else if (e.x > all.getRight() - arrow) next = index + 1;
+                    else return;
+
+                    break;
+                }
+
+                case list:
+                {
+                    const float row = juce::jlimit (16.0f, juce::jmax (16.0f, 34.0f * state.scale), (float) all.getHeight() / (float) n);
+                    next = (int) ((float) e.y / row);
+                    break;
+                }
+            }
+
+            choose (next);
+        }
+
+    private:
+        void choose (int i)
+        {
+            i = juce::jlimit (0, items.size() - 1, i);
+
+            if (i == index)
+                return;
+
+            index = i;
+            repaint();
+
+            if (onChange)
+                onChange (index);
+        }
+
+        int index = 0;
     };
 
     // A control's caption, with its icon if it has one.
@@ -150,29 +614,95 @@ public:
             ay = std::make_unique<juce::ParameterAttachment> (*py, [this] (float) { repaint(); });
     }
 
+    // Style 0 classic, 1 crosshair, 2 grid, 3 dot, 4 target, 5 minimal.
+    void configure (int newStyle, bool newGlow, bool newRounded, float newThick)
+    {
+        style = newStyle;
+        glow = newGlow;
+        rounded = newRounded;
+        thick = newThick;
+        repaint();
+    }
+
     void paint (juce::Graphics& g) override
     {
+        const auto& p = theme::pal();
         auto r = getLocalBounds().toFloat().reduced (1.0f);
-        theme::field (g, getLocalBounds());
-        g.setColour (theme::pal().text.withAlpha (0.1f));
+        const float size = juce::jmin (r.getWidth(), r.getHeight());
+        const float thumb = thumbSize();
+        const float line = juce::jmax (1.0f, size / 200.0f * thick);
 
-        for (int i = 1; i < 4; ++i)
+        if (style == 5)
         {
-            g.drawVerticalLine ((int) (r.getX() + r.getWidth() * (float) i / 4.0f), r.getY(), r.getBottom());
-            g.drawHorizontalLine ((int) (r.getY() + r.getHeight() * (float) i / 4.0f), r.getX(), r.getRight());
+            g.setColour (p.border);
+            g.drawRoundedRectangle (r, rounded ? size * 0.06f : 0.0f, 1.0f);
+        }
+        else if (rounded)
+        {
+            g.setColour (p.window);
+            g.fillRoundedRectangle (r, size * 0.06f);
+            g.setColour (p.border);
+            g.drawRoundedRectangle (r.reduced (0.5f), size * 0.06f, 1.0f);
+        }
+        else
+        {
+            theme::field (g, getLocalBounds());
         }
 
-        const auto travel = r.reduced (9.0f);
+        if (style == 0 || style == 2)
+        {
+            const int cells = style == 0 ? 4 : 8;
+            g.setColour (p.text.withAlpha (style == 0 ? 0.1f : 0.13f));
+
+            for (int i = 1; i < cells; ++i)
+            {
+                g.drawVerticalLine ((int) (r.getX() + r.getWidth() * (float) i / (float) cells), r.getY(), r.getBottom());
+                g.drawHorizontalLine ((int) (r.getY() + r.getHeight() * (float) i / (float) cells), r.getX(), r.getRight());
+            }
+        }
+
+        const auto travel = r.reduced (margin());
         const float x = travel.getX() + travel.getWidth() * value (sx);
         const float y = travel.getBottom() - travel.getHeight() * value (sy);
+        const juce::Point<float> at (x, y);
 
-        g.setColour (colour.withAlpha (0.45f));
-        g.drawVerticalLine ((int) x, r.getY(), r.getBottom());
-        g.drawHorizontalLine ((int) y, r.getX(), r.getRight());
+        if (style == 4)
+        {
+            for (int i = 3; i >= 1; --i)
+            {
+                g.setColour (colour.withAlpha (0.1f + 0.05f * (float) (4 - i)));
+                g.drawEllipse (juce::Rectangle<float> (thumb * (float) i * 2.4f, thumb * (float) i * 2.4f).withCentre (at), line);
+            }
+        }
+
+        if (style != 3 && style != 4)
+        {
+            g.setColour (colour.withAlpha (style == 1 ? 0.8f : 0.45f));
+            g.drawLine (x, r.getY(), x, r.getBottom(), style == 1 ? line * 1.6f : line);
+            g.drawLine (r.getX(), y, r.getRight(), y, style == 1 ? line * 1.6f : line);
+        }
+
+        const float d = style == 1 ? thumb : style == 5 ? thumb * 0.75f : thumb * 2.0f;
+        const auto dot = juce::Rectangle<float> (d, d).withCentre (at);
+
+        if (glow)
+            looks::halo (g, dot, colour, true, size / 200.0f);
+
+        if (style == 1)
+        {
+            g.setColour (colour);
+            g.drawEllipse (dot, line * 1.6f);
+            return;
+        }
+
         g.setColour (colour);
-        g.fillEllipse (x - 8.0f, y - 8.0f, 16.0f, 16.0f);
-        g.setColour (theme::pal().text.withAlpha (0.8f));
-        g.drawEllipse (x - 8.0f, y - 8.0f, 16.0f, 16.0f, 1.2f);
+        g.fillEllipse (dot);
+
+        if (style != 5)
+        {
+            g.setColour (p.text.withAlpha (0.8f));
+            g.drawEllipse (dot, juce::jmax (1.0f, line * 1.2f));
+        }
     }
 
     void setColourOfThumb (juce::Colour c) { colour = c; repaint(); }
@@ -198,10 +728,15 @@ public:
 private:
     float value (int slot) const { return slot >= 0 && slot < UltrapatcherProcessor::kPoolSize ? proc.getSourceValue (slot) : 0.5f; }
 
+    // The handle is about 8% of the pad, whatever size the pad is.
+    float thumbSize() const { return juce::jlimit (5.0f, 40.0f, (float) juce::jmin (getWidth(), getHeight()) * 0.04f); }
+    float margin() const { return thumbSize() * 1.1f + 1.0f; }
+
     void set (const juce::MouseEvent& e)
     {
-        const float px = juce::jlimit (0.0f, 1.0f, (float) (e.x - 10) / (float) juce::jmax (1, getWidth() - 20));
-        const float py = juce::jlimit (0.0f, 1.0f, 1.0f - (float) (e.y - 10) / (float) juce::jmax (1, getHeight() - 20));
+        const float m = margin() + 1.0f;
+        const float px = juce::jlimit (0.0f, 1.0f, ((float) e.x - m) / juce::jmax (1.0f, (float) getWidth() - 2.0f * m));
+        const float py = juce::jlimit (0.0f, 1.0f, 1.0f - ((float) e.y - m) / juce::jmax (1.0f, (float) getHeight() - 2.0f * m));
 
         if (auto* p = proc.getPoolParameter (sx)) p->setValueNotifyingHost (px);
         if (auto* p = proc.getPoolParameter (sy)) p->setValueNotifyingHost (py);
@@ -211,6 +746,9 @@ private:
     UltrapatcherProcessor& proc;
     int sx, sy;
     juce::Colour colour;
+    int style = 0;
+    bool glow = false, rounded = false;
+    float thick = 1.0f;
     std::unique_ptr<juce::ParameterAttachment> ax, ay;
 };
 
@@ -425,7 +963,76 @@ public:
         return widget.textColour != 0 ? juce::Colour (widget.textColour) : theme::pal().text;
     }
 
-    float textSize (float fallback) const { return widget.textSize > 0 ? (float) widget.textSize : fallback; }
+    // How much bigger or smaller than its default size the control is, so what it draws follows its box.
+    float scale() const
+    {
+        const auto d = defaultWidgetSize (widget.type);
+        return juce::jlimit (0.4f, 10.0f, juce::jmin ((float) getWidth() / (float) d.x, (float) getHeight() / (float) d.y));
+    }
+
+    // Text is the set size, or the usual size scaled with the control.
+    float textSize (float fallback) const { return widget.textSize > 0 ? (float) widget.textSize : juce::jmax (8.0f, fallback * scale()); }
+
+    LookState lookState() const
+    {
+        LookState st;
+        st.accent = colour();
+        st.glow = widget.glow;
+        st.rounded = widget.rounded;
+        st.scale = scale();
+        return st;
+    }
+
+    // Hands the shared options and size to the look-and-feel through the control's properties.
+    void passLook (juce::Component& c) const
+    {
+        auto& pr = c.getProperties();
+        pr.set ("uiScale", (double) scale());
+        pr.set ("ticks", widget.ticks);
+        pr.set ("glow", widget.glow);
+        pr.set ("rounded", widget.rounded);
+        pr.set ("thickness", widget.thickness);
+    }
+
+    // Everything that depends on the box size; called whenever it changes.
+    void refreshSizes()
+    {
+        if (captionView != nullptr)
+            captionView->textSize = textSize (13.0f);
+
+        if (slider != nullptr)
+        {
+            passLook (*slider);
+            const float sc = scale();
+            const auto pos = slider->getTextBoxPosition();
+
+            if (pos != juce::Slider::NoTextBox)
+                slider->setTextBoxStyle (pos, false, juce::roundToInt (60.0f * sc), juce::roundToInt (16.0f * sc));
+        }
+
+        if (combo != nullptr)
+            passLook (*combo);
+
+        if (auto* sw = dynamic_cast<SwitchButton*> (button.get()))
+        {
+            sw->textSize = textSize (13.0f);
+            sw->state = lookState();
+        }
+        else if (auto* ib = dynamic_cast<IconButton*> (button.get()))
+        {
+            ib->textSize = textSize (13.0f);
+            ib->state = lookState();
+        }
+
+        if (choice != nullptr)
+        {
+            choice->textSize = textSize (13.0f);
+            choice->state = lookState();
+        }
+
+        if (xy != nullptr)
+            xy->configure (widget.style, widget.glow, widget.rounded, thicknessFactor (widget.thickness));
+    }
 
     void lookAndFeelChanged() override
     {
@@ -442,8 +1049,14 @@ public:
             case WidgetType::box:
             {
                 const auto area = getLocalBounds().reduced (1);
+                const auto areaF = area.toFloat();
+                const float radius = juce::jmax (4.0f, 8.0f * scale());
+                const int st = widget.style;
+                const auto accent = widget.colour != 0 || widget.slot >= 0 ? colour() : p.border;
+                const float line = juce::jmax (1.0f, 1.5f * scale() * thicknessFactor (widget.thickness));
+                auto behind = p.face;
 
-                if (widget.style == 0)
+                if (st == 0)
                 {
                     classic::bevel (g, area, true);
 
@@ -453,17 +1066,56 @@ public:
                         g.drawRect (area.reduced (2), 1);
                     }
                 }
-                else
+                else if (st <= 2)
                 {
-                    g.setColour (widget.colour != 0 ? colour() : widget.style == 2 ? p.window : p.face);
+                    behind = widget.colour != 0 ? colour() : st == 2 ? p.window : p.face;
+                    g.setColour (behind);
                     g.fillRect (area);
-                    classic::bevel (g, area, widget.style == 2);
+                    classic::bevel (g, area, st == 2);
+                }
+                else if (st == 3 || st == 5)   // outline, square or rounded
+                {
+                    g.setColour (accent);
+                    g.drawRoundedRectangle (areaF.reduced (line * 0.5f), st == 5 || widget.rounded ? radius : 0.0f, line);
+                }
+                else if (st == 4)              // a rounded filled panel
+                {
+                    behind = widget.colour != 0 ? colour() : p.face;
+                    g.setColour (behind);
+                    g.fillRoundedRectangle (areaF, radius);
+                    g.setColour (p.border);
+                    g.drawRoundedRectangle (areaF.reduced (0.5f), radius, 1.0f);
+                }
+                else if (st == 6)              // a header bar over an outlined body
+                {
+                    const float head = juce::jmax ((float) captionHeight (13.0f) + 8.0f, 22.0f * scale());
+                    const auto bar = areaF.withHeight (juce::jmin (head, areaF.getHeight()));
+                    behind = widget.colour != 0 ? colour() : p.dark;
+                    g.setColour (p.border);
+                    g.drawRoundedRectangle (areaF.reduced (0.5f), widget.rounded ? radius : 0.0f, 1.0f);
+                    g.setColour (behind);
+
+                    if (widget.rounded)
+                    {
+                        juce::Path top;
+                        top.addRoundedRectangle (bar.getX(), bar.getY(), bar.getWidth(), bar.getHeight(), radius, radius, true, true, false, false);
+                        g.fillPath (top);
+                    }
+                    else
+                    {
+                        g.fillRect (bar);
+                    }
+                }
+                else                           // underline: just a rule below the title
+                {
+                    const float y = (float) juce::jmax (captionHeight (13.0f), 18) + 8.0f;
+                    g.setColour (accent);
+                    g.fillRect (areaF.getX() + 6.0f, juce::jmin (areaF.getBottom() - 1.0f, y), areaF.getWidth() - 12.0f, line);
                 }
 
-                const auto behind = widget.style != 0 && widget.colour != 0 ? colour() : widget.style == 2 ? p.window : p.face;
                 const float size = textSize (13.0f);
                 const auto ink = widget.textColour != 0 ? textColour()
-                                 : widget.style == 0 && widget.colour != 0 ? theme::readableOn (colour(), behind, 4.5f)
+                                 : st == 0 && widget.colour != 0 ? theme::readableOn (colour(), p.face, 4.5f)
                                  : theme::readableOn (p.text, behind, 4.5f);
                 icons::drawWithText (g, widget.icon, shownCaption(),
                                      getLocalBounds().reduced (12, 6).removeFromTop (juce::jmax (captionHeight (13.0f), juce::roundToInt (size) + 7)),
@@ -473,15 +1125,26 @@ public:
 
             case WidgetType::label:
             {
+                const int align = widget.style % 3;
+                const bool bold = widget.style < 3;
+                const bool underlined = widget.style >= 6;
+                const float size = widget.textSize > 0 ? (float) widget.textSize : (float) juce::jlimit (10, 120, getHeight() - 8);
+                const auto ink = widget.textColour != 0 ? textColour()
+                                 : widget.colour != 0 ? theme::readableOn (colour(), p.face) : p.text;
+                const auto bounds = getLocalBounds().reduced (4, 0);
                 icons::drawWithText (g, widget.icon,
                                      widget.caption.isNotEmpty() || widget.icon.isSet() ? widget.caption : juce::String ("Label"),
-                                     getLocalBounds().reduced (4, 0),
-                                     fontOf (textSize ((float) juce::jlimit (10, 48, getHeight() - 8)), juce::Font::bold),
-                                     widget.textColour != 0 ? textColour()
-                                     : widget.colour != 0 ? theme::readableOn (colour(), p.face) : p.text,
-                                     widget.style == 1 ? juce::Justification::centred
-                                     : widget.style == 2 ? juce::Justification::centredRight
-                                                         : juce::Justification::centredLeft);
+                                     bounds, fontOf (size, bold ? juce::Font::bold : juce::Font::plain), ink,
+                                     align == 1 ? juce::Justification::centred
+                                     : align == 2 ? juce::Justification::centredRight
+                                                  : juce::Justification::centredLeft);
+
+                if (underlined)
+                {
+                    g.setColour (ink.withAlpha (0.8f));
+                    g.fillRect (bounds.getX(), getHeight() - 2, bounds.getWidth(), juce::jmax (1, juce::roundToInt (size / 14.0f)));
+                }
+
                 break;
             }
 
@@ -492,20 +1155,150 @@ public:
                 const int capHeight = juce::jmax (0, captionHeight (12.0f) - 3);
                 const auto cap = area.removeFromBottom (capHeight > 0 && getHeight() > capHeight + 20 ? capHeight : 0);
                 const float v = juce::jlimit (0.0f, 1.0f, widget.slot >= 0 ? proc.getSourceValue (widget.slot) : 0.0f);
+                const float sc = scale();
+                const float thick = thicknessFactor (widget.thickness);
+                const auto accent = colour();
+                const bool horiz = area.getWidth() >= area.getHeight();
+                const auto box = area.toFloat();
+                const int st = widget.style;
+                bool captionInside = false;
 
-                theme::field (g, area);
-                const auto track = area.toFloat().reduced (2.0f);
-                g.setColour (colour());
+                // a point `along` the meter (0 to 1) and `off` pixels to its side
+                const auto at = [&] (float along, float off)
+                {
+                    return horiz ? juce::Point<float> (box.getX() + box.getWidth() * along, box.getCentreY() + off)
+                                 : juce::Point<float> (box.getCentreX() + off, box.getBottom() - box.getHeight() * along);
+                };
+                const auto ticks = [&] (float inner, float outer)
+                {
+                    g.setColour (p.text.withAlpha (0.5f));
 
-                if (getWidth() >= getHeight())
-                    g.fillRect (track.withWidth (juce::jmax (4.0f, track.getWidth() * v)));
-                else
-                    g.fillRect (track.withTop (track.getBottom() - juce::jmax (4.0f, track.getHeight() * v)));
+                    for (int i = 0; i <= 10; ++i)
+                        g.drawLine ({ at ((float) i / 10.0f, inner), at ((float) i / 10.0f, outer) }, 1.0f);
+                };
+                const auto span = [&] (float from, float to, float width)
+                {
+                    const auto a = at (from, 0.0f), b = at (to, 0.0f);
+                    return horiz ? juce::Rectangle<float> (a.x, a.y - width * 0.5f, b.x - a.x, width)
+                                 : juce::Rectangle<float> (a.x - width * 0.5f, b.y, width, a.y - b.y);
+                };
 
-                if (cap.isEmpty())
+                if (st == 0 || st == 3)   // bar and gradient: a sunken field with a fill
+                {
+                    drawField (g, area, widget.rounded, sc);
+                    const auto track = box.reduced (2.0f);
+
+                    if (widget.glow && v > 0.0f)
+                        looks::halo (g, horiz ? track.withWidth (juce::jmax (4.0f, track.getWidth() * v)) : track.withTop (track.getBottom() - juce::jmax (4.0f, track.getHeight() * v)), accent, false, sc * 0.4f);
+
+                    const auto filled = horiz ? track.withWidth (juce::jmax (4.0f, track.getWidth() * v))
+                                              : track.withTop (track.getBottom() - juce::jmax (4.0f, track.getHeight() * v));
+
+                    if (st == 3)
+                    {
+                        const auto lo = horiz ? track.getTopLeft() : track.getBottomLeft(), hi = horiz ? track.getTopRight() : track.getTopLeft();
+                        juce::ColourGradient grad (juce::Colour (0xff3fb950), lo.x, lo.y, juce::Colour (0xffe5484d), hi.x, hi.y, false);
+                        grad.addColour (0.65, juce::Colour (0xfff5a524));
+                        g.setGradientFill (grad);
+                    }
+                    else
+                    {
+                        g.setColour (accent);
+                    }
+
+                    g.fillRoundedRectangle (filled, widget.rounded ? 3.0f * sc : 0.0f);
+
+                    if (widget.ticks)
+                        ticks (horiz ? track.getHeight() * 0.5f - 3.0f : track.getWidth() * 0.5f - 3.0f, horiz ? track.getHeight() * 0.5f : track.getWidth() * 0.5f);
+
+                    captionInside = cap.isEmpty();
+                }
+                else if (st == 1)         // segments
+                {
+                    const float length = horiz ? box.getWidth() : box.getHeight();
+                    const float cell = juce::jmax (3.0f, 7.0f * sc * thick), gap = juce::jmax (1.5f, 2.0f * sc);
+                    const int n = juce::jmax (4, (int) (length / (cell + gap)));
+                    const float width = juce::jmin (horiz ? box.getHeight() : box.getWidth(), juce::jmax (6.0f, 18.0f * sc));
+
+                    for (int i = 0; i < n; ++i)
+                    {
+                        const float a = ((float) i + 0.5f) / (float) n;
+                        const bool lit = a <= v + 0.0001f && widget.slot >= 0;
+                        const auto c = at (a, 0.0f);
+                        const auto rc = (horiz ? juce::Rectangle<float> (cell, width) : juce::Rectangle<float> (width, cell)).withCentre (c);
+                        const auto col = a > 0.85f ? juce::Colour (0xffe5484d) : a > 0.7f ? juce::Colour (0xfff5a524) : accent;
+
+                        if (lit && widget.glow)
+                            looks::halo (g, rc, col, false, sc * 0.25f);
+
+                        g.setColour (lit ? col : p.window.brighter (0.1f));
+                        g.fillRoundedRectangle (rc, widget.rounded ? juce::jmin (cell, width) * 0.4f : 1.0f);
+                    }
+
+                    if (widget.ticks)
+                        ticks (width * 0.5f + 3.0f * sc, width * 0.5f + 7.0f * sc);
+                }
+                else if (st == 2)         // thin line
+                {
+                    const float line = juce::jmax (1.0f, 2.0f * sc * thick);
+                    g.setColour (p.text.withAlpha (0.3f));
+                    g.fillRect (span (0.0f, 1.0f, juce::jmax (1.0f, line * 0.6f)));
+
+                    if (widget.glow && v > 0.0f)
+                        looks::halo (g, span (0.0f, v, line * 1.5f), accent, false, sc * 0.3f);
+
+                    g.setColour (accent);
+                    g.fillRoundedRectangle (span (0.0f, v, line * 1.5f), widget.rounded ? line : 0.0f);
+                    const float d = juce::jmax (5.0f, 8.0f * sc);
+                    g.fillEllipse (juce::Rectangle<float> (d, d).withCentre (at (v, 0.0f)));
+
+                    if (widget.ticks)
+                        ticks (line * 0.8f + 3.0f * sc, line * 0.8f + 7.0f * sc);
+                }
+                else                      // arc: a gauge
+                {
+                    const float a0 = juce::MathConstants<float>::pi * -0.75f, a1 = juce::MathConstants<float>::pi * 0.75f;
+                    const float r = juce::jmin (box.getWidth(), box.getHeight()) * 0.5f - 2.0f;
+                    const auto centre = box.getCentre();
+                    const float width = juce::jmax (3.0f, r * 0.16f * thick);
+                    const auto arc = [&] (float to, juce::Colour col, float w)
+                    {
+                        juce::Path path;
+                        path.addCentredArc (centre.x, centre.y, r - width * 0.5f, r - width * 0.5f, 0.0f, a0, to, true);
+                        g.setColour (col);
+                        g.strokePath (path, juce::PathStrokeType (w, juce::PathStrokeType::curved, widget.rounded ? juce::PathStrokeType::rounded : juce::PathStrokeType::butt));
+                    };
+                    const float to = a0 + v * (a1 - a0);
+                    arc (a1, p.window.brighter (0.1f), width);
+
+                    if (v > 0.0f)
+                    {
+                        if (widget.glow)
+                            arc (to, accent.withAlpha (0.25f), width + 6.0f * sc);
+
+                        arc (to, accent, width);
+                    }
+
+                    if (widget.ticks)
+                    {
+                        g.setColour (p.text.withAlpha (0.5f));
+
+                        for (int i = 0; i <= 10; ++i)
+                        {
+                            const float a = a0 + (float) i / 10.0f * (a1 - a0);
+                            g.drawLine ({ centre.getPointOnCircumference (r - width - 5.0f * sc, a), centre.getPointOnCircumference (r - width - 1.0f, a) }, 1.0f);
+                        }
+                    }
+
+                    g.setColour (p.text);
+                    g.drawLine ({ centre.getPointOnCircumference (r * 0.2f, to), centre.getPointOnCircumference (r - width - 2.0f, to) }, juce::jmax (1.5f, 2.0f * sc));
+                    g.fillEllipse (juce::Rectangle<float> (juce::jmax (4.0f, 6.0f * sc), juce::jmax (4.0f, 6.0f * sc)).withCentre (centre));
+                }
+
+                if (captionInside)
                 {
                     // too short for a caption underneath: put it inside the bar
-                    const auto inside = track.reduced (7.0f, 0.0f).toNearestInt();
+                    const auto inside = box.reduced (2.0f).reduced (7.0f, 0.0f).toNearestInt();
                     auto flat = widget.icon;
                     flat.place = flat.place == 1 ? 0 : flat.place;
                     icons::drawWithText (g, flat, shownCaption(), inside.translated (1, 1), fontOf (size),
@@ -513,7 +1306,7 @@ public:
                     icons::drawWithText (g, flat, shownCaption(), inside, fontOf (size), juce::Colours::white,
                                          juce::Justification::centredLeft);
                 }
-                else
+                else if (! cap.isEmpty())
                 {
                     icons::drawWithText (g, widget.icon, shownCaption(), cap, fontOf (size), textColour(), juce::Justification::centred);
                 }
@@ -525,13 +1318,63 @@ public:
             {
                 auto area = getLocalBounds().reduced (2);
                 const auto cap = area.removeFromBottom (juce::jmax (0, captionHeight (12.0f) - 3));
-                theme::field (g, area);
-
                 const float v = widget.slot >= 0 ? proc.getSourceValue (widget.slot) : 0.0f;
-                g.setColour (theme::readableOn (colour(), p.window, 4.5f));
-                g.setFont (fontOf (juce::jmax (11.0f, (float) area.getHeight() * 0.55f), juce::Font::bold));
-                g.drawText (widget.style == 1 ? juce::String (v, 2) : juce::String (juce::roundToInt (v * 100.0f)) + "%",
-                            area, juce::Justification::centred, true);
+                const int st = widget.style;
+                const float sc = scale();
+                const auto ink = theme::readableOn (colour(), p.window, 4.5f);
+
+                if (st != 3)
+                    drawField (g, area, widget.rounded, sc);
+
+                const auto text = st == 1 ? juce::String (v, 2)
+                                : st == 2 ? juce::String (juce::roundToInt (v * 100.0f))
+                                : st == 4 ? juce::String (juce::roundToInt (v * 100.0f)).paddedLeft ('0', 3)
+                                          : juce::String (juce::roundToInt (v * 100.0f)) + "%";
+
+                auto textArea = area;
+                float fontHeight = juce::jmax (11.0f, (float) area.getHeight() * 0.55f);
+
+                if (st == 5)   // with a bar under the number
+                {
+                    const auto bar = area.removeFromBottom (juce::jmax (3, area.getHeight() / 6)).reduced (juce::jmax (4, area.getWidth() / 12), 0)
+                                         .withTrimmedBottom (juce::jmax (2, area.getHeight() / 12)).toFloat();
+                    g.setColour (p.text.withAlpha (0.15f));
+                    g.fillRoundedRectangle (bar, widget.rounded ? bar.getHeight() * 0.5f : 0.0f);
+                    g.setColour (colour());
+                    g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, v)), widget.rounded ? bar.getHeight() * 0.5f : 0.0f);
+                    textArea = area;
+                    fontHeight = juce::jmax (10.0f, (float) area.getHeight() * 0.7f);
+                }
+                else if (st == 3)
+                {
+                    fontHeight = juce::jmax (12.0f, (float) area.getHeight() * 0.82f);
+                }
+                else if (st == 4)
+                {
+                    fontHeight = juce::jmax (11.0f, (float) area.getHeight() * 0.62f);
+                }
+
+                const auto font = st == 4 ? juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), fontHeight, juce::Font::bold))
+                                          : fontOf (fontHeight, juce::Font::bold);
+
+                if (st == 4)   // an unlit "888" behind the number, like a display
+                {
+                    g.setColour (ink.withAlpha (0.1f));
+                    g.setFont (font);
+                    g.drawText ("888", textArea, juce::Justification::centred, false);
+                }
+
+                if (widget.glow && (st == 4 || st == 3))
+                {
+                    g.setFont (font);
+                    g.setColour (ink.withAlpha (0.2f));
+                    g.drawText (text, textArea.translated (1, 1), juce::Justification::centred, false);
+                    g.drawText (text, textArea.translated (-1, -1), juce::Justification::centred, false);
+                }
+
+                g.setColour (st == 3 ? (widget.textColour != 0 ? textColour() : colour()) : ink);
+                g.setFont (font);
+                g.drawText (text, textArea, juce::Justification::centred, true);
 
                 icons::drawWithText (g, widget.icon, shownCaption(), cap, fontOf (textSize (12.0f)), textColour(),
                                      juce::Justification::centred);
@@ -603,6 +1446,7 @@ public:
 
     void resized() override
     {
+        refreshSizes();
         auto area = getLocalBounds();
         const int height = captionHeight (13.0f);
 
@@ -626,7 +1470,15 @@ public:
 
             case WidgetType::dropdown:
                 if (captionView != nullptr) captionView->setBounds (area.removeFromTop (height));
-                if (combo != nullptr)       combo->setBounds (area.withSizeKeepingCentre (area.getWidth() - 4, juce::jmin (26, area.getHeight())));
+                if (combo != nullptr)       combo->setBounds (area.withSizeKeepingCentre (area.getWidth() - 4, juce::jmin (juce::roundToInt (26.0f * scale()), area.getHeight())));
+
+                if (choice != nullptr)
+                {
+                    const int cap = choice->mode == ChoiceView::list ? area.getHeight()
+                                    : juce::roundToInt ((choice->mode == ChoiceView::segmented ? 36.0f : 30.0f) * scale());
+                    choice->setBounds (area.withSizeKeepingCentre (area.getWidth() - 4, juce::jmin (cap, area.getHeight())));
+                }
+
                 break;
 
             case WidgetType::xy:
@@ -669,6 +1521,7 @@ private:
         slider.reset();
         button.reset();
         combo.reset();
+        choice.reset();
         xy.reset();
         gui.reset();    // gives the plugin's editor back
         keys.reset();   // lets go of any held notes
@@ -726,6 +1579,13 @@ private:
 
         if (xy != nullptr)
             xy->setColourOfThumb (c);
+
+        if (choice != nullptr)
+        {
+            choice->textColour = textColour();
+            choice->state = lookState();
+            choice->repaint();
+        }
     }
 
     void rebuildChildren()
@@ -750,13 +1610,15 @@ private:
             case WidgetType::sliderH:
             {
                 slider = std::make_unique<juce::Slider>();
-                const bool bar = widget.type != WidgetType::knob && widget.style == 1;
+                const bool bar = widget.type != WidgetType::knob && widget.style == 1;   // the older "Bar" look is JUCE's bar slider
                 slider->setSliderStyle (widget.type == WidgetType::knob      ? juce::Slider::RotaryHorizontalVerticalDrag
                                         : widget.type == WidgetType::sliderV ? (bar ? juce::Slider::LinearBarVertical : juce::Slider::LinearVertical)
                                                                              : (bar ? juce::Slider::LinearBar : juce::Slider::LinearHorizontal));
 
                 if (widget.type == WidgetType::knob)
                     slider->getProperties().set ("knobStyle", widget.style);
+                else
+                    slider->getProperties().set ("sliderStyle", widget.style);
 
                 // a bar shows its number inside itself
                 if (bar)
@@ -787,6 +1649,8 @@ private:
                              : widget.caption.isNotEmpty() || widget.icon.isSet() ? widget.caption : juce::String ("Button");
                 made->icon = widget.icon;
                 made->textSize = textSize (13.0f);
+                static const int buttonLooks[] = { 0, 0, 1, 1, 2, 2, 4, 4, 5, 3, 3 };
+                made->look = buttonLooks[juce::jlimit (0, 10, widget.style)];
                 made->setButtonText (widget.icon.isSet() ? juce::String() : made->text);
                 button = std::move (made);
                 button->getProperties().set ("textSize", widget.textSize);
@@ -796,7 +1660,7 @@ private:
                 {
                     button->setEnabled (false);
                 }
-                else if (widget.style == 1)   // momentary: on only while held
+                else if (buttonIsMomentary (widget.style))   // momentary: on only while held
                 {
                     valueAttachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float v)
                     {
@@ -826,6 +1690,7 @@ private:
             {
                 auto made = std::make_unique<SwitchButton>();
                 made->icon = widget.icon;
+                made->look = juce::jlimit (0, 6, widget.style);
                 made->setButtonText (! widget.showLabel ? juce::String()
                                      : widget.caption.isNotEmpty() || widget.icon.isSet() ? widget.caption : juce::String ("Switch"));
                 button = std::move (made);
@@ -841,15 +1706,30 @@ private:
 
             case WidgetType::dropdown:
             {
-                combo = std::make_unique<juce::ComboBox>();
                 const auto items = widgetChoices (widget);
-                combo->addItemList (items, 1);
-                addAndMakeVisible (*combo);
+
+                if (widget.style == 0)
+                {
+                    combo = std::make_unique<juce::ComboBox>();
+                    combo->addItemList (items, 1);
+                    addAndMakeVisible (*combo);
+                }
+                else
+                {
+                    choice = std::make_unique<ChoiceView>();
+                    choice->items = items;
+                    choice->mode = widget.style == 2 ? ChoiceView::segmented : widget.style == 3 ? ChoiceView::stepper
+                                 : widget.style == 4 ? ChoiceView::list : ChoiceView::flat;
+                    choice->textColour = textColour();
+                    addAndMakeVisible (*choice);
+                }
+
                 makeCaption();
 
                 if (param == nullptr)
                 {
-                    combo->setEnabled (false);
+                    if (combo != nullptr) combo->setEnabled (false);
+                    if (choice != nullptr) choice->setEnabled (false);
                     break;
                 }
 
@@ -857,12 +1737,20 @@ private:
                 const int last = juce::jmax (1, items.size() - 1);
                 valueAttachment = std::make_unique<juce::ParameterAttachment> (*param, [this, last] (float v)
                 {
-                    combo->setSelectedItemIndex (juce::roundToInt (v * (float) last), juce::dontSendNotification);
+                    const int i = juce::roundToInt (v * (float) last);
+
+                    if (combo != nullptr)  combo->setSelectedItemIndex (i, juce::dontSendNotification);
+                    if (choice != nullptr) choice->setIndex (i);
                 });
-                combo->onChange = [this, last]
-                {
-                    valueAttachment->setValueAsCompleteGesture ((float) combo->getSelectedItemIndex() / (float) last);
-                };
+
+                const auto pick = [this, last] (int i) { valueAttachment->setValueAsCompleteGesture ((float) i / (float) last); };
+
+                if (combo != nullptr)
+                    combo->onChange = [this, pick] { pick (combo->getSelectedItemIndex()); };
+
+                if (choice != nullptr)
+                    choice->onChange = pick;
+
                 valueAttachment->sendInitialUpdate();
                 break;
             }
@@ -889,6 +1777,45 @@ private:
 
                 if (widget.colour != 0)
                     keys->setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, juce::Colour (widget.colour));
+
+                // looks: classic follows the theme; the rest set the key colours themselves
+                if (widget.style > 0)
+                {
+                    using K = juce::MidiKeyboardComponent;
+                    const auto down = widget.colour != 0 ? juce::Colour (widget.colour) : theme::pal().selection;
+                    const auto set = [this] (int id, juce::Colour c) { keys->setColour (id, c); };
+
+                    switch (widget.style)
+                    {
+                        case 1:   // dark
+                            set (K::whiteNoteColourId, juce::Colour (0xff2b2e35));
+                            set (K::blackNoteColourId, juce::Colour (0xff0b0c0f));
+                            set (K::keySeparatorLineColourId, juce::Colour (0xff4a4f5a));
+                            set (K::textLabelColourId, juce::Colour (0xffaab0bc));
+                            break;
+                        case 2:   // ivory
+                            set (K::whiteNoteColourId, juce::Colour (0xfff6f0de));
+                            set (K::blackNoteColourId, juce::Colour (0xff3b2f25));
+                            set (K::keySeparatorLineColourId, juce::Colour (0xffb9ab8c));
+                            set (K::textLabelColourId, juce::Colour (0xff6b5d49));
+                            break;
+                        case 3:   // flat
+                            set (K::whiteNoteColourId, juce::Colour (0xffffffff));
+                            set (K::blackNoteColourId, juce::Colour (0xff202124));
+                            set (K::keySeparatorLineColourId, juce::Colour (0xffe3e4e6));
+                            set (K::textLabelColourId, juce::Colour (0xff80848c));
+                            break;
+                        default:  // neon
+                            set (K::whiteNoteColourId, juce::Colour (0xff12141b));
+                            set (K::blackNoteColourId, juce::Colour (0xff000000));
+                            set (K::keySeparatorLineColourId, down.withAlpha (0.55f));
+                            set (K::textLabelColourId, down.withAlpha (0.7f));
+                            break;
+                    }
+
+                    set (K::keyDownOverlayColourId, down.withAlpha (widget.style == 4 ? 0.85f : 0.7f));
+                    set (K::mouseOverKeyOverlayColourId, down.withAlpha (0.3f));
+                }
 
                 addAndMakeVisible (*keys);
                 break;
@@ -941,6 +1868,7 @@ private:
     std::unique_ptr<juce::Slider> slider;
     std::unique_ptr<juce::Button> button;
     std::unique_ptr<juce::ComboBox> combo;
+    std::unique_ptr<ChoiceView> choice;
     std::unique_ptr<XYPad> xy;
     std::unique_ptr<PlayKeys> keys;
     std::unique_ptr<LatchBar> latchBar;
@@ -1531,7 +2459,16 @@ public:
 
                 if (selection.size() == 1)
                 {
-                    g.fillRect (resizeHandle (v->getBounds()));
+                    // eight handles: the corners and the middle of each side
+                    const auto b = v->getBounds();
+                    const int hs = juce::jlimit (5, 9, juce::jmin (b.getWidth(), b.getHeight()) / 4);
+
+                    for (int mask : { 1 | 2, 2, 2 | 4, 4, 4 | 8, 8, 8 | 1, 1 })
+                    {
+                        const int cx = (mask & 1) ? b.getX() : (mask & 4) ? b.getRight() : b.getCentreX();
+                        const int cy = (mask & 2) ? b.getY() : (mask & 8) ? b.getBottom() : b.getCentreY();
+                        g.fillRect (juce::Rectangle<int> (hs, hs).withCentre ({ cx, cy }));
+                    }
                 }
             }
 
@@ -1590,9 +2527,10 @@ public:
 
         // the corner handle of a lone selected widget
         if (selection.size() == 1)
-            if (auto* v = findView (*selection.begin()); v != nullptr && resizeHandle (v->getBounds()).contains (p))
+            if (auto* v = findView (*selection.begin()); v != nullptr && edgesAt (v->getBounds(), p) != 0)
             {
                 mode = Mode::resize;
+                resizeEdges = edgesAt (v->getBounds(), p);
                 active = v->getWidget().id;
                 startBounds[active] = v->getBounds();
                 mouseStart = p;
@@ -1677,32 +2615,57 @@ public:
 
         if (mode == Mode::resize)
         {
-            auto b = startBounds[active];
-            auto w = juce::jmax (16, b.getWidth() + delta.x);
-            auto h = juce::jmax (16, b.getHeight() + delta.y);
+            const auto b = startBounds[active];
+            const int minSize = 16;
+            const auto snapTo = [this] (int v) { return snap ? (v + grid / 2) / grid * grid : v; };
+            int l = b.getX(), t = b.getY(), r = b.getRight(), bt = b.getBottom();
 
-            if (snap)
-            {
-                w = juce::jmax (16, (w + grid / 2) / grid * grid);
-                h = juce::jmax (16, (h + grid / 2) / grid * grid);
-            }
+            if (resizeEdges & 1) l = snapTo (l + delta.x);
+            if (resizeEdges & 4) r = snapTo (r + delta.x);
+            if (resizeEdges & 2) t = snapTo (t + delta.y);
+            if (resizeEdges & 8) bt = snapTo (bt + delta.y);
 
-            auto box = juce::Rectangle<int> (b.getX(), b.getY(), juce::jmin (w, designW - b.getX()), juce::jmin (h, designH - b.getY()));
+            l = juce::jlimit (0, r - minSize, l);
+            t = juce::jlimit (0, bt - minSize, t);
+            r = juce::jlimit (l + minSize, designW, r);
+            bt = juce::jlimit (t + minSize, designH, bt);
 
-            // a plugin window keeps its own shape: follow whichever way you pulled further
+            // Shift keeps the proportions; a plugin window always does
+            float aspect = 0.0f;
+
             if (auto* v = findView (active); v != nullptr && v->getWidget().type == WidgetType::pluginGui && v->getWidget().guiAspect > 0.0f)
+                aspect = v->getWidget().guiAspect;
+            else if (e.mods.isShiftDown())
+                aspect = (float) b.getWidth() / (float) juce::jmax (1, b.getHeight());
+
+            if (aspect > 0.0f)
             {
-                const float a = v->getWidget().guiAspect;
-                const float pull = juce::jmax ((float) box.getWidth() / (float) b.getWidth(), (float) box.getHeight() / (float) b.getHeight());
-                int fw = juce::jmax (16, juce::roundToInt ((float) b.getWidth() * pull));
+                const bool horizontal = (resizeEdges & 5) != 0;
+                int w = r - l, h = bt - t;
 
-                if (snap)
-                    fw = juce::jmax (16, (fw + grid / 2) / grid * grid);
+                if (horizontal) h = juce::jmax (minSize, juce::roundToInt ((float) w / aspect));
+                else            w = juce::jmax (minSize, juce::roundToInt ((float) h * aspect));
 
-                box = PluginGuiHolder::fitBoxToAspect ({ b.getX(), b.getY(), fw, b.getHeight() }, a, designW, designH);
+                // the edge that was not pulled stays where it is
+                if (resizeEdges & 1) l = r - w; else r = l + w;
+                if (resizeEdges & 2) t = bt - h; else bt = t + h;
+
+                if (l < 0 || t < 0 || r > designW || bt > designH)
+                {
+                    l = juce::jmax (0, l);
+                    t = juce::jmax (0, t);
+                    r = juce::jmin (designW, r);
+                    bt = juce::jmin (designH, bt);
+
+                    // shrink the other side to keep the shape
+                    const int nw = r - l, nh = bt - t;
+
+                    if ((float) nw / (float) juce::jmax (1, nh) > aspect) { const int w2 = juce::roundToInt ((float) nh * aspect); if (resizeEdges & 1) l = r - w2; else r = l + w2; }
+                    else                                                  { const int h2 = juce::roundToInt ((float) nw / aspect); if (resizeEdges & 2) t = bt - h2; else bt = t + h2; }
+                }
             }
 
-            applyBounds (active, box);
+            applyBounds (active, { l, t, juce::jmax (minSize, r - l), juce::jmax (minSize, bt - t) });
             return;
         }
 
@@ -1727,6 +2690,26 @@ public:
 
         for (auto& [id, b] : startBounds)
             applyBounds (id, b.translated (delta.x, delta.y));
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        auto cursor = juce::MouseCursor::NormalCursor;
+
+        if (editing && selection.size() == 1)
+            if (auto* v = findView (*selection.begin()))
+                switch (edgesAt (v->getBounds(), e.getPosition()))
+                {
+                    case 1: case 4:  cursor = juce::MouseCursor::LeftRightResizeCursor; break;
+                    case 2: case 8:  cursor = juce::MouseCursor::UpDownResizeCursor; break;
+                    case 1 | 2:      cursor = juce::MouseCursor::TopLeftCornerResizeCursor; break;
+                    case 4 | 2:      cursor = juce::MouseCursor::TopRightCornerResizeCursor; break;
+                    case 1 | 8:      cursor = juce::MouseCursor::BottomLeftCornerResizeCursor; break;
+                    case 4 | 8:      cursor = juce::MouseCursor::BottomRightCornerResizeCursor; break;
+                    default: break;
+                }
+
+        setMouseCursor (cursor);
     }
 
     void mouseUp (const juce::MouseEvent&) override
@@ -1870,10 +2853,31 @@ public:
 private:
     enum class Mode { none, move, resize, marquee };
 
-    static juce::Rectangle<int> resizeHandle (juce::Rectangle<int> b)
+    // Which edges a point grabs on a selected control: 1 left, 2 top, 4 right, 8 bottom (0: none).
+    // Corners are a small square; the sides are a thin strip inside the edge.
+    static int edgesAt (juce::Rectangle<int> b, juce::Point<int> p)
     {
-        return { b.getRight() - kHandle, b.getBottom() - kHandle, kHandle, kHandle };
+        if (! b.expanded (4).contains (p))
+            return 0;
+
+        const int small = juce::jmin (b.getWidth(), b.getHeight());
+        const int corner = juce::jmin (kHandle, small / 3), side = juce::jmin (6, juce::jmax (2, small / 5));
+        const int dl = p.x - b.getX(), dr = b.getRight() - p.x, dt = p.y - b.getY(), db = b.getBottom() - p.y;
+        int mask = 0;
+
+        if (dl <= corner && dt <= corner) mask = 1 | 2;
+        else if (dr <= corner && dt <= corner) mask = 4 | 2;
+        else if (dl <= corner && db <= corner) mask = 1 | 8;
+        else if (dr <= corner && db <= corner) mask = 4 | 8;
+        else if (dl <= side) mask = 1;
+        else if (dr <= side) mask = 4;
+        else if (dt <= side) mask = 2;
+        else if (db <= side) mask = 8;
+
+        return mask;
     }
+
+    int resizeEdges = 0;
 
     WidgetView* hitWidget (juce::Point<int> p) const
     {
@@ -2079,6 +3083,11 @@ public:
             const int link = id == 1 ? 0 : id == 2 ? -1 : id >= 10 && id - 10 < (int) keyNodes.size() ? (int) keyNodes[(size_t) id - 10] : 0;
             change ("keyLink", [link] (PanelWidget& w) { w.keyLink = link; });
         };
+        ticksOpt.onClick = [this] { change ("ticks", [this] (PanelWidget& w) { w.ticks = ticksOpt.getToggleState(); }); };
+        glowOpt.onClick = [this] { change ("glow", [this] (PanelWidget& w) { w.glow = glowOpt.getToggleState(); }); };
+        roundedOpt.onClick = [this] { change ("rounded", [this] (PanelWidget& w) { w.rounded = roundedOpt.getToggleState(); }); };
+        thickBox.addItemList (thicknessNames(), 1);
+        thickBox.onChange = [this] { change ("thickness", [this] (PanelWidget& w) { w.thickness = thickBox.getSelectedId() - 1; }); };
         keyBarToggle.onClick = [this] { change ("keyBar", [this] (PanelWidget& w) { w.keyBar = keyBarToggle.getToggleState(); }); };
         octavesBox.onChange = [this] { change ("keyOctaves", [this] (PanelWidget& w) { w.keyOctaves = octavesBox.getSelectedId(); }); };
         lowBox.onChange = [this] { change ("keyLow", [this] (PanelWidget& w) { w.keyLow = lowBox.getSelectedId() - 1; }); };
@@ -2205,6 +3214,10 @@ public:
             holdToggle.setToggleState (current.meterHold, juce::dontSendNotification);
             octavesBox.setSelectedId (current.keyOctaves, juce::dontSendNotification);
             keyBarToggle.setToggleState (current.keyBar, juce::dontSendNotification);
+            ticksOpt.setToggleState (current.ticks, juce::dontSendNotification);
+            glowOpt.setToggleState (current.glow, juce::dontSendNotification);
+            roundedOpt.setToggleState (current.rounded, juce::dontSendNotification);
+            thickBox.setSelectedId (current.thickness + 1, juce::dontSendNotification);
 
             keyNodes = proc.getKeyboardNodes();
             linkBox.clear (juce::dontSendNotification);
@@ -2270,6 +3283,15 @@ public:
         audioRow.setVisible (viz || meter);
         modeRow.setVisible (meter);
         holdRow.setVisible (meter);
+
+        {
+            const auto opts = widgetOptions (type);
+            lookTicksRow.setVisible (single && opts.ticks);
+            lookGlowRow.setVisible (single && opts.glow);
+            lookRoundRow.setVisible (single && opts.rounded);
+            lookThickRow.setVisible (single && opts.thickness);
+        }
+
         speedRow.setVisible (viz);
         smoothingRow.setVisible (viz);
         rangeRow.setVisible (viz || meter);
@@ -2378,7 +3400,7 @@ private:
     std::vector<Row*> rows()
     {
         return { &captionRow, &labelRow, &iconRow, &sourceRow, &source2Row, &styleRow, &modeRow, &holdRow, &audioRow, &speedRow,
-                 &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &guiRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
+                 &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &guiRow, &lookTicksRow, &lookGlowRow, &lookRoundRow, &lookThickRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
                  &valueRow, &linksRow, &positionRow, &sizeRow, &hideLabelsRow, &backgroundRow, &backgroundPictureRow,
                  &backgroundFitRow };
     }
@@ -2555,6 +3577,8 @@ private:
     juce::ComboBox audioBox, speedBox, smoothingBox, rangeBox, octavesBox, lowBox, linkBox, modeBox;
     juce::ToggleButton holdToggle { "Peak hold and clip mark" };
     juce::ToggleButton keyBarToggle { "Show Hold buttons" };
+    juce::ToggleButton ticksOpt { "Tick marks" }, glowOpt { "Glow" }, roundedOpt { "Rounded corners" };
+    juce::ComboBox thickBox;
     std::vector<NodeUid> keyNodes, guiNodes;
     juce::ComboBox guiBox_;
     juce::TextButton pictureButton { "Choose picture..." }, backgroundChoose { "Choose..." }, backgroundClear { "Remove" };
@@ -2579,6 +3603,8 @@ private:
         octavesRow { "Octaves", { &octavesBox } }, lowRow { "Lowest key", { &lowBox } },
         linkRow { "Plays through", { &linkBox } }, keyBarRow { "Hold", { &keyBarToggle } },
         guiRow { "Plugin", { &guiBox_ } },
+        lookTicksRow { "Scale", { &ticksOpt } }, lookGlowRow { "Glow", { &glowOpt } },
+        lookRoundRow { "Corners", { &roundedOpt } }, lookThickRow { "Line weight", { &thickBox } },
         hideLabelsRow { "Labels", { &hideLabelsToggle } };
 };
 

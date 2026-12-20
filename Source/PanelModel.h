@@ -29,6 +29,12 @@ struct PanelWidget
     int textSize = 0;
     int style = 0;           // a variant that depends on the type: see widgetStyleNames
     bool showValue = true;   // knobs and sliders: the number box
+
+    // Options that most styles share (see widgetOptions). Off and 0 are the old look.
+    bool ticks = false;      // scale or tick marks
+    bool glow = false;       // a soft halo around what is lit
+    bool rounded = false;    // rounder corners
+    int thickness = 0;       // 0 as designed, 1 thin, 2 medium, 3 thick
     juce::String items;      // dropdown: the choices, separated by commas
     juce::String image;      // picture: a PNG as base64, kept inside the preset
     bool showLabel = true;   // the caption or button text
@@ -64,6 +70,7 @@ struct PanelWidget
     {
         return type == o.type && caption == o.caption && slot == o.slot && slot2 == o.slot2 && colour == o.colour
             && textColour == o.textColour && textSize == o.textSize && style == o.style && showValue == o.showValue
+            && ticks == o.ticks && glow == o.glow && rounded == o.rounded && thickness == o.thickness
             && items == o.items && image == o.image && showLabel == o.showLabel && steps == o.steps
             && stepNames == o.stepNames && icon == o.icon && vizInput == o.vizInput && vizSpeed == o.vizSpeed
             && vizSmoothing == o.vizSmoothing && vizRange == o.vizRange && keyLow == o.keyLow && keyOctaves == o.keyOctaves
@@ -122,30 +129,70 @@ struct PanelLayout
 
 inline juce::StringArray pictureFitNames() { return { "Fit", "Stretch", "Fill", "Tile" }; }
 
+// New styles are only ever added at the end of a list: presets store the number.
 inline juce::StringArray widgetStyleNames (WidgetType t)
 {
     switch (t)
     {
-        case WidgetType::knob:    return { "Classic", "Arc", "Dot" };
+        case WidgetType::knob:    return { "Classic", "Arc", "Dot", "Vintage", "Flat", "Pointer", "Segmented", "Chicken head", "Minimal", "Neon ring" };
         case WidgetType::sliderV:
-        case WidgetType::sliderH: return { "Fader", "Bar" };
-        case WidgetType::button:  return { "Toggle", "Momentary" };
-        case WidgetType::label:   return { "Left", "Centred", "Right" };
-        case WidgetType::box:     return { "Group", "Raised", "Sunken" };
-        case WidgetType::readout: return { "Percent", "0 to 1" };
+        case WidgetType::sliderH: return { "Fader", "Bar", "Channel strip", "Thin line", "Filled", "LED ladder", "Centre zero", "Ball" };
+        case WidgetType::button:  return { "Toggle", "Momentary", "Flat", "Flat (hold)", "Pill", "Pill (hold)", "Lamp", "Lamp (hold)",
+                                           "Rocker", "Outline", "Outline (hold)" };
+        case WidgetType::toggle:  return { "Switch", "Pill", "Checkbox", "Radio", "Lamp", "Rocker", "Flat" };
+        case WidgetType::dropdown: return { "Classic", "Flat", "Segmented", "Stepper", "List" };
+        case WidgetType::label:   return { "Left", "Centred", "Right", "Left plain", "Centred plain", "Right plain",
+                                           "Left underlined", "Centred underlined", "Right underlined" };
+        case WidgetType::box:     return { "Group", "Raised", "Sunken", "Outline", "Rounded", "Rounded outline", "Header bar", "Underline" };
+        case WidgetType::readout: return { "Percent", "0 to 1", "0 to 100", "Large", "Digital", "With bar" };
+        case WidgetType::meter:   return { "Bar", "Segments", "Thin", "Gradient", "Arc" };
+        case WidgetType::xy:      return { "Classic", "Crosshair", "Grid", "Dot", "Target", "Minimal" };
+        case WidgetType::keyboard: return { "Classic", "Dark", "Ivory", "Flat", "Neon" };
         case WidgetType::image:   return pictureFitNames();
         case WidgetType::visualizer: return { "Spectrum", "Spectrogram", "Waveform", "Stereo field" };
         case WidgetType::levelMeter: return { "Bars", "LEDs", "Analog needle", "Numeric" };
-        case WidgetType::xy:
-        case WidgetType::meter:
-        case WidgetType::toggle:
+        case WidgetType::pluginGui: break;
+    }
+
+    return {};
+}
+
+// Buttons: a few styles hold the button down instead of toggling.
+inline bool buttonIsMomentary (int style)
+{
+    return style == 1 || style == 3 || style == 5 || style == 7 || style == 10;
+}
+
+// Which of the shared options a type responds to.
+struct WidgetOptions { bool ticks = false, glow = false, rounded = false, thickness = false; };
+
+inline WidgetOptions widgetOptions (WidgetType t)
+{
+    switch (t)
+    {
+        case WidgetType::knob:
+        case WidgetType::sliderV:
+        case WidgetType::sliderH:  return { true, true, true, true };
+        case WidgetType::meter:    return { true, true, true, true };
+        case WidgetType::xy:       return { false, true, true, true };
+        case WidgetType::button:
+        case WidgetType::toggle:   return { false, true, true, false };
         case WidgetType::dropdown:
+        case WidgetType::box:
+        case WidgetType::readout:  return { false, false, true, false };
+        case WidgetType::label:
+        case WidgetType::image:
+        case WidgetType::visualizer:
+        case WidgetType::levelMeter:
         case WidgetType::keyboard:
         case WidgetType::pluginGui: break;
     }
 
     return {};
 }
+
+inline juce::StringArray thicknessNames() { return { "As designed", "Thin", "Medium", "Thick" }; }
+inline float thicknessFactor (int t) { return t == 1 ? 0.5f : t == 2 ? 1.5f : t == 3 ? 2.2f : 1.0f; }
 
 inline const char* widgetTypeName (WidgetType t)
 {
@@ -330,6 +377,11 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         we->setAttribute ("style", w.style);
         we->setAttribute ("showValue", w.showValue);
 
+        if (w.ticks)     we->setAttribute ("ticks", true);
+        if (w.glow)      we->setAttribute ("glow", true);
+        if (w.rounded)   we->setAttribute ("rounded", true);
+        if (w.thickness) we->setAttribute ("thickness", w.thickness);
+
         if (w.items.isNotEmpty())  we->setAttribute ("items", w.items);
         if (w.image.isNotEmpty())  we->setAttribute ("image", w.image);
 
@@ -358,8 +410,10 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         }
 
         if (w.type == WidgetType::pluginGui)
+        {
             we->setAttribute ("guiNode", w.guiNode);
             we->setAttribute ("guiAspect", (double) w.guiAspect);
+        }
 
         if (w.type == WidgetType::keyboard)
         {
@@ -418,7 +472,7 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.colour = (juce::uint32) we->getStringAttribute ("colour", "0").getLargeIntValue();
         w.textColour = (juce::uint32) we->getStringAttribute ("textColour", "0").getLargeIntValue();
         w.textSize = juce::jlimit (0, 96, we->getIntAttribute ("textSize", 0));
-        w.style = juce::jlimit (0, 3, we->getIntAttribute ("style", 0));
+        w.style = juce::jlimit (0, 31, we->getIntAttribute ("style", 0));
         w.showValue = we->getBoolAttribute ("showValue", true);
         w.items = we->getStringAttribute ("items");
         w.image = we->getStringAttribute ("image");
@@ -436,6 +490,10 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.keyLink = we->getIntAttribute ("keyLink", 0);
         w.keyBar = we->getBoolAttribute ("keyBar", true);
         w.guiNode = we->getIntAttribute ("guiNode", 0);
+        w.ticks = we->getBoolAttribute ("ticks", false);
+        w.glow = we->getBoolAttribute ("glow", false);
+        w.rounded = we->getBoolAttribute ("rounded", false);
+        w.thickness = juce::jlimit (0, 3, we->getIntAttribute ("thickness", 0));
         w.guiAspect = (float) we->getDoubleAttribute ("guiAspect", 0.0);
         w.icon = IconSpec::fromXml (*we);
         panel.nextId = juce::jmax (panel.nextId, w.id + 1);
