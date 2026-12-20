@@ -105,7 +105,7 @@ jobs:
           done
           lipo -create caps-arm64.dylib caps-x86_64.dylib -output caps.dylib
           lipo -info caps.dylib
-          strings caps.dylib | grep -q ladspa_descriptor
+          nm -gU caps.dylib | grep ladspa_descriptor
 
       - name: Package
         run: |
