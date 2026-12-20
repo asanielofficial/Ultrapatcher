@@ -110,8 +110,27 @@ namespace
             const bool on = getToggleState();
             const auto accent = onColour.withMultipliedAlpha (alpha);
             auto area = getLocalBounds().reduced (2);
-            const int height = juce::jlimit (12, juce::jmax (12, area.getHeight()), juce::roundToInt (22.0f * state.scale));
-            const int pad = juce::jmax (2, juce::roundToInt (2.0f * state.scale));
+            const bool hasText = getButtonText().isNotEmpty() || icon.isSet();
+            const float unit = look == 1 || look == 0 || look == 6 ? 2.0f : look == 5 ? 1.2f : 1.0f;   // control width in heights
+            // The control fills the box; a caption sits beside it, or underneath when the box is taller than wide.
+            const bool stacked = hasText && area.getHeight() > area.getWidth();
+            const float wide = (float) area.getWidth() * (hasText && ! stacked ? 0.45f : 1.0f) / unit;
+            const float tall = (float) area.getHeight() * (stacked ? 0.6f : 1.0f);
+            const int height = juce::jmax (8, juce::roundToInt (juce::jmin (wide, tall)));
+            juce::Rectangle<int> below;
+
+            if (stacked)
+            {
+                below = area.withTrimmedTop (height + 2);
+                area = area.removeFromTop (height).withSizeKeepingCentre (juce::roundToInt ((float) height * unit), height);
+            }
+            else if (! hasText)
+            {
+                area = area.withSizeKeepingCentre (juce::roundToInt ((float) height * unit), height);
+            }
+
+            const float sc = (float) height / 22.0f;
+            const int pad = juce::jmax (2, juce::roundToInt (2.0f * sc));
             const bool glow = on && state.glow;
 
             switch (look)
@@ -121,7 +140,7 @@ namespace
                     auto track = area.removeFromLeft (juce::jmin (area.getWidth(), height * 2)).withSizeKeepingCentre (height * 2, height).toFloat();
 
                     if (glow)
-                        looks::halo (g, track, accent, false, state.scale * 0.5f);
+                        looks::halo (g, track, accent, false, sc * 0.5f);
 
                     g.setColour (on ? accent : p.window);
                     g.fillRoundedRectangle (track, track.getHeight() * 0.5f);
@@ -136,12 +155,12 @@ namespace
                 case 2:   // checkbox
                 {
                     const auto box = area.removeFromLeft (height).withSizeKeepingCentre (height, height);
-                    drawField (g, box, state.rounded, state.scale);
+                    drawField (g, box, state.rounded, sc);
 
                     if (on)
                     {
                         if (glow)
-                            looks::halo (g, box.toFloat(), accent, false, state.scale * 0.4f);
+                            looks::halo (g, box.toFloat(), accent, false, sc * 0.4f);
 
                         g.setColour (accent);
                         g.fillRoundedRectangle (box.toFloat().reduced (3.0f), state.rounded ? 3.0f : 0.0f);
@@ -169,12 +188,12 @@ namespace
                         g.setColour (p.window);
                         g.fillEllipse (dot);
                         g.setColour (over ? accent : p.border);
-                        g.drawEllipse (dot.reduced (0.5f), juce::jmax (1.2f, 1.5f * state.scale));
+                        g.drawEllipse (dot.reduced (0.5f), juce::jmax (1.2f, 1.5f * sc));
 
                         if (on)
                         {
                             if (glow)
-                                looks::halo (g, dot.reduced (d * 0.25f), accent, true, state.scale * 0.4f);
+                                looks::halo (g, dot.reduced (d * 0.25f), accent, true, sc * 0.4f);
 
                             g.setColour (accent);
                             g.fillEllipse (dot.reduced (d * 0.25f));
@@ -183,7 +202,7 @@ namespace
                     else
                     {
                         if (glow)
-                            looks::halo (g, dot, accent, true, state.scale * 0.6f);
+                            looks::halo (g, dot, accent, true, sc * 0.6f);
 
                         g.setGradientFill (juce::ColourGradient (on ? accent.brighter (0.5f) : p.window.brighter (0.15f), dot.getCentreX() - d * 0.2f, dot.getY() + d * 0.15f,
                                                                  on ? accent.darker (0.2f) : p.window.darker (0.3f), dot.getRight(), dot.getBottom(), true));
@@ -199,12 +218,12 @@ namespace
                 {
                     const auto body = area.removeFromLeft (juce::jmin (area.getWidth(), juce::roundToInt ((float) height * 1.2f)))
                                           .withSizeKeepingCentre (juce::roundToInt ((float) height * 1.2f), height);
-                    drawField (g, body, state.rounded, state.scale);
+                    drawField (g, body, state.rounded, sc);
                     auto paddle = body.reduced (pad);
                     paddle = on ? paddle.removeFromTop (paddle.getHeight() * 55 / 100) : paddle.removeFromBottom (paddle.getHeight() * 55 / 100);
 
                     if (glow)
-                        looks::halo (g, paddle.toFloat(), accent, false, state.scale * 0.3f);
+                        looks::halo (g, paddle.toFloat(), accent, false, sc * 0.3f);
 
                     classic::raised (g, paddle, false, over);
                     g.setColour (on ? accent : p.text.withAlpha (0.35f));
@@ -217,9 +236,9 @@ namespace
                     const auto track = area.removeFromLeft (juce::jmin (area.getWidth(), height * 2)).withSizeKeepingCentre (height * 2, height).toFloat();
 
                     if (glow)
-                        looks::halo (g, track, accent, false, state.scale * 0.4f);
+                        looks::halo (g, track, accent, false, sc * 0.4f);
 
-                    const float r = state.rounded ? 4.0f * state.scale : 0.0f;
+                    const float r = state.rounded ? 4.0f * sc : 0.0f;
                     g.setColour (on ? accent : p.window.brighter (0.12f));
                     g.fillRoundedRectangle (track, r);
                     const float d = track.getHeight() - (float) pad * 2.0f;
@@ -233,9 +252,9 @@ namespace
                     auto track = area.removeFromLeft (juce::jmin (area.getWidth(), height * 2)).withSizeKeepingCentre (height * 2, height);
 
                     if (glow)
-                        looks::halo (g, track.toFloat(), accent, false, state.scale * 0.4f);
+                        looks::halo (g, track.toFloat(), accent, false, sc * 0.4f);
 
-                    drawField (g, track, state.rounded, state.scale);
+                    drawField (g, track, state.rounded, sc);
 
                     if (on)
                     {
@@ -250,8 +269,11 @@ namespace
                 }
             }
 
-            icons::drawWithText (g, icon, getButtonText(), area.withTrimmedLeft (juce::roundToInt (8.0f * state.scale)), fontOf (textSize),
-                                 textColour.withMultipliedAlpha (alpha), juce::Justification::centredLeft);
+            if (stacked)
+                icons::drawWithText (g, icon, getButtonText(), below, fontOf (textSize), textColour.withMultipliedAlpha (alpha), juce::Justification::centredTop);
+            else
+                icons::drawWithText (g, icon, getButtonText(), area.withTrimmedLeft (juce::roundToInt (8.0f * sc)), fontOf (textSize),
+                                     textColour.withMultipliedAlpha (alpha), juce::Justification::centredLeft);
         }
     };
 
@@ -1128,12 +1150,25 @@ public:
                 const int align = widget.style % 3;
                 const bool bold = widget.style < 3;
                 const bool underlined = widget.style >= 6;
-                const float size = widget.textSize > 0 ? (float) widget.textSize : (float) juce::jlimit (10, 120, getHeight() - 8);
+                const auto bounds = getLocalBounds().reduced (4, 0);
+                const juce::String shown = widget.caption.isNotEmpty() || widget.icon.isSet() ? widget.caption : juce::String ("Label");
+                float size = widget.textSize > 0 ? (float) widget.textSize : (float) juce::jlimit (8, 120, getHeight() - 8);
+
+                if (widget.textSize == 0 && shown.isNotEmpty())      // automatic size: shrink until the words fit the width
+                {
+                    juce::GlyphArrangement glyphs;
+                    glyphs.addLineOfText (fontOf (size, bold ? juce::Font::bold : juce::Font::plain), shown, 0.0f, 0.0f);
+                    const float wide = glyphs.getBoundingBox (0, -1, true).getWidth();
+                    const float room = (float) bounds.getWidth() - (widget.icon.isSet() ? size * 1.3f : 0.0f);
+
+                    if (wide > room && room > 0.0f)
+                        size = juce::jmax (8.0f, size * room / wide);
+                }
+
                 const auto ink = widget.textColour != 0 ? textColour()
                                  : widget.colour != 0 ? theme::readableOn (colour(), p.face) : p.text;
-                const auto bounds = getLocalBounds().reduced (4, 0);
                 icons::drawWithText (g, widget.icon,
-                                     widget.caption.isNotEmpty() || widget.icon.isSet() ? widget.caption : juce::String ("Label"),
+                                     shown,
                                      bounds, fontOf (size, bold ? juce::Font::bold : juce::Font::plain), ink,
                                      align == 1 ? juce::Justification::centred
                                      : align == 2 ? juce::Justification::centredRight
@@ -1649,8 +1684,8 @@ private:
                              : widget.caption.isNotEmpty() || widget.icon.isSet() ? widget.caption : juce::String ("Button");
                 made->icon = widget.icon;
                 made->textSize = textSize (13.0f);
-                static const int buttonLooks[] = { 0, 0, 1, 1, 2, 2, 4, 4, 5, 3, 3 };
-                made->look = buttonLooks[juce::jlimit (0, 10, widget.style)];
+                static const int buttonLooks[] = { 0, 1, 2, 4, 5, 3 };
+                made->look = buttonLooks[juce::jlimit (0, 5, widget.style)];
                 made->setButtonText (widget.icon.isSet() ? juce::String() : made->text);
                 button = std::move (made);
                 button->getProperties().set ("textSize", widget.textSize);
@@ -1660,7 +1695,7 @@ private:
                 {
                     button->setEnabled (false);
                 }
-                else if (buttonIsMomentary (widget.style))   // momentary: on only while held
+                else if (widget.momentary)   // momentary: on only while held
                 {
                     valueAttachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float v)
                     {
@@ -3083,6 +3118,7 @@ public:
             const int link = id == 1 ? 0 : id == 2 ? -1 : id >= 10 && id - 10 < (int) keyNodes.size() ? (int) keyNodes[(size_t) id - 10] : 0;
             change ("keyLink", [link] (PanelWidget& w) { w.keyLink = link; });
         };
+        momentaryOpt.onClick = [this] { change ("momentary", [this] (PanelWidget& w) { w.momentary = momentaryOpt.getToggleState(); }); };
         ticksOpt.onClick = [this] { change ("ticks", [this] (PanelWidget& w) { w.ticks = ticksOpt.getToggleState(); }); };
         glowOpt.onClick = [this] { change ("glow", [this] (PanelWidget& w) { w.glow = glowOpt.getToggleState(); }); };
         roundedOpt.onClick = [this] { change ("rounded", [this] (PanelWidget& w) { w.rounded = roundedOpt.getToggleState(); }); };
@@ -3214,6 +3250,7 @@ public:
             holdToggle.setToggleState (current.meterHold, juce::dontSendNotification);
             octavesBox.setSelectedId (current.keyOctaves, juce::dontSendNotification);
             keyBarToggle.setToggleState (current.keyBar, juce::dontSendNotification);
+            momentaryOpt.setToggleState (current.momentary, juce::dontSendNotification);
             ticksOpt.setToggleState (current.ticks, juce::dontSendNotification);
             glowOpt.setToggleState (current.glow, juce::dontSendNotification);
             roundedOpt.setToggleState (current.rounded, juce::dontSendNotification);
@@ -3286,6 +3323,7 @@ public:
 
         {
             const auto opts = widgetOptions (type);
+            momentaryRow.setVisible (single && type == WidgetType::button);
             lookTicksRow.setVisible (single && opts.ticks);
             lookGlowRow.setVisible (single && opts.glow);
             lookRoundRow.setVisible (single && opts.rounded);
@@ -3400,7 +3438,7 @@ private:
     std::vector<Row*> rows()
     {
         return { &captionRow, &labelRow, &iconRow, &sourceRow, &source2Row, &styleRow, &modeRow, &holdRow, &audioRow, &speedRow,
-                 &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &guiRow, &lookTicksRow, &lookGlowRow, &lookRoundRow, &lookThickRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
+                 &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &guiRow, &momentaryRow, &lookTicksRow, &lookGlowRow, &lookRoundRow, &lookThickRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
                  &valueRow, &linksRow, &positionRow, &sizeRow, &hideLabelsRow, &backgroundRow, &backgroundPictureRow,
                  &backgroundFitRow };
     }
@@ -3577,7 +3615,7 @@ private:
     juce::ComboBox audioBox, speedBox, smoothingBox, rangeBox, octavesBox, lowBox, linkBox, modeBox;
     juce::ToggleButton holdToggle { "Peak hold and clip mark" };
     juce::ToggleButton keyBarToggle { "Show Hold buttons" };
-    juce::ToggleButton ticksOpt { "Tick marks" }, glowOpt { "Glow" }, roundedOpt { "Rounded corners" };
+    juce::ToggleButton momentaryOpt { "Momentary (on while held)" }, ticksOpt { "Tick marks" }, glowOpt { "Glow" }, roundedOpt { "Rounded corners" };
     juce::ComboBox thickBox;
     std::vector<NodeUid> keyNodes, guiNodes;
     juce::ComboBox guiBox_;
@@ -3603,7 +3641,7 @@ private:
         octavesRow { "Octaves", { &octavesBox } }, lowRow { "Lowest key", { &lowBox } },
         linkRow { "Plays through", { &linkBox } }, keyBarRow { "Hold", { &keyBarToggle } },
         guiRow { "Plugin", { &guiBox_ } },
-        lookTicksRow { "Scale", { &ticksOpt } }, lookGlowRow { "Glow", { &glowOpt } },
+        momentaryRow { "Action", { &momentaryOpt } }, lookTicksRow { "Scale", { &ticksOpt } }, lookGlowRow { "Glow", { &glowOpt } },
         lookRoundRow { "Corners", { &roundedOpt } }, lookThickRow { "Line weight", { &thickBox } },
         hideLabelsRow { "Labels", { &hideLabelsToggle } };
 };

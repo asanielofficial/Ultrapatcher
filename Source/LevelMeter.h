@@ -126,8 +126,10 @@ public:
         }
 
         const bool horizontal = area.getWidth() > area.getHeight() * 1.25f;
-        auto readout = horizontal ? area.removeFromRight (juce::jmin (60, area.getWidth() / 3))
-                                  : area.removeFromBottom (14);
+        const bool tiny = getWidth() < 70 || getHeight() < 60;
+        auto readout = tiny ? juce::Rectangle<int>()
+                            : horizontal ? area.removeFromRight (juce::jmin (60, area.getWidth() / 3))
+                                         : area.removeFromBottom (14);
 
         g.setFont (12.0f);
         g.setColour (pal.text);
@@ -135,13 +137,16 @@ public:
 
         // the scale: marks every 6, 12 or 20 dB
         const float step = range <= 36.0f ? 6.0f : range <= 72.0f ? 12.0f : 24.0f;
-        const int scaleSize = horizontal ? 12 : 26;
+        const int scaleSize = tiny ? 0 : horizontal ? 12 : 26;
         auto scale = horizontal ? area.removeFromBottom (scaleSize) : area.removeFromLeft (scaleSize);
         auto barArea = area.reduced (horizontal ? 0 : 2, horizontal ? 2 : 0);
 
+        if (! horizontal)       // the end labels are centred on their marks, so leave them room
+            barArea.reduce (0, 5);
+
         g.setFont (10.0f);
 
-        for (float db = 0.0f; db >= lo; db -= step)
+        for (float db = 0.0f; db >= lo && ! tiny; db -= step)
         {
             const float at = fraction (db, lo, hi);
             g.setColour (pal.text.withAlpha (0.6f));

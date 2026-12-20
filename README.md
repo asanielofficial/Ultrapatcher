@@ -104,6 +104,8 @@ Open **Panel** and press **Edit**.
   readouts, XY pads, keyboards, boxes and labels). New styles are added after the older
   ones, so existing presets look the same. Where they apply, the inspector also offers
   **Ticks**, **Glow**, **Rounded** and **Line weight**.
+  A button's **Momentary** option makes it on only while held. A switch fills its box (centred, or
+  with its caption beside or underneath it), and labels shrink to fit their width.
 - A **Keyboard** can span one to seven octaves from the key you choose.
 - **Arrange** aligns, spaces and resizes a selection. **Snap** and **Grid**
   control the editing grid.

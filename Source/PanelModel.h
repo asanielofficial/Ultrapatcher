@@ -35,6 +35,7 @@ struct PanelWidget
     bool glow = false;       // a soft halo around what is lit
     bool rounded = false;    // rounder corners
     int thickness = 0;       // 0 as designed, 1 thin, 2 medium, 3 thick
+    bool momentary = false;  // buttons: on only while held, instead of toggling
     juce::String items;      // dropdown: the choices, separated by commas
     juce::String image;      // picture: a PNG as base64, kept inside the preset
     bool showLabel = true;   // the caption or button text
@@ -70,7 +71,7 @@ struct PanelWidget
     {
         return type == o.type && caption == o.caption && slot == o.slot && slot2 == o.slot2 && colour == o.colour
             && textColour == o.textColour && textSize == o.textSize && style == o.style && showValue == o.showValue
-            && ticks == o.ticks && glow == o.glow && rounded == o.rounded && thickness == o.thickness
+            && ticks == o.ticks && glow == o.glow && rounded == o.rounded && thickness == o.thickness && momentary == o.momentary
             && items == o.items && image == o.image && showLabel == o.showLabel && steps == o.steps
             && stepNames == o.stepNames && icon == o.icon && vizInput == o.vizInput && vizSpeed == o.vizSpeed
             && vizSmoothing == o.vizSmoothing && vizRange == o.vizRange && keyLow == o.keyLow && keyOctaves == o.keyOctaves
@@ -137,8 +138,7 @@ inline juce::StringArray widgetStyleNames (WidgetType t)
         case WidgetType::knob:    return { "Classic", "Arc", "Dot", "Vintage", "Flat", "Pointer", "Segmented", "Chicken head", "Minimal", "Neon ring" };
         case WidgetType::sliderV:
         case WidgetType::sliderH: return { "Fader", "Bar", "Channel strip", "Thin line", "Filled", "LED ladder", "Centre zero", "Ball" };
-        case WidgetType::button:  return { "Toggle", "Momentary", "Flat", "Flat (hold)", "Pill", "Pill (hold)", "Lamp", "Lamp (hold)",
-                                           "Rocker", "Outline", "Outline (hold)" };
+        case WidgetType::button:  return { "Classic", "Flat", "Pill", "Lamp", "Rocker", "Outline" };
         case WidgetType::toggle:  return { "Switch", "Pill", "Checkbox", "Radio", "Lamp", "Rocker", "Flat" };
         case WidgetType::dropdown: return { "Classic", "Flat", "Segmented", "Stepper", "List" };
         case WidgetType::label:   return { "Left", "Centred", "Right", "Left plain", "Centred plain", "Right plain",
@@ -157,10 +157,14 @@ inline juce::StringArray widgetStyleNames (WidgetType t)
     return {};
 }
 
-// Buttons: a few styles hold the button down instead of toggling.
-inline bool buttonIsMomentary (int style)
+// Buttons used to fold "hold" into the style list; older presets are converted on load.
+inline void upgradeOldButtonStyle (int oldStyle, int& style, bool& momentary)
 {
-    return style == 1 || style == 3 || style == 5 || style == 7 || style == 10;
+    static const int look[] = { 0, 0, 1, 1, 2, 2, 3, 3, 4, 5, 5 };
+    static const bool hold[] = { false, true, false, true, false, true, false, true, false, false, true };
+    const int i = juce::jlimit (0, 10, oldStyle);
+    style = look[i];
+    momentary = hold[i];
 }
 
 // Which of the shared options a type responds to.
@@ -381,6 +385,7 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         if (w.glow)      we->setAttribute ("glow", true);
         if (w.rounded)   we->setAttribute ("rounded", true);
         if (w.thickness) we->setAttribute ("thickness", w.thickness);
+        if (w.type == WidgetType::button) { we->setAttribute ("btn", 2); if (w.momentary) we->setAttribute ("momentary", true); }
 
         if (w.items.isNotEmpty())  we->setAttribute ("items", w.items);
         if (w.image.isNotEmpty())  we->setAttribute ("image", w.image);
@@ -444,6 +449,7 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
 inline PanelLayout panelFromXml (const juce::XmlElement* e)
 {
     PanelLayout panel;
+    std::vector<int> oldButtons;   // buttons saved before "momentary" became its own option
 
     if (e == nullptr)
         return panel;
@@ -496,6 +502,18 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.thickness = juce::jlimit (0, 3, we->getIntAttribute ("thickness", 0));
         w.guiAspect = (float) we->getDoubleAttribute ("guiAspect", 0.0);
         w.icon = IconSpec::fromXml (*we);
+
+        if (w.type == WidgetType::button)
+        {
+            if (we->hasAttribute ("btn"))
+                w.momentary = we->getBoolAttribute ("momentary", false);
+            else
+            {
+                upgradeOldButtonStyle (w.style, w.style, w.momentary);
+                oldButtons.push_back (w.id);
+            }
+        }
+
         panel.nextId = juce::jmax (panel.nextId, w.id + 1);
         panel.widgets.push_back (std::move (w));
     }
@@ -516,6 +534,14 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
                         LinkProperty::textColour, LinkProperty::caption, LinkProperty::source })
             if (le->getStringAttribute ("property") == linkPropertyName (p))
                 l.property = p;
+
+        if (l.property == LinkProperty::style && std::find (oldButtons.begin(), oldButtons.end(), l.target) != oldButtons.end())
+        {
+            bool unused = false;
+            int converted = 0;
+            upgradeOldButtonStyle (l.value.getIntValue(), converted, unused);
+            l.value = juce::String (converted);
+        }
 
         panel.links.push_back (std::move (l));
     }
