@@ -31,7 +31,7 @@ jobs:
         with:
           msystem: MINGW64
           update: false
-          install: mingw-w64-x86_64-gcc make bzip2 curl zip
+          install: mingw-w64-x86_64-gcc make bzip2 curl zip perl
 
       - name: Fetch CAPS
         run: |
@@ -48,7 +48,7 @@ jobs:
         run: |
           cd work/caps-${CAPS_VERSION}
           # The sources name compiler built-ins as template arguments, which Apple clang rejects.
-          grep -rl '__builtin_' . --include='*.h' --include='*.cc' | xargs sed -i -E 's/v4f_map<__builtin_(sinf|cosf|[a-z0-9]+)>/v4f_map<\1>/g'
+          grep -rl '__builtin_' . --include='*.h' --include='*.cc' | xargs perl -pi -e 's/v4f_map<__builtin_(\w+)>/v4f_map<$1>/g'
           srcs=$(find . -name '*.cc' | sort)
           echo "$srcs"
           g++ -O2 -ffast-math -fno-strict-aliasing -DNDEBUG -std=gnu++14 -msse2 -mfpmath=sse -I. -Idsp -I../../external/ladspa -include ../../installer/ladspa/caps-compat.h \
@@ -95,7 +95,7 @@ jobs:
         run: |
           cd work/caps-${CAPS_VERSION}
           # The sources name compiler built-ins as template arguments, which Apple clang rejects.
-          grep -rl '__builtin_' . --include='*.h' --include='*.cc' | xargs sed -i -E 's/v4f_map<__builtin_(sinf|cosf|[a-z0-9]+)>/v4f_map<\1>/g'
+          grep -rl '__builtin_' . --include='*.h' --include='*.cc' | xargs perl -pi -e 's/v4f_map<__builtin_(\w+)>/v4f_map<$1>/g'
           srcs=$(find . -name '*.cc' | sort)
           for arch in arm64 x86_64; do
             flags=""
