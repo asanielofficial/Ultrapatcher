@@ -158,14 +158,20 @@ juce::String refreshEntry (IndexEntry& e)
     if (e.repo.isEmpty())
         return "This entry has no GitHub repository";
 
-    auto repo = githubGet ("/repos/" + e.repo);
+    // An entry with a release tag is a build made for the index (it may live in a repository that has
+    // other releases), so its details are kept as written and only that release is read.
+    if (e.releaseTag.isEmpty())
+    {
+        auto repo = githubGet ("/repos/" + e.repo);
 
-    if (! repo.ok)
-        return repo.error;
+        if (! repo.ok)
+            return repo.error;
 
-    applyRepoJson (e, repo.json);
+        applyRepoJson (e, repo.json);
+    }
 
-    auto release = githubGet ("/repos/" + e.repo + "/releases/latest");
+    auto release = githubGet ("/repos/" + e.repo + (e.releaseTag.isNotEmpty() ? "/releases/tags/" + juce::URL::addEscapeChars (e.releaseTag, false)
+                                                                               : juce::String ("/releases/latest")));
 
     if (release.ok)
         e.release = parseRelease (release.json);

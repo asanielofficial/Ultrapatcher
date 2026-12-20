@@ -1,0 +1,143 @@
+name: LADSPA pack
+
+# Builds LADSPA libraries that upstream only ships for Linux, for Windows and macOS, and
+# publishes them as the pre-release "ladspa-pack". The Library in Ultrapatcher installs from it.
+# Run it by hand: Actions > LADSPA pack > Run workflow.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CAPS_VERSION: 0.9.26
+  # MD5 sums of caps_0.9.26.tar.bz2 as published by distributions (the tarball and Debian's repack).
+  CAPS_MD5: "3c3eb99856f0d21b5a7212622ff0b55f 36b30c7c7db2d2bc5f4f54077e97b5ee"
+
+jobs:
+  windows:
+    name: CAPS (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc make bzip2 curl zip
+
+      - name: Fetch CAPS
+        run: |
+          mkdir -p work && cd work
+          curl -fsSL -o caps.tar.bz2 "http://quitte.de/dsp/caps_${CAPS_VERSION}.tar.bz2" \
+            || curl -fsSL -o caps.tar.bz2 "https://deb.debian.org/debian/pool/main/c/caps/caps_${CAPS_VERSION}.orig.tar.bz2"
+          sum=$(md5sum caps.tar.bz2 | cut -d' ' -f1)
+          echo "md5 $sum"
+          case " $CAPS_MD5 " in *" $sum "*) ;; *) echo "Unexpected CAPS archive"; exit 1;; esac
+          tar xjf caps.tar.bz2
+          ls
+
+      - name: Build
+        run: |
+          cd work/caps-${CAPS_VERSION}
+          srcs=$(find . -name '*.cc' | sort)
+          echo "$srcs"
+          g++ -O2 -ffast-math -fno-strict-aliasing -DNDEBUG -std=gnu++14 -msse2 -mfpmath=sse -I. -Idsp -I../../external/ladspa \
+            -shared -static -static-libgcc -static-libstdc++ -o caps.dll $srcs
+          strings caps.dll | grep -q ladspa_descriptor
+          ls -l caps.dll
+
+      - name: Package
+        run: |
+          mkdir pack
+          cp work/caps-${CAPS_VERSION}/caps.dll pack/
+          cp work/caps-${CAPS_VERSION}/COPYING pack/COPYING-caps.txt || true
+          echo "CAPS ${CAPS_VERSION}, the C* Audio Plugin Suite, by Tim Goetze (GPL-3.0-or-later). http://quitte.de/dsp/caps.html" > pack/README.txt
+          (cd pack && zip -r ../ladspa-pack-windows-x86_64.zip .)
+          cp work/caps.tar.bz2 caps-source.tar.bz2
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pack-windows
+          path: |
+            ladspa-pack-windows-x86_64.zip
+            caps-source.tar.bz2
+
+  macos:
+    name: CAPS (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Fetch CAPS
+        run: |
+          mkdir -p work && cd work
+          curl -fsSL -o caps.tar.bz2 "http://quitte.de/dsp/caps_${CAPS_VERSION}.tar.bz2" \
+            || curl -fsSL -o caps.tar.bz2 "https://deb.debian.org/debian/pool/main/c/caps/caps_${CAPS_VERSION}.orig.tar.bz2"
+          sum=$(md5 -q caps.tar.bz2)
+          echo "md5 $sum"
+          case " $CAPS_MD5 " in *" $sum "*) ;; *) echo "Unexpected CAPS archive"; exit 1;; esac
+          tar xjf caps.tar.bz2
+
+      # One universal library for Apple silicon and Intel. The host looks for .dylib files.
+      - name: Build
+        run: |
+          cd work/caps-${CAPS_VERSION}
+          srcs=$(find . -name '*.cc' | sort)
+          for arch in arm64 x86_64; do
+            flags=""
+            [ "$arch" = x86_64 ] && flags="-msse2 -mfpmath=sse"
+            clang++ -arch $arch -mmacosx-version-min=10.15 -O2 -ffast-math -fno-strict-aliasing -DNDEBUG -std=gnu++14 \
+              -Wno-everything $flags -I. -Idsp -I../../external/ladspa -dynamiclib -o caps-$arch.dylib $srcs
+          done
+          lipo -create caps-arm64.dylib caps-x86_64.dylib -output caps.dylib
+          lipo -info caps.dylib
+          strings caps.dylib | grep -q ladspa_descriptor
+
+      - name: Package
+        run: |
+          mkdir pack
+          cp work/caps-${CAPS_VERSION}/caps.dylib pack/
+          cp work/caps-${CAPS_VERSION}/COPYING pack/COPYING-caps.txt || true
+          echo "CAPS ${CAPS_VERSION}, the C* Audio Plugin Suite, by Tim Goetze (GPL-3.0-or-later). http://quitte.de/dsp/caps.html" > pack/README.txt
+          (cd pack && zip -r ../ladspa-pack-macos-universal.zip .)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pack-macos
+          path: ladspa-pack-macos-universal.zip
+
+  publish:
+    name: Publish the pack
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+
+      - name: Update the ladspa-pack pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l files
+          notes="LADSPA libraries built for Windows and macOS (CAPS ${CAPS_VERSION}, GPL-3.0-or-later). Install them from the Library in Ultrapatcher. Source: caps-source.tar.bz2, or http://quitte.de/dsp/caps.html"
+          if gh release view ladspa-pack > /dev/null 2>&1; then
+            gh release edit ladspa-pack --prerelease --notes "$notes"
+          else
+            gh release create ladspa-pack --target "$GITHUB_SHA" --prerelease --title "LADSPA pack" --notes "$notes"
+          fi
+          gh release upload ladspa-pack files/* --clobber

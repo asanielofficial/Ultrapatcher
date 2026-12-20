@@ -179,6 +179,7 @@ namespace library
     struct IndexEntry
     {
         juce::String id, name, vendor, library, kind, category, licence, repo, homepage, description, source;
+        juce::String releaseTag;     // read this release instead of the repository's latest
         juce::StringArray formats, platforms, tags;
         int stars = 0;
         juce::String updated;
@@ -224,6 +225,7 @@ namespace library
         e.category = v["category"].toString();
         e.licence = v["licence"].toString();
         e.repo = v["repo"].toString();
+        e.releaseTag = v["releaseTag"].toString();
         e.homepage = v["homepage"].toString();
         e.description = v["description"].toString();
         e.source = v["source"].toString();
@@ -266,6 +268,7 @@ namespace library
         o->setProperty ("category", e.category);
         o->setProperty ("licence", e.licence);
         o->setProperty ("repo", e.repo);
+        if (e.releaseTag.isNotEmpty()) o->setProperty ("releaseTag", e.releaseTag);
         o->setProperty ("homepage", e.homepage);
         o->setProperty ("description", e.description);
         o->setProperty ("source", e.source);

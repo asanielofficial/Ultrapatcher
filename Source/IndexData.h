@@ -399,6 +399,34 @@ R"JSON({
 "stars": 0
 },
 {
+"id": "ladspa-pack-caps",
+"name": "CAPS (Windows and macOS build)",
+"vendor": "Tim Goetze",
+"library": "CAPS",
+"kind": "Effect",
+"category": "Other",
+"licence": "GPL-3.0-or-later",
+"repo": "asanielofficial/Ultrapatcher",
+"releaseTag": "ladspa-pack",
+"homepage": "http://quitte.de/dsp/caps.html",
+"description": "The C* Audio Plugin Suite: guitar amps and pedals, reverbs, compressors, EQs, phasers and more. Built for Windows and macOS by this project, since upstream ships it for Linux only.",
+"source": "LV2/LADSPA collections",
+"formats": [
+"LADSPA"
+],
+"platforms": [
+"windows",
+"macos"
+],
+"tags": [
+"collection",
+"ladspa",
+"amp",
+"reverb"
+],
+"stars": 0
+},
+{
 "id": "swh-plugins",
 "name": "SWH plugins",
 "vendor": "Steve Harris",

@@ -155,6 +155,9 @@ blacklisted and skipped instead of taking Ultrapatcher down, and results are kep
 come in. Keep the helper beside the app; without it the scan falls back to in-process.
 LADSPA is hosted on Windows, macOS and Linux (Windows folders include
 `%ProgramFiles%\LADSPA`, `%ProgramFiles%\Audacity\Plug-Ins` and `LADSPA_PATH`).
+Most LADSPA libraries only ship for Linux, so the Library lists a **CAPS** build for Windows and
+macOS that this project compiles (the *LADSPA pack* workflow in `.github/workflows`, run by hand; it
+publishes the `ladspa-pack` pre-release that the Library installs from).
 
 **Formats** (Scan finds them in the usual places; you can also drop a file on the
 window or use Add from file):
