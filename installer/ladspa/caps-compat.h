@@ -18,3 +18,11 @@ typedef uint64_t __uint64_t;
 static inline long random (void) { return (((long) rand() << 15) ^ (long) rand()) & 0x7fffffffL; }
 static inline void srandom (unsigned s) { srand (s); }
 #endif
+
+// exp10 is a GNU extension.
+#if defined(_WIN32) || defined(__APPLE__)
+static inline float caps_exp10f (float x) { return expf (x * 2.30258509299404568402f); }
+static inline double caps_exp10 (double x) { return exp (x * 2.30258509299404568402); }
+#define exp10f caps_exp10f
+#define exp10 caps_exp10
+#endif
