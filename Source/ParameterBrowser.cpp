@@ -217,7 +217,7 @@ private:
                                      isMappedFrom (UltrapatcherProcessor::modSlot (m)));
 
         juce::PopupMenu menu;
-        menu.addSubMenu ("Map to knob", knobMenu);
+        menu.addSubMenu ("Map to macro", knobMenu);
         menu.addSubMenu ("Map to modulator", modMenu);
         menu.addSeparator();
         menu.addItem (1, "Edit ranges...", ! mappings.empty());

@@ -204,7 +204,7 @@ int UltrapatcherProcessor::bindParamToNewWidget (NodeUid uid, int paramIndex, ju
 
     if (slot < 0)
     {
-        setError ("All 128 knobs are in use");
+        setError ("All 128 macros are in use");
         return 0;
     }
 
@@ -248,7 +248,7 @@ bool UltrapatcherProcessor::bindParamToWidget (int widgetId, NodeUid uid, int pa
 
             if (slot < 0)
             {
-                setError ("All 128 knobs are in use");
+                setError ("All 128 macros are in use");
                 return false;
             }
         }

@@ -53,3 +53,7 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PanelView)
 };
+
+// A macro on the Surface is drawn and played by the same control a panel would use.
+std::unique_ptr<juce::Component> makeMacroControl (UltrapatcherProcessor&, const PanelWidget&);
+void updateMacroControl (juce::Component&, const PanelWidget&);

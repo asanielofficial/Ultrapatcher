@@ -309,6 +309,96 @@ inline bool widgetCanHaveIcon (WidgetType t)
     return t != WidgetType::image && t != WidgetType::visualizer && t != WidgetType::keyboard && t != WidgetType::levelMeter && t != WidgetType::pluginGui;
 }
 
+// How one of the eight macros on the Surface is drawn and played. Defaults are the knob it always was.
+struct MacroLook
+{
+    int type = 0;                 // see macroTypeNames
+    int style = 0;                // as in widgetStyleNames for that type
+    juce::uint32 colour = 0, textColour = 0;
+    bool ticks = false, glow = false, rounded = false;
+    int thickness = 0;
+
+    bool isDefault() const
+    {
+        return type == 0 && style == 0 && colour == 0 && textColour == 0 && ! ticks && ! glow && ! rounded && thickness == 0;
+    }
+
+    bool operator== (const MacroLook& o) const
+    {
+        return type == o.type && style == o.style && colour == o.colour && textColour == o.textColour
+            && ticks == o.ticks && glow == o.glow && rounded == o.rounded && thickness == o.thickness;
+    }
+
+    void toXml (juce::XmlElement& e) const
+    {
+        if (type)       e.setAttribute ("lookType", type);
+        if (style)      e.setAttribute ("lookStyle", style);
+        if (colour)     e.setAttribute ("lookColour", juce::String ((juce::int64) colour));
+        if (textColour) e.setAttribute ("lookText", juce::String ((juce::int64) textColour));
+        if (ticks)      e.setAttribute ("lookTicks", true);
+        if (glow)       e.setAttribute ("lookGlow", true);
+        if (rounded)    e.setAttribute ("lookRounded", true);
+        if (thickness)  e.setAttribute ("lookThick", thickness);
+    }
+
+    static MacroLook fromXml (const juce::XmlElement& e)
+    {
+        MacroLook l;
+        l.type = juce::jlimit (0, 4, e.getIntAttribute ("lookType", 0));
+        l.style = juce::jlimit (0, 31, e.getIntAttribute ("lookStyle", 0));
+        l.colour = (juce::uint32) e.getStringAttribute ("lookColour", "0").getLargeIntValue();
+        l.textColour = (juce::uint32) e.getStringAttribute ("lookText", "0").getLargeIntValue();
+        l.ticks = e.getBoolAttribute ("lookTicks", false);
+        l.glow = e.getBoolAttribute ("lookGlow", false);
+        l.rounded = e.getBoolAttribute ("lookRounded", false);
+        l.thickness = juce::jlimit (0, 3, e.getIntAttribute ("lookThick", 0));
+        return l;
+    }
+};
+
+// What a macro can be: a knob, a switch, a (vertical) slider, a button or a dropdown.
+inline juce::StringArray macroTypeNames() { return { "Knob", "Switch", "Slider", "Button", "Dropdown" }; }
+
+inline WidgetType macroWidgetType (int type)
+{
+    switch (type)
+    {
+        case 1:  return WidgetType::toggle;
+        case 2:  return WidgetType::sliderV;
+        case 3:  return WidgetType::button;
+        case 4:  return WidgetType::dropdown;
+        default: return WidgetType::knob;
+    }
+}
+
+// The panel control that draws and plays a macro.
+inline PanelWidget macroAsWidget (int slot, const MacroLook& look, int steps, const juce::String& stepNames)
+{
+    PanelWidget w;
+    w.type = macroWidgetType (look.type);
+    w.slot = slot;
+    w.style = juce::jlimit (0, juce::jmax (0, widgetStyleNames (w.type).size() - 1), look.style);
+    w.colour = look.colour;
+    w.textColour = look.textColour;
+    w.ticks = look.ticks;
+    w.glow = look.glow;
+    w.rounded = look.rounded;
+    w.thickness = look.thickness;
+    w.showLabel = look.type == 3;     // the name sits under the macro; a button still needs a word on it
+    w.caption = look.type == 3 ? "On" : juce::String();
+    w.showValue = true;
+    w.steps = steps;
+    w.stepNames = stepNames;
+    w.id = 0;
+
+    if (w.type == WidgetType::dropdown)
+        w.items = stepNames.isNotEmpty() ? stepNames
+                : steps > 1 ? [steps] { juce::StringArray n; for (int i = 1; i <= steps; ++i) n.add (juce::String (i)); return n.joinIntoString (","); }()
+                            : juce::String ("Low, Mid, High");
+
+    return w;
+}
+
 inline juce::StringArray widgetChoices (const PanelWidget& w)
 {
     auto items = juce::StringArray::fromTokens (w.items.isNotEmpty() ? w.items : juce::String ("One, Two, Three"), ",", "");

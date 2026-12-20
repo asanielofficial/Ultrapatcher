@@ -776,7 +776,7 @@ private:
     juce::Label viewHeading { {}, "Window" }, startHeading { {}, "When the window opens" }, panelHeading { {}, "Panel editor" };
     juce::Label zoomLabel { {}, "Zoom" }, viewLabel { {}, "Show" }, gridLabel { {}, "Grid size" };
     juce::ComboBox zoomBox, viewBox, gridBox;
-    juce::ToggleButton showLeft { "Show the plugin and parameter list" }, showBottom { "Show the surface and modulators" },
+    juce::ToggleButton showLeft { "Show the plugin and parameter list" }, showBottom { "Show the macros and modulators" },
                        startParams { "Start on the Parameters list" }, startMods { "Start on Modulators" },
                        rememberSize { "Remember the window size" }, snap { "Snap controls to the grid" },
                        showGrid { "Show grid dots" };
@@ -1797,7 +1797,7 @@ void UltrapatcherEditor::showViewMenu()
     };
 
     item (menu, "Plugin and parameter list", options.showLeft, [] (UiOptions& o) { o.showLeft = ! o.showLeft; });
-    item (menu, "Surface and modulators", options.showBottom, [] (UiOptions& o) { o.showBottom = ! o.showBottom; });
+    item (menu, "Macros and modulators", options.showBottom, [] (UiOptions& o) { o.showBottom = ! o.showBottom; });
 
     for (int percent : { 75, 90, 100, 110, 125, 150, 175, 200 })
         item (zoomMenu, juce::String (percent) + "%", options.zoom == percent, [percent] (UiOptions& o) { o.zoom = percent; });

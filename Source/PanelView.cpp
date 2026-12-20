@@ -5,6 +5,7 @@
 #include "LevelMeter.h"
 #include "LinkEditor.h"
 #include "Theme.h"
+#include "MacroLookEditor.h"
 
 namespace
 {
@@ -3057,6 +3058,7 @@ public:
         });
 
         labelToggle.onClick = [this] { change ("label", [this] (PanelWidget& w) { w.showLabel = labelToggle.getToggleState(); }); };
+        macroLooksButton.onClick = [this] { Overlay::show (*this, std::make_unique<MacroLookEditor> (proc, 0, true), "Macro looks"); };
         hideLabelsToggle.onClick = [this]
         {
             proc.rememberPanel();
@@ -3196,7 +3198,7 @@ public:
 
         for (int i = 0; i < UltrapatcherProcessor::kPoolSize; ++i)
         {
-            const auto name = "Knob " + juce::String (i + 1) + ": " + proc.getSourceName (i);
+            const auto name = "Macro " + juce::String (i + 1) + ": " + proc.getSourceName (i);
             source.addItem (name, 2 + i);
             source2.addItem (name, 2 + i);
         }
@@ -3240,7 +3242,7 @@ public:
             labelToggle.setToggleState (current.showLabel, juce::dontSendNotification);
             iconButton.setButtonText (current.icon.isSet() ? "Icon: " + current.icon.name : juce::String ("Choose icon..."));
             ticksButton.setButtonText (current.steps > 1 ? juce::String (current.steps) + " positions..."
-                                       : proc.getSlotSteps (current.slot) > 1 ? juce::String ("From the knob...")
+                                       : proc.getSlotSteps (current.slot) > 1 ? juce::String ("From the macro...")
                                                                               : juce::String ("Smooth..."));
             audioBox.setSelectedId (current.vizInput ? 2 : 1, juce::dontSendNotification);
             speedBox.setSelectedId (current.vizSpeed + 1, juce::dontSendNotification);
@@ -3335,6 +3337,7 @@ public:
         rangeRow.setVisible (viz || meter);
         linksRow.setVisible (single || panelMode);
         hideLabelsRow.setVisible (panelMode);
+        macroLooksRow.setVisible (panelMode);
         sourceRow.setVisible (single && widgetHasSource (type));
         source2Row.setVisible (single && type == WidgetType::xy);
         styleRow.setVisible (! styles.isEmpty());
@@ -3439,7 +3442,7 @@ private:
     {
         return { &captionRow, &labelRow, &iconRow, &sourceRow, &source2Row, &styleRow, &modeRow, &holdRow, &audioRow, &speedRow,
                  &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &guiRow, &momentaryRow, &lookTicksRow, &lookGlowRow, &lookRoundRow, &lookThickRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
-                 &valueRow, &linksRow, &positionRow, &sizeRow, &hideLabelsRow, &backgroundRow, &backgroundPictureRow,
+                 &valueRow, &linksRow, &positionRow, &sizeRow, &hideLabelsRow, &macroLooksRow, &backgroundRow, &backgroundPictureRow,
                  &backgroundFitRow };
     }
 
@@ -3611,6 +3614,7 @@ private:
     juce::ComboBox source, source2, styleBox, colourBox, textColourBox, textSizeBox, backgroundBox, backgroundFitBox;
     juce::ToggleButton valueToggle { "Show value" }, labelToggle { "Show the text" },
                        hideLabelsToggle { "Hide every control's text" };
+    juce::TextButton macroLooksButton { "Macro looks..." };
     juce::TextButton iconButton, ticksButton, linksButton;
     juce::ComboBox audioBox, speedBox, smoothingBox, rangeBox, octavesBox, lowBox, linkBox, modeBox;
     juce::ToggleButton holdToggle { "Peak hold and clip mark" };
@@ -3643,10 +3647,22 @@ private:
         guiRow { "Plugin", { &guiBox_ } },
         momentaryRow { "Action", { &momentaryOpt } }, lookTicksRow { "Scale", { &ticksOpt } }, lookGlowRow { "Glow", { &glowOpt } },
         lookRoundRow { "Corners", { &roundedOpt } }, lookThickRow { "Line weight", { &thickBox } },
-        hideLabelsRow { "Labels", { &hideLabelsToggle } };
+        hideLabelsRow { "Labels", { &hideLabelsToggle } },
+        macroLooksRow { "Macros", { &macroLooksButton } };
 };
 
 //==============================================================================
+std::unique_ptr<juce::Component> makeMacroControl (UltrapatcherProcessor& proc, const PanelWidget& w)
+{
+    return std::make_unique<WidgetView> (proc, w);
+}
+
+void updateMacroControl (juce::Component& c, const PanelWidget& w)
+{
+    if (auto* view = dynamic_cast<WidgetView*> (&c))
+        view->update (w);
+}
+
 PanelView::PanelView (UltrapatcherProcessor& p) : proc (p)
 {
     content = std::make_unique<PanelContent> (proc);

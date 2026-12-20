@@ -1,6 +1,8 @@
 #include "SurfacePanel.h"
 #include "MappingEditor.h"
 #include "Dialogs.h"
+#include "PanelView.h"
+#include "MacroLookEditor.h"
 
 //==============================================================================
 class SurfacePanel::KnobCell : public juce::Component
@@ -9,21 +11,14 @@ public:
     KnobCell (UltrapatcherProcessor& p, int slotIndex)
         : proc (p), slot (slotIndex), colour (sourceColour (slotIndex))
     {
-        addAndMakeVisible (knob);
         addAndMakeVisible (nameLabel);
         addAndMakeVisible (mappingsButton);
 
         setMouseCursor (juce::MouseCursor::DraggingHandCursor);
         nameLabel.setMouseCursor (juce::MouseCursor::DraggingHandCursor);
         nameLabel.addMouseListener (this, false);
-        knob.setMouseCursor (juce::MouseCursor::NormalCursor);
         mappingsButton.setMouseCursor (juce::MouseCursor::NormalCursor);
 
-        knob.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        knob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 16);
-        knob.setNumDecimalPlacesToDisplay (2);
-        knob.setColour (juce::Slider::rotarySliderFillColourId, colour);
-        knob.setColour (juce::Slider::thumbColourId, colour);
         attach();
 
         nameLabel.setJustificationType (juce::Justification::centred);
@@ -55,7 +50,7 @@ public:
         const int count = (int) proc.getSlotTargets (slot).size();
         mappingsButton.setButtonText (count == 0 ? "Not mapped" : juce::String (count) + (count == 1 ? " target" : " targets"));
 
-        if (proc.getSlotSteps (slot) != steps || proc.getSlotStepNames (slot) != stepNames)
+        if (proc.getSlotSteps (slot) != steps || proc.getSlotStepNames (slot) != stepNames || ! (proc.getSlotLook (slot) == look))
             attach();
 
         icon = proc.getSlotIcon (slot);
@@ -122,8 +117,13 @@ public:
         }
 
         nameLabel.setBounds (nameRow);
-        knob.setBounds (area.withSizeKeepingCentre (juce::jlimit (60, juce::jmax (60, area.getWidth() - 34), area.getHeight() - 14),
-                                                    area.getHeight()));
+        if (control != nullptr)
+        {
+            // a knob stays round; the others use the room
+            control->setBounds (look.type == 0 ? area.withSizeKeepingCentre (juce::jlimit (60, juce::jmax (60, area.getWidth() - 34), area.getHeight() - 14),
+                                                                              area.getHeight())
+                                               : area.reduced (2, 0));
+        }
     }
 
     // The card is a handle everywhere its controls are not, its name included.
@@ -141,21 +141,27 @@ public:
     }
 
 private:
-    juce::String defaultName() const { return "Knob " + juce::String (slot + 1); }
+    juce::String defaultName() const { return "Macro " + juce::String (slot + 1); }
 
-    // the attachment sets the slider's range, so steps go on after it
+    // The control is the same one a panel would use, so it follows the macro's steps, type and style.
     void attach()
     {
-        attachment.reset();
-        knob.getProperties().remove ("steps");
-        knob.textFromValueFunction = nullptr;
-        knob.valueFromTextFunction = nullptr;
-        attachment = std::make_unique<juce::SliderParameterAttachment> (*proc.getPoolParameter (slot), knob, nullptr);
         steps = proc.getSlotSteps (slot);
         stepNames = proc.getSlotStepNames (slot);
-        makeStepped (knob, steps, stepNames);
-        knob.updateText();
-        knob.repaint();
+        const auto previous = look;
+        look = proc.getSlotLook (slot);
+        const auto widget = macroAsWidget (slot, look, steps, stepNames);
+
+        if (control != nullptr && previous.type == look.type)
+        {
+            updateMacroControl (*control, widget);
+        }
+        else
+        {
+            control = makeMacroControl (proc, widget);
+            addAndMakeVisible (*control);
+            control->toBack();
+        }
     }
 
     void editSteps()
@@ -163,7 +169,7 @@ private:
         juce::Component::SafePointer<KnobCell> safe (this);
 
         Overlay::show (*this, std::make_unique<StepsEditor> (steps, stepNames,
-            "The knob's targets snap to these positions, from the mouse, automation and modulation alike.",
+            "The macro's targets snap to these positions, from the mouse, automation and modulation alike.",
             [safe] (int n, const juce::String& names)
             {
                 if (safe != nullptr)
@@ -195,6 +201,7 @@ private:
     {
         juce::PopupMenu menu;
         const bool mapped = ! proc.getSlotTargets (slot).empty();
+        menu.addItem (6, "Look...");
         menu.addItem (4, "Ticks...");
         menu.addItem (5, "Icon...");
         menu.addSeparator();
@@ -218,6 +225,7 @@ private:
             else if (result == 3)  safeThis->proc.setSlotCustomName (safeThis->slot, {});
             else if (result == 4)  safeThis->editSteps();
             else if (result == 5)  safeThis->editIcon();
+            else if (result == 6)  Overlay::show (*safeThis, std::make_unique<MacroLookEditor> (safeThis->proc, safeThis->slot, false), "Macro look");
         });
     }
 
@@ -230,10 +238,10 @@ private:
     IconSpec icon;
     juce::Rectangle<int> iconArea;
 
-    juce::Slider knob;
+    MacroLook look;
+    std::unique_ptr<juce::Component> control;
     juce::Label nameLabel;
     juce::TextButton mappingsButton { "Not mapped" };
-    std::unique_ptr<juce::SliderParameterAttachment> attachment;
 };
 
 //==============================================================================

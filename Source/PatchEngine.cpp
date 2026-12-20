@@ -852,7 +852,7 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
         const auto& k = knobs[(size_t) slot];
 
         // a knob the panel uses keeps its value too, even with nothing mapped
-        if (k.targets.empty() && k.customName.isEmpty() && k.steps == 0 && ! k.icon.isSet()
+        if (k.targets.empty() && k.customName.isEmpty() && k.steps == 0 && ! k.icon.isSet() && k.look.isDefault()
             && ! (slot < kPoolSize && panelUsesKnob (slot)))
             continue;
 
@@ -867,6 +867,7 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
         }
 
         k.icon.toXml (*e);
+        k.look.toXml (*e);
 
         if (slot < kPoolSize)
             e->setAttribute ("value", (double) pool[(size_t) slot]->get());
@@ -993,6 +994,7 @@ UltrapatcherProcessor::SavedPatch UltrapatcherProcessor::parsePatch (const juce:
                 k.steps = juce::jlimit (0, 128, e->getIntAttribute ("steps", 0));
                 k.stepNames = e->getStringAttribute ("stepNames");
                 k.icon = IconSpec::fromXml (*e);
+                k.look = MacroLook::fromXml (*e);
 
                 for (auto* te : e->getChildWithTagNameIterator ("TARGET"))
                 {
@@ -1245,6 +1247,7 @@ void UltrapatcherProcessor::applyWiring (SavedPatch& patch)
         knobs[(size_t) k.slot].steps = k.steps;
         knobs[(size_t) k.slot].stepNames = k.stepNames;
         knobs[(size_t) k.slot].icon = k.icon;
+        knobs[(size_t) k.slot].look = k.look;
         rebuildSlot (k.slot);
 
         for (const auto& t : k.targets)

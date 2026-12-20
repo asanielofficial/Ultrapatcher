@@ -170,7 +170,7 @@ public:
     juce::RangedAudioParameter* getPoolParameter (int slot) const;   // knob slots only
     std::vector<MapTarget> getSlotTargets (int slot) const;
     juce::String getSlotDisplayName (int slot) const;   // a knob's own name, or empty
-    juce::String getSourceName (int slot) const;        // always something to show: "Knob 3", "Mod 2 LFO"
+    juce::String getSourceName (int slot) const;        // always something to show: "Macro 3", "Mod 2 LFO"
 
     // Modulators (message thread, except output).
     ModulatorProcessor* getModulator (int index) const;
@@ -188,6 +188,8 @@ public:
     void setSlotSteps (int slot, int steps, const juce::String& names);
     IconSpec getSlotIcon (int slot) const;
     void setSlotIcon (int slot, const IconSpec&);
+    MacroLook getSlotLook (int slot) const;
+    void setSlotLook (int slot, const MacroLook&);
 
     // The latest audio for the panel's visualizers. They count themselves in, so
     // nothing is copied while none are open.
@@ -327,7 +329,7 @@ private:
                        bool isMaster = false; juce::String builtIn; int channels = 0; };
     struct SavedChain { int id = 0; juce::String name; NodeUid stripUid = 0; std::vector<NodeUid> devices; };
     struct SavedKnob { int slot = 0; juce::String name; float value = -1.0f; std::vector<MapTarget> targets;
-                       int steps = 0; juce::String stepNames; IconSpec icon; };   // value < 0: not saved
+                       int steps = 0; juce::String stepNames; IconSpec icon; MacroLook look; };   // value < 0: not saved
     struct SavedPatch
     {
         std::vector<SavedNode> nodes;
@@ -357,7 +359,7 @@ private:
         float lastPoolApplied = 0.0f;
         float lastHostedSeen = 0.0f;
     };
-    struct KnobMeta { juce::String customName; std::vector<MapTarget> targets; int steps = 0; juce::String stepNames; IconSpec icon; };
+    struct KnobMeta { juce::String customName; std::vector<MapTarget> targets; int steps = 0; juce::String stepNames; IconSpec icon; MacroLook look; };
 
     // patch (patch.cpp)
     NodeRecord* findNode (NodeUid);

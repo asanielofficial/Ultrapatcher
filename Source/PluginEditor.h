@@ -162,7 +162,7 @@ private:
     ToolButton presetMenuButton { "...", "dots", "Preset menu" };
     ToolButton pluginsTab     { "Plugins", "plugin" };
     ToolButton paramsTab      { "Parameters", "faders" };
-    ToolButton surfaceTab     { "Surface", "knob" };
+    ToolButton surfaceTab     { "Macros", "knob" };
     ToolButton modsTab        { "Modulators", "sine" };
     ToolButton libraryButton  { "Library", "book", "Plugin library: installed plugins and open-source plugins" };
     ToolButton settingsButton { "Settings", "gear", "Settings" };

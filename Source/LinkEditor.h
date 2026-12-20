@@ -289,7 +289,7 @@ private:
 
                 case LinkProperty::source:
                     for (int k = 0; k < UltrapatcherProcessor::kPoolSize; ++k)
-                        valueBox.addItem ("Knob " + juce::String (k + 1) + ": " + owner.proc.getSourceName (k), k + 1);
+                        valueBox.addItem ("Macro " + juce::String (k + 1) + ": " + owner.proc.getSourceName (k), k + 1);
 
                     valueBox.setSelectedId (link.value.getIntValue() + 1, juce::dontSendNotification);
                     valueBox.onChange = [this] { setValue (juce::String (valueBox.getSelectedId() - 1)); };
@@ -430,7 +430,7 @@ private:
             w.slot = proc.findFreeKnobSlot();
 
             if (w.slot < 0)
-                status.setText ("All knobs are in use, so this control cannot hold a value.", juce::dontSendNotification);
+                status.setText ("All macros are in use, so this control cannot hold a value.", juce::dontSendNotification);
             else
                 proc.updateWidget (w);
         }

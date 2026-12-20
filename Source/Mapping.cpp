@@ -57,7 +57,7 @@ juce::String UltrapatcherProcessor::getSourceName (int slot) const
     if (slot < kPoolSize)
     {
         const auto name = getSlotDisplayName (slot);
-        return name.isNotEmpty() ? name : "Knob " + juce::String (slot + 1);
+        return name.isNotEmpty() ? name : "Macro " + juce::String (slot + 1);
     }
 
     const int m = slot - kPoolSize;
@@ -134,6 +134,21 @@ void UltrapatcherProcessor::setSlotIcon (int slot, const IconSpec& icon)
 
     markDirty();
     knobs[(size_t) slot].icon = icon;
+    sendChangeMessage();
+}
+
+MacroLook UltrapatcherProcessor::getSlotLook (int slot) const
+{
+    return juce::isPositiveAndBelow (slot, kPoolSize) ? knobs[(size_t) slot].look : MacroLook();
+}
+
+void UltrapatcherProcessor::setSlotLook (int slot, const MacroLook& look)
+{
+    if (! juce::isPositiveAndBelow (slot, kPoolSize) || knobs[(size_t) slot].look == look)
+        return;
+
+    markDirty();
+    knobs[(size_t) slot].look = look;
     sendChangeMessage();
 }
 

@@ -14,8 +14,11 @@ result. Builds as a VST3 and as a standalone application.
   MIDI effects, sidechains and multi-out plugins. See below.
 - **Mixer and keyboard:** built in, see below.
 - **Nested nodes:** a rack or a patcher can be a node inside another.
-- **Surface knobs:** each knob can drive many parameters, each with its own
-  range. Drag a knob's frame or name onto a parameter in the Parameters list.
+- **Macros:** eight controls along the bottom, each driving many parameters, each with its own
+  range. Drag a macro's frame or name onto a parameter in the Parameters list. A macro is a knob
+  unless you change it: its **Look...** (right-click menu) picks a switch, vertical slider, button
+  or dropdown, with its style, colours, ticks, glow, rounded corners and line weight. The same
+  settings are in the Panel inspector (**Macro looks...**) with nothing selected.
 - **Modulators:** LFO, random and envelope follower, mapped the same way.
 - **Front panel:** your own layout of controls and visualizers for playing a
   patch, with controls that can change each other.
@@ -56,7 +59,7 @@ All mixer settings can be mapped to knobs like any parameter.
 
 ## Ticks and icons
 
-Press the button under a surface knob (or right-click the knob's frame):
+Press the button under a macro (or right-click its frame):
 
 - **Ticks...** gives the knob a set number of positions, with marks around it.
   Its targets snap to them, from the mouse, automation and modulation alike.
@@ -78,8 +81,7 @@ Open **Panel** and press **Edit**.
 - The inspector on the right sets source, style, colours, text size and whether
   the number is shown. With nothing selected it sets the panel's size and
   background colour or picture.
-- Knobs and sliders can have **Ticks** of their own, or follow their surface
-  knob's. Each control can have an **Icon**, and **Show the text** hides its
+- Knobs and sliders can have **Ticks** of their own, or follow their macro's. Each control can have an **Icon**, and **Show the text** hides its
   label. With nothing selected, **Hide every control's text** hides them all.
 - A **Visualizer** shows a spectrum, spectrogram, waveform or stereo field of
   the plugin's output or dry input, with speed, smoothing and level range.
