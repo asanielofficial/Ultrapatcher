@@ -7,9 +7,18 @@ result. Builds as a VST3 and as a standalone application.
 ## What it does
 
 - **Patcher view:** hosted plugins as nodes, connected with audio and MIDI cords.
+  The canvas has no limit to the right or downwards: it grows past your furthest node, scrolls
+  with the wheel (Shift+wheel sideways) and remembers where you were looking in the preset.
+  **Ctrl+D** duplicates the selected nodes, and holding **Ctrl** (or Alt) while dragging a node
+  drags out a copy. A copy is wired in series straight after its original, so a serial chain stays
+  serial. The same works on rack devices and panel controls, and a macro's menu can copy it into
+  the next empty macro.
   Drag from a port to connect, or drop a node on a cord to splice it in.
 - **Rack view:** the same plugins as parallel chains, each with volume, pan,
   mute and solo, all summing into a master.
+  The Patcher and Rack buttons switch without losing anything: converting a patch to a rack turns
+  each serial run of plugins into a chain (parallel runs become separate chains); parts that cannot
+  be arranged that way go bypassed into an *Unplaced* chain after a warning.
 - **Plugin formats and kinds:** VST3, CLAP, LV2, Audio Units and LADSPA; instruments,
   MIDI effects, sidechains and multi-out plugins. See below.
 - **Mixer and keyboard:** built in, see below.

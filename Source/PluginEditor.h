@@ -188,6 +188,7 @@ private:
     bool errorStrip = false;
 
     PatchCanvas  canvas;
+    CanvasViewport canvasView;
     RackView     rackView;
     SurfacePanel surface;
     ParameterBrowser paramBrowser;

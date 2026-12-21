@@ -8,14 +8,28 @@
 // The Patcher canvas: nodes you drag around, cords you pull between ports.
 //  - Drag from an output port to an input port to connect (audio or MIDI).
 //  - Drop an unconnected node onto a cord to splice it in.
-//  - Drag a rectangle on empty space to select several nodes. Shift, Ctrl or
+//  - Drag a rectangle on empty space to select several nodes. Shift or
 //    Cmd-click adds or removes one. Dragging any selected node moves them all.
 //  - Delete removes the selected cord or nodes. Removing a node bridges the
 //    cords around it so signal keeps flowing.
+//  - Ctrl+D copies the selection; holding Ctrl (or Alt) while dragging a node drags out a copy.
 //  - Ctrl or Cmd+A selects everything. Escape clears the selection.
 //  - Double-click a node to open its plugin window.
 //  - A mixer shows its used inputs and one spare; dropping a cord on its body
 //    takes the first free one.
+// Scrolls the canvas and reports where it is looking.
+class CanvasViewport : public juce::Viewport
+{
+public:
+    std::function<void (juce::Point<int>)> onScrolled;
+
+    void visibleAreaChanged (const juce::Rectangle<int>& area) override
+    {
+        if (onScrolled)
+            onScrolled (area.getPosition());
+    }
+};
+
 class PatchCanvas : public juce::Component
 {
 public:
@@ -29,8 +43,10 @@ public:
     void clearSelection();
     void selectInRect (juce::Rectangle<float> area, bool additive);   // canvas coordinates
     void deleteSelection();                                           // Input and Output stay
+    void duplicateSelection();                                        // Ctrl+D: copies go in series right after their originals
 
     void refresh();   // re-read the patch from the processor and repaint
+    void fitToContent();   // the canvas is as big as its nodes need, and never smaller than the view
 
     std::function<void()> onSelectionChanged;
     std::function<void (NodeUid)> onOpenNode;
@@ -42,6 +58,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
     bool keyPressed (const juce::KeyPress&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
     static constexpr float kNodeW = 150.0f, kNodeH = 80.0f;
 
@@ -61,6 +78,7 @@ private:
     int portsShown (const PatchNodeInfo&, bool output = false) const;   // audio inputs drawn on a node
     int freePort (NodeUid) const;
     float heightOf (const PatchNodeInfo&) const;
+    float baseWidth() const;   // the visible width: where the Output sits until it is moved
     bool hasPort (const PatchNodeInfo&, bool midi, bool output) const;
     PortHit hitPort (juce::Point<float>) const;
     NodeUid hitNode (juce::Point<float>) const;
@@ -83,6 +101,10 @@ private:
     juce::Point<float> dragMouseStart;
     bool dragStartedUnconnected = false;
     bool dragMoved = false, dragWasSelected = false, dragAdditive = false;
+    bool dragCopy = false, copyStarted = false, copyPending = false;   // Ctrl or Alt held: drag out copies
+    int copyGeneration = 0;
+    int seenScrollRevision = -1;
+    bool fitting = false;
     std::set<NodeUid> marqueeBase;                     // selection kept while adding with a marquee
     juce::Point<float> marqueeStart, marqueeEnd;
     PortHit cordFrom;

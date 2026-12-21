@@ -164,6 +164,31 @@ private:
         }
     }
 
+    // Copies this macro's name, targets and ranges, steps, icon and look into the first macro with nothing mapped.
+    void duplicateToEmpty()
+    {
+        for (int other = 0; other < UltrapatcherProcessor::kKnobs; ++other)
+        {
+            if (other == slot || ! proc.getSlotTargets (other).empty() || proc.getSlotDisplayName (other).isNotEmpty()
+                || ! (proc.getSlotLook (other) == MacroLook()))
+                continue;
+
+            proc.setSlotCustomName (other, proc.getSlotDisplayName (slot));
+            const auto targets = proc.getSlotTargets (slot);
+
+            for (size_t i = 0; i < targets.size(); ++i)
+                if (proc.addTarget (other, targets[i].uid, targets[i].paramIndex))
+                    proc.setTargetRange (other, (int) proc.getSlotTargets (other).size() - 1, targets[i].rangeMin, targets[i].rangeMax);
+
+            proc.setSlotSteps (other, proc.getSlotSteps (slot), proc.getSlotStepNames (slot));
+            proc.setSlotIcon (other, proc.getSlotIcon (slot));
+            proc.setSlotLook (other, proc.getSlotLook (slot));
+            return;
+        }
+
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "No empty macro", "All eight macros are in use.");
+    }
+
     void editSteps()
     {
         juce::Component::SafePointer<KnobCell> safe (this);
@@ -201,6 +226,7 @@ private:
     {
         juce::PopupMenu menu;
         const bool mapped = ! proc.getSlotTargets (slot).empty();
+        menu.addItem (7, "Duplicate to the next empty macro");
         menu.addItem (6, "Look...");
         menu.addItem (4, "Ticks...");
         menu.addItem (5, "Icon...");
@@ -225,6 +251,7 @@ private:
             else if (result == 3)  safeThis->proc.setSlotCustomName (safeThis->slot, {});
             else if (result == 4)  safeThis->editSteps();
             else if (result == 5)  safeThis->editIcon();
+            else if (result == 7)  safeThis->duplicateToEmpty();
             else if (result == 6)  Overlay::show (*safeThis, std::make_unique<MacroLookEditor> (safeThis->proc, safeThis->slot, false), "Macro look");
         });
     }

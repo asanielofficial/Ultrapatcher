@@ -597,6 +597,192 @@ void UltrapatcherProcessor::doAddPlugin (const juce::PluginDescription& desc, co
         });
 }
 
+void UltrapatcherProcessor::duplicateNodes (std::vector<NodeUid> originals, std::vector<juce::Point<float>> where,
+                                            std::function<void (std::vector<NodeUid>)> done)
+{
+    struct Run
+    {
+        std::vector<NodeUid> originals, copies;
+        std::vector<juce::Point<float>> where;
+        std::function<void (std::vector<NodeUid>)> done;
+        juce::WeakReference<UltrapatcherProcessor> self;
+        std::function<void (size_t)> next;
+    };
+
+    auto run = std::make_shared<Run>();
+    run->originals = std::move (originals);
+    run->where = std::move (where);
+    run->done = std::move (done);
+    run->self = this;
+
+    run->next = [run] (size_t index)
+    {
+        if (run->self == nullptr)
+            return;
+
+        if (index >= run->originals.size())
+        {
+            auto finished = run->done;
+            auto copies = run->copies;
+            run->next = nullptr;   // breaks the cycle
+
+            if (finished)
+                finished (copies);
+
+            return;
+        }
+
+        const auto pos = index < run->where.size() ? run->where[index] : juce::Point<float> (-1.0f, -1.0f);
+
+        run->self->duplicateOne (run->originals[index], pos, [run, index] (NodeUid copy)
+        {
+            run->copies.push_back (copy);
+
+            if (run->next)
+                run->next (index + 1);
+        });
+    };
+
+    run->next (0);
+}
+
+// Joins the copy to the patch: the original's outgoing cords leave the copy instead, and the
+// original feeds the copy, so a serial chain stays serial with the copy right after it.
+void UltrapatcherProcessor::wireCopyAfter (NodeUid original, NodeUid copy)
+{
+    if (mode != RackMode::patcher)
+        return;
+
+    bool anyAudio = false, anyMidi = false;
+
+    for (const auto& c : cords)
+        if (c.src == original || c.dst == original)
+            (c.midi ? anyMidi : anyAudio) = true;
+
+    for (const auto& c : std::vector<Cord> (cords))
+    {
+        if (c.src != original)
+            continue;
+
+        const bool fits = c.midi ? midiOutOf (copy) : audioOutputsOf (copy) > c.srcPort;
+
+        if (! fits)
+            continue;
+
+        removeCordInternal (c);
+        addCordInternal ({ copy, c.dst, c.midi, c.port, c.srcPort });
+    }
+
+    if (anyAudio && audioOutputsOf (original) > 0 && audioInputsOf (copy) > 0)
+        addCordInternal ({ original, copy, false, 0, 0 });
+
+    if (anyMidi && midiOutOf (original) && midiInOf (copy))
+        addCordInternal ({ original, copy, true });
+
+    lastError.clear();
+}
+
+void UltrapatcherProcessor::duplicateOne (NodeUid uid, juce::Point<float> pos, std::function<void (NodeUid)> done)
+{
+    const auto* rec = findNode (uid);
+
+    if (rec == nullptr || rec->isStrip || rec->isMaster || uid == kInputUid || uid == kOutputUid || rec->graphNode == nullptr)
+    {
+        done (0);
+        return;
+    }
+
+    lastError.clear();
+    const auto desc = rec->desc;
+    const auto name = rec->name;
+    const auto kind = rec->builtIn;
+    const int channels = rec->channels;
+    const bool container = rec->isContainer;
+    const bool bypassed = rec->bypassed;
+    const auto here = rec->pos;
+    juce::MemoryBlock state;
+    rec->graphNode->getProcessor()->getStateInformation (state);
+
+    auto* chain = chainOfDevice (uid);
+    const int chainId = chain != nullptr ? chain->id : 0;
+    int after = 0;
+
+    if (chain != nullptr)
+        after = (int) (std::find (chain->devices.begin(), chain->devices.end(), uid) - chain->devices.begin()) + 1;
+
+    if (pos.x < 0.0f)
+        pos = { here.x < 0.0f ? 24.0f : here.x + 30.0f, here.y + 30.0f };
+
+    juce::WeakReference<UltrapatcherProcessor> weak (this);
+
+    auto finish = [weak, uid, chainId, after, bypassed, done] (NodeUid copy)
+    {
+        if (weak == nullptr)
+            return;
+
+        if (copy != 0)
+        {
+            if (chainId != 0)
+                weak->moveDevice (copy, chainId, after);
+            else
+                weak->wireCopyAfter (uid, copy);
+
+            if (bypassed)
+                weak->setNodeBypassed (copy, true);
+
+            weak->patchChanged();
+        }
+
+        done (copy);
+    };
+
+    if (container)
+    {
+        auto* nested = dynamic_cast<UltrapatcherProcessor*> (rec->graphNode->getProcessor());
+        const auto nestedMode = nested != nullptr ? nested->getMode() : RackMode::patcher;
+        const auto saved = activeChainId;
+        activeChainId = chainId != 0 ? chainId : activeChainId;
+        const auto copy = installContainer (nestedMode, name, state, 0, pos, false, chainId != 0, false);
+        activeChainId = saved;
+        finish (copy);
+        return;
+    }
+
+    if (kind.isNotEmpty())
+    {
+        const auto saved = activeChainId;
+        activeChainId = chainId != 0 ? chainId : activeChainId;
+        const auto copy = installBuiltIn (kind, channels, state, 0, pos, false, chainId != 0);
+        activeChainId = saved;
+        finish (copy);
+        return;
+    }
+
+    const double sr = getSampleRate() > 0 ? getSampleRate() : 44100.0;
+    const int    bs = getBlockSize()  > 0 ? getBlockSize()  : 512;
+
+    formatManager.createPluginInstanceAsync (desc, sr, bs,
+        [weak, desc, state, pos, chainId, finish] (std::unique_ptr<juce::AudioPluginInstance> instance, const juce::String& error)
+        {
+            if (weak == nullptr)
+                return;
+
+            if (instance == nullptr)
+            {
+                weak->setError (error.isNotEmpty() ? error : "Could not copy " + desc.name);
+                finish (0);
+                return;
+            }
+
+            if (state.getSize() > 0)
+                instance->setStateInformation (state.getData(), (int) state.getSize());
+
+            const auto copy = chainId != 0 ? weak->installIntoChain (std::move (instance), desc, chainId)
+                                           : weak->installNode (std::move (instance), desc, 0, pos, false, false);
+            finish (copy);
+        });
+}
+
 // Removes a node and everything that points at it, with no signalling.
 void UltrapatcherProcessor::removeNodeCore (NodeUid uid)
 {
@@ -766,6 +952,7 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
     xml.setAttribute ("presetPath", presetFile.getFullPathName());
     xml.setAttribute ("modified", isModified());
     xml.setAttribute ("view", panelViewActive ? "panel" : "patch");
+    if (patchScroll.x != 0 || patchScroll.y != 0) { xml.setAttribute ("scrollX", patchScroll.x); xml.setAttribute ("scrollY", patchScroll.y); }
     panelToXml (panel, xml);
     xml.setAttribute ("mode", mode == RackMode::rack ? "rack" : "patcher");
     xml.setAttribute ("nextUid", (int) nextUid);
@@ -906,6 +1093,7 @@ UltrapatcherProcessor::SavedPatch UltrapatcherProcessor::parsePatch (const juce:
     p.modified = xml.getBoolAttribute ("modified", false);
     p.panel = panelFromXml (xml.getChildByName ("PANEL"));
     p.panelView = xml.getStringAttribute ("view") == "panel";
+    p.scroll = { xml.getIntAttribute ("scrollX", 0), xml.getIntAttribute ("scrollY", 0) };
 
     auto readPoint = [] (const juce::XmlElement* e, juce::Point<float> fallback)
     {
@@ -1155,6 +1343,8 @@ void UltrapatcherProcessor::restorePatch (SavedPatch patch, bool fromHistory)
         panel.nextId = juce::jmax (panel.nextId, keepPanelId);
 
     panelViewActive = patch.panelView;
+    patchScroll = patch.scroll;
+    ++patchScrollRevision;
 
     inputPos = patch.inputPos;
     outputPos = patch.outputPos;

@@ -528,6 +528,9 @@ void RackView::mouseDown (const juce::MouseEvent& e)
         dragUid = uid;
         dragStartMouse = p;
         dragging = false;
+        mouseHeld = true;
+        dragCopy = e.mods.isCtrlDown() || e.mods.isAltDown();
+        copyPending = false;
         return;
     }
 
@@ -579,6 +582,41 @@ void RackView::mouseDrag (const juce::MouseEvent& e)
     if (! dragging && p.getDistanceFrom (dragStartMouse) < 6)
         return;
 
+    if (dragCopy && ! copyPending && ! dragging)
+    {
+        // pull a copy out of the device: it appears after the original and follows the pointer
+        copyPending = true;
+        dragging = true;
+        const auto original = dragUid;
+        dragUid = 0;
+        juce::Component::SafePointer<RackView> safeThis (this);
+
+        proc.duplicateNodes ({ original }, {}, [safeThis, original] (std::vector<NodeUid> copies)
+        {
+            if (safeThis == nullptr)
+                return;
+
+            auto& self = *safeThis;
+            self.copyPending = false;
+            const auto copy = copies.empty() || copies.front() == 0 ? original : copies.front();
+            int chainId = 0;
+
+            for (const auto& c : self.proc.getChains())
+                if (std::find (c.devices.begin(), c.devices.end(), copy) != c.devices.end())
+                    chainId = c.id;
+
+            self.select (copy, chainId);
+            self.dragUid = self.mouseHeld ? copy : 0;
+            self.dragging = self.mouseHeld;
+            self.repaint();
+        });
+
+        return;
+    }
+
+    if (copyPending)
+        return;
+
     dragging = true;
     dragPos = p;
     updateDropTarget (p);
@@ -587,6 +625,7 @@ void RackView::mouseDrag (const juce::MouseEvent& e)
 
 void RackView::mouseUp (const juce::MouseEvent&)
 {
+    mouseHeld = false;
     const auto uid = dragUid;
     const bool wasDragging = dragging;
     const int chain = dropChain, index = dropIndex;
@@ -619,8 +658,37 @@ void RackView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDe
     repaint();
 }
 
+void RackView::duplicateSelected()
+{
+    if (selectedDevice == 0)
+        return;
+
+    juce::Component::SafePointer<RackView> safeThis (this);
+
+    proc.duplicateNodes ({ selectedDevice }, {}, [safeThis] (std::vector<NodeUid> copies)
+    {
+        if (safeThis == nullptr || copies.empty() || copies.front() == 0)
+            return;
+
+        int chainId = 0;
+
+        for (const auto& c : safeThis->proc.getChains())
+            if (std::find (c.devices.begin(), c.devices.end(), copies.front()) != c.devices.end())
+                chainId = c.id;
+
+        safeThis->select (copies.front(), chainId);
+    });
+}
+
 bool RackView::keyPressed (const juce::KeyPress& key)
 {
+    if (key == juce::KeyPress ('d', juce::ModifierKeys::commandModifier, 0)
+        || key == juce::KeyPress ('d', juce::ModifierKeys::ctrlModifier, 0))
+    {
+        duplicateSelected();
+        return true;
+    }
+
     if ((key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) && selectedDevice != 0)
     {
         const auto uid = selectedDevice;
@@ -647,6 +715,7 @@ void RackView::showDeviceMenu (NodeUid uid)
     menu.addItem (1, "Open plugin window");
     menu.addItem (2, "Bypass", true, info->bypassed);
     menu.addSeparator();
+    menu.addItem (4, "Duplicate  (Ctrl+D)");
     menu.addItem (3, "Remove");
 
     juce::Component::SafePointer<RackView> safeThis (this);
@@ -660,5 +729,6 @@ void RackView::showDeviceMenu (NodeUid uid)
         if (result == 1 && safeThis->onOpenDevice)  safeThis->onOpenDevice (uid);
         else if (result == 2)                        safeThis->proc.setNodeBypassed (uid, ! bypassed);
         else if (result == 3)                        safeThis->proc.removeNode (uid);
+        else if (result == 4)                        safeThis->duplicateSelected();
     });
 }

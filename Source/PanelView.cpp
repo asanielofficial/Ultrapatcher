@@ -2558,8 +2558,9 @@ public:
             return;
         }
 
-        const bool additive = e.mods.isShiftDown() || e.mods.isCommandDown() || e.mods.isCtrlDown();
+        const bool additive = e.mods.isShiftDown() || e.mods.isCommandDown();
         moved = false;
+        dragCopy = (e.mods.isCtrlDown() || e.mods.isAltDown()) && ! e.mods.isShiftDown();
 
         // the corner handle of a lone selected widget
         if (selection.size() == 1)
@@ -2645,6 +2646,37 @@ public:
 
         if (! moved)
             proc.rememberPanel();   // one undo step for the whole drag
+
+        if (! moved && dragCopy && mode == Mode::move)
+        {
+            // Ctrl or Alt: leave the originals where they are and drag out copies
+            std::map<int, int> copies;
+            std::map<int, juce::Rectangle<int>> copyBounds;
+
+            for (auto& [id, b] : startBounds)
+                if (const int copy = proc.duplicateWidget (id); copy != 0)
+                {
+                    copies[id] = copy;
+                    copyBounds[copy] = b;
+                }
+
+            if (! copies.empty())
+            {
+                copyLinks (proc.getPanel().links, copies);
+                selection.clear();
+
+                for (auto& [copy, b] : copyBounds)
+                {
+                    selection.insert (copy);
+                    proc.setWidgetBounds (copy, b);
+                }
+
+                active = copies.count (active) > 0 ? copies[active] : copyBounds.begin()->first;
+                startBounds = copyBounds;
+                refresh();
+                changed();
+            }
+        }
 
         moved = true;
         auto delta = p - mouseStart;
@@ -2968,7 +3000,7 @@ private:
     int active = 0;
     std::map<int, juce::Rectangle<int>> startBounds;
     juce::Point<int> mouseStart;
-    bool moved = false, wasSelected = false, clickAdditive = false;
+    bool dragCopy = false, moved = false, wasSelected = false, clickAdditive = false;
 
     bool marquee = false;
     std::set<int> marqueeBase;

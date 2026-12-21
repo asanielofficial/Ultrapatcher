@@ -139,6 +139,13 @@ public:
     void setNodeBypassed (NodeUid, bool);
     void setNodePosition (NodeUid, juce::Point<float>);
 
+    // Copies nodes with their settings. In a patch each copy is wired in series straight after its
+    // original (the original's outgoing cords now leave the copy); in a rack it joins the chain
+    // right after the original. `where` gives each copy's position in a patch (x < 0: beside the
+    // original). `done` receives the copies' ids, in the same order (0 for one that could not be made).
+    void duplicateNodes (std::vector<NodeUid> originals, std::vector<juce::Point<float>> where,
+                         std::function<void (std::vector<NodeUid>)> done = {});
+
     juce::AudioProcessor* getNodeProcessor (NodeUid) const;  // null for Input/Output
     juce::String getNodeName (NodeUid) const;
 
@@ -151,7 +158,13 @@ public:
     //==========================================================================
     // Modes and racks (message thread).
     RackMode getMode() const { return mode; }
-    void setMode (RackMode);      // Patcher to Rack clears the patch; Rack to Patcher keeps it
+    void setMode (RackMode);      // both directions keep the plugins; see planRack
+
+    // How a patch would become a rack: each serial run of plugins between the Input and the Output
+    // is a chain (parallel runs are separate chains). Nodes that cannot be arranged that way
+    // (forks, merges into more plugins, nodes with no route) go bypassed into an "Unplaced" chain.
+    struct RackPlan { std::vector<std::vector<NodeUid>> chains; std::vector<NodeUid> strips; std::vector<NodeUid> unplaced; };
+    RackPlan planRack() const;
 
     std::vector<ChainInfo> getChains() const;
     int addChain();                                   // returns the new chain's id
@@ -246,6 +259,10 @@ public:
     int bindParamToNewWidget (NodeUid, int paramIndex, juce::Point<int> position);   // widget id, or 0
     bool bindParamToWidget (int widgetId, NodeUid, int paramIndex);
 
+    // Where the patch canvas was scrolled to; saved with the patch.
+    juce::Point<int> getPatchScroll() const { return patchScroll; }
+    void setPatchScroll (juce::Point<int> p) { patchScroll = p; }
+    int getPatchScrollRevision() const { return patchScrollRevision.load(); }   // bumps when a patch sets it
     bool isPanelViewActive() const { return panelViewActive; }
     void setPanelViewActive (bool active) { panelViewActive = active; }
 
@@ -346,6 +363,7 @@ private:
         bool modified = false;
         PanelLayout panel;
         bool panelView = false;
+        juce::Point<int> scroll;
     };
     struct RestoreJob;
 
@@ -378,6 +396,9 @@ private:
                          NodeUid fixedUid, juce::Point<float> pos, bool bypassed, bool autoWire);
     void autoWireNode (NodeUid);
     void doAddPlugin (const juce::PluginDescription&, const juce::MemoryBlock&);
+    void convertPatchToRack();
+    void duplicateOne (NodeUid, juce::Point<float>, std::function<void (NodeUid)>);
+    void wireCopyAfter (NodeUid original, NodeUid copy);
     void doLoadFromFile (const juce::File&);
     void clearPatch (bool addDefaultCords);
     void restorePatch (SavedPatch, bool fromHistory = false);
@@ -458,6 +479,8 @@ private:
 
     PanelLayout panel;
     bool panelViewActive = false;
+    juce::Point<int> patchScroll;
+    std::atomic<int> patchScrollRevision { 0 };
 
     // History
     struct HistoryEntry { juce::String label, xml; };

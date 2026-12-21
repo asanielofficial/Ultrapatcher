@@ -240,18 +240,192 @@ void UltrapatcherProcessor::rebuildRackWiring()
 }
 
 //==============================================================================
+UltrapatcherProcessor::RackPlan UltrapatcherProcessor::planRack() const
+{
+    RackPlan plan;
+    std::map<NodeUid, std::vector<NodeUid>> succ, pred;
+
+    for (const auto& c : cords)
+    {
+        if (c.midi)
+            continue;
+
+        auto addOnce = [] (std::vector<NodeUid>& list, NodeUid uid) { if (std::find (list.begin(), list.end(), uid) == list.end()) list.push_back (uid); };
+        addOnce (succ[c.src], c.dst);
+        addOnce (pred[c.dst], c.src);
+    }
+
+    const auto isStrip = [this] (NodeUid uid) { const auto* r = findNode (uid); return r != nullptr && r->isStrip && ! r->isMaster; };
+    const auto isMaster = [this] (NodeUid uid) { const auto* r = findNode (uid); return r != nullptr && r->isMaster; };
+    const auto isMixer = [this] (NodeUid uid) { const auto* r = findNode (uid); return r != nullptr && r->builtIn == "mixer"; };
+    const auto endsHere = [&] (NodeUid uid) { return uid == kOutputUid || isMaster (uid); };
+
+    std::set<NodeUid> seen;
+    std::vector<NodeUid> heads, midiOnly;
+
+    for (auto uid : succ[kInputUid])
+        if (uid != kOutputUid && ! isMaster (uid))
+            heads.push_back (uid);
+
+    for (const auto& n : nodes)
+    {
+        if (n.isMaster || n.isStrip)
+            continue;
+
+        if (audioInputsOf (n.uid) == 0 && audioOutputsOf (n.uid) == 0)
+            midiOnly.push_back (n.uid);
+        else if (pred[n.uid].empty() && audioOutputsOf (n.uid) > 0 && ! succ[n.uid].empty()
+                 && std::find (heads.begin(), heads.end(), n.uid) == heads.end())
+            heads.push_back (n.uid);   // an instrument with nothing feeding it
+    }
+
+    for (auto head : heads)
+    {
+        if (seen.count (head) > 0)
+            continue;
+
+        std::vector<NodeUid> run;
+        NodeUid strip = 0;
+        bool ok = false;
+        auto cur = head;
+
+        while (true)
+        {
+            if (isStrip (cur))                   { strip = cur; seen.insert (cur); ok = true; break; }
+            if (endsHere (cur))                  { ok = true; break; }
+            if (seen.count (cur) > 0)            break;
+
+            const bool merges = pred[cur].size() > 1 && cur != head;
+            const auto& next = succ[cur];
+
+            if (merges && isMixer (cur) && std::all_of (next.begin(), next.end(), [&] (NodeUid n) { return endsHere (n) || isStrip (n); }))
+            {
+                seen.insert (cur);   // a mixer that only joins parallel runs: the rack's chains sum anyway
+                ok = true;
+                break;
+            }
+
+            if (merges)
+                break;
+
+            seen.insert (cur);
+            run.push_back (cur);
+
+            if (next.size() != 1)
+                break;
+
+            cur = next.front();
+        }
+
+        if (ok)
+        {
+            plan.chains.push_back (run);
+            plan.strips.push_back (strip);
+        }
+        else
+        {
+            plan.unplaced.insert (plan.unplaced.end(), run.begin(), run.end());
+        }
+    }
+
+    for (auto uid : midiOnly)
+        if (seen.count (uid) == 0)
+        {
+            seen.insert (uid);
+
+            if (plan.chains.empty())
+            {
+                plan.chains.push_back ({ uid });
+                plan.strips.push_back (0);
+            }
+            else
+            {
+                plan.chains.front().insert (plan.chains.front().begin(), uid);   // MIDI sources lead the first chain
+            }
+        }
+
+    for (const auto& n : nodes)
+        if (! n.isMaster && ! n.isStrip && seen.count (n.uid) == 0
+            && std::find (plan.unplaced.begin(), plan.unplaced.end(), n.uid) == plan.unplaced.end())
+            plan.unplaced.push_back (n.uid);
+
+    return plan;
+}
+
+// Patcher to Rack keeps every plugin: serial runs become chains (see planRack). Cords are
+// regenerated from the chains, and mappings, the panel and plugin states are untouched.
+void UltrapatcherProcessor::convertPatchToRack()
+{
+    const auto plan = planRack();
+
+    for (const auto& c : std::vector<Cord> (cords))
+        removeCordInternal (c);
+
+    mode = RackMode::rack;
+    chains.clear();
+    std::set<NodeUid> claimed;
+
+    for (size_t i = 0; i < plan.chains.size(); ++i)
+    {
+        ChainRecord chain;
+        chain.id = nextChainId++;
+        chain.devices = plan.chains[i];
+        chain.name = "Chain " + juce::String (chain.id);
+
+        if (plan.strips[i] != 0 && findNode (plan.strips[i]) != nullptr)
+        {
+            chain.stripUid = plan.strips[i];
+            claimed.insert (chain.stripUid);
+
+            if (auto* rec = findNode (chain.stripUid); rec != nullptr && rec->name.endsWith (" mixer") && rec->name.length() > 6)
+                chain.name = rec->name.dropLastCharacters (6);
+        }
+        else
+        {
+            chain.stripUid = installStrip();
+        }
+
+        chains.push_back (chain);
+    }
+
+    if (! plan.unplaced.empty())
+    {
+        ChainRecord chain;
+        chain.id = nextChainId++;
+        chain.name = "Unplaced";
+        chain.devices = plan.unplaced;
+        chain.stripUid = installStrip();
+        chains.push_back (chain);
+
+        for (auto uid : plan.unplaced)
+            setNodeBypassed (uid, true);
+    }
+
+    // mixers from an earlier rack that no chain uses any more
+    beginStructureChange (0);
+
+    for (const auto& n : std::vector<NodeRecord> (nodes))
+        if (n.isStrip && ! n.isMaster && claimed.count (n.uid) == 0
+            && std::none_of (chains.begin(), chains.end(), [&n] (const ChainRecord& c) { return c.stripUid == n.uid; }))
+            removeNodeCore (n.uid);
+
+    endStructureChange();
+
+    if (chains.empty())
+        addChain();
+
+    activeChainId = chains.front().id;
+    rebuildRackWiring();
+    patchChanged();
+}
+
 void UltrapatcherProcessor::setMode (RackMode newMode)
 {
     if (newMode == mode)
         return;
 
     if (newMode == RackMode::rack)
-    {
-        // A free-form graph has no rack form, so this starts a fresh rack.
-        clearPatch (false);
-        mode = RackMode::rack;
-        addChain();
-    }
+        convertPatchToRack();
     else
     {
         layoutRackAsPatch();
@@ -294,6 +468,7 @@ void UltrapatcherProcessor::layoutRackAsPatch()
             right = juce::jmax (right, 200.0f + 170.0f * (float) (chain.devices.size() + 1));
 
         setNodePosition (master, { right, 40.0f });
+        outputPos = { right + 170.0f, 40.0f };   // past the last mixer, not under it
     }
 }
 

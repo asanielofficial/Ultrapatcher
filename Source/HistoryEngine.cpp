@@ -292,6 +292,7 @@ void UltrapatcherProcessor::applyHistory (const juce::XmlElement& xml)
     auto patch = parsePatch (xml);
     patch.modified = true;
     patch.panelView = panelViewActive;
+    patch.scroll = patchScroll;
     patch.nextUid = (NodeUid) juce::jmax ((int) patch.nextUid, (int) nextUid);
     patch.nextChainId = juce::jmax (patch.nextChainId, nextChainId);
     patch.presetName = presetName;

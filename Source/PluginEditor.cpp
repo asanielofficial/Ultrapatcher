@@ -849,7 +849,7 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
                                                               &removeButton, &openButton, &bypassButton, &pinButton,
                                                               &nodeButton, &undoButton, &redoButton, &historyButton, &presetPrev, &presetNameButton, &presetNext,
                                                               &presetSave, &presetMenuButton, &libraryButton, &settingsButton, &updateButton, &searchBox, &filterButton, &listBox, &statusLabel,
-                                                              &canvas, &rackView, &surface, &modPanel, &paramBrowser,
+                                                              &canvasView, &rackView, &surface, &modPanel, &paramBrowser,
                                                               &pluginsTab, &paramsTab, &surfaceTab, &modsTab,
                                                               &viewButton, &leftSplitter, &bottomSplitter })
         addAndMakeVisible (c);
@@ -936,6 +936,10 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
     statusLabel.setJustificationType (juce::Justification::centredLeft);
     statusLabel.setMinimumHorizontalScale (1.0f);
 
+    canvasView.setViewedComponent (&canvas, false);
+    canvasView.setScrollBarsShown (true, true);
+    canvasView.setScrollBarThickness (12);
+    canvasView.onScrolled = [this] (juce::Point<int> where) { proc.setPatchScroll (where); };
     canvas.onSelectionChanged = [this] { selectionChanged(); };
     canvas.onOpenNode         = [this] (NodeUid uid) { openNodeWindow (uid); };
     canvas.onContextMenu      = [this] { showContextMenu(); };
@@ -1149,7 +1153,8 @@ void UltrapatcherEditor::resized()
     if (options.showBottom)
         bottomSplitter.setBounds (area.removeFromBottom (8));
 
-    canvas.setBounds (area);
+    canvasView.setBounds (area);
+    canvas.fitToContent();
     rackView.setBounds (area);
 }
 
@@ -1542,16 +1547,22 @@ void UltrapatcherEditor::requestMode (RackMode newMode)
         return;
     }
 
-    if (newMode == RackMode::rack && proc.getPatchNodes().size() > 2)
+    // Serial runs become chains and everything keeps its settings and mappings. Only a patch with
+    // parts that cannot be arranged as chains needs a word first.
+    if (const auto plan = proc.planRack(); newMode == RackMode::rack && ! plan.unplaced.empty())
     {
         juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
+        juce::StringArray names;
+
+        for (auto uid : plan.unplaced)
+            names.add (proc.getNodeName (uid));
 
         juce::AlertWindow::showOkCancelBox (
-            juce::MessageBoxIconType::WarningIcon,
+            juce::MessageBoxIconType::QuestionIcon,
             "Switch to Rack mode?",
-            "A free-form patch cannot be turned into a rack, so this starts a new, empty rack. "
-            "The plugins, cords and knob mappings in the current patch will be removed.\n\n"
-            "Switching back to Patcher mode later keeps whatever is in the rack.",
+            "Serial runs of plugins become chains. These do not fit a chain (they branch, merge into other "
+            "plugins, or have no route from the Input), so they go bypassed into a chain called Unplaced:\n\n"
+            + names.joinIntoString (", ") + "\n\nSwitching back to Patcher mode keeps everything.",
             "Switch to Rack", "Cancel", this,
             juce::ModalCallbackFunction::create ([safeThis] (int result)
             {
@@ -1831,7 +1842,7 @@ void UltrapatcherEditor::updateVisibility()
     const bool patchView = ! showingPanel;
     const bool showBottom = patchView && options.showBottom;
 
-    canvas.setVisible (patchView && ! rack);
+    canvasView.setVisible (patchView && ! rack);
     rackView.setVisible (patchView && rack);
     panelView.setVisible (showingPanel);
 

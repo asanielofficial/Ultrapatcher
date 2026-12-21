@@ -20,6 +20,7 @@ public:
     void releaseRows();   // must run before nodes are destroyed (rows hold parameter attachments)
 
     NodeUid getSelectedDevice() const { return selectedDevice; }
+    void duplicateSelected();   // Ctrl+D: the copy joins the chain right after the original
     bool isMixerShown() const { return mixerButton.getToggleState(); }
     void showMixer (bool);
 
@@ -77,6 +78,7 @@ private:
 
     NodeUid dragUid = 0;
     bool dragging = false;
+    bool dragCopy = false, copyPending = false, mouseHeld = false;   // Ctrl or Alt: drag out a copy
     juce::Point<int> dragStartMouse, dragPos;
     int dropChain = -1, dropIndex = -1;
 

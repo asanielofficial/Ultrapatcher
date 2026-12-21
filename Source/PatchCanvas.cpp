@@ -27,7 +27,55 @@ void PatchCanvas::refresh()
     if (selectedCord >= (int) cords.size())
         selectedCord = -1;
 
+    fitToContent();
+
+    // a loaded patch remembers where the canvas was scrolled to
+    if (const int revision = proc.getPatchScrollRevision(); revision != seenScrollRevision)
+    {
+        seenScrollRevision = revision;
+
+        if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+        {
+            const auto want = proc.getPatchScroll();
+            vp->setViewPosition (want.x, want.y);
+        }
+    }
+
     repaint();
+}
+
+float PatchCanvas::baseWidth() const
+{
+    if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+        return (float) vp->getMaximumVisibleWidth();
+
+    return (float) getWidth();
+}
+
+// Space is unlimited to the right and down: the canvas grows past the furthest node, so there is
+// always room to place the next one.
+void PatchCanvas::fitToContent()
+{
+    auto* vp = findParentComponentOfClass<juce::Viewport>();
+
+    if (vp == nullptr || fitting)
+        return;
+
+    const juce::ScopedValueSetter<bool> guard (fitting, true);
+    float right = 0.0f, bottom = 0.0f;
+
+    for (const auto& i : infos)
+    {
+        const auto b = boundsOf (i);
+        right = juce::jmax (right, b.getRight());
+        bottom = juce::jmax (bottom, b.getBottom());
+    }
+
+    const int w = juce::jmax (vp->getMaximumVisibleWidth(), (int) std::ceil (right) + 360);
+    const int h = juce::jmax (vp->getMaximumVisibleHeight(), (int) std::ceil (bottom) + 280);
+
+    if (w != getWidth() || h != getHeight())
+        setSize (w, h);
 }
 
 //==============================================================================
@@ -85,12 +133,8 @@ float PatchCanvas::heightOf (const PatchNodeInfo& i) const
 // Positions are only clamped for display, so resizing never rewrites a layout.
 juce::Rectangle<float> PatchCanvas::boundsOf (const PatchNodeInfo& i) const
 {
-    const float maxX = juce::jmax (0.0f, (float) getWidth() - kNodeW);
-    const float h = heightOf (i);
-    const float maxY = juce::jmax (0.0f, (float) getHeight() - h);
-    const float x = i.pos.x < 0.0f ? juce::jmax (0.0f, (float) getWidth() - kNodeW - 20.0f) : i.pos.x;
-
-    return { juce::jmin (x, maxX), juce::jmin (i.pos.y, maxY), kNodeW, h };
+    const float x = i.pos.x < 0.0f ? juce::jmax (0.0f, baseWidth() - kNodeW - 20.0f) : i.pos.x;
+    return { x, juce::jmax (0.0f, i.pos.y), kNodeW, heightOf (i) };
 }
 
 bool PatchCanvas::hasPort (const PatchNodeInfo& i, bool midi, bool output) const
@@ -448,7 +492,8 @@ void PatchCanvas::mouseDown (const juce::MouseEvent& e)
     if (isShowing())
         grabKeyboardFocus();
     const auto p = e.position;
-    const bool additive = e.mods.isShiftDown() || e.mods.isCommandDown() || e.mods.isCtrlDown();
+    const bool additive = e.mods.isShiftDown() || e.mods.isCommandDown();
+    const bool copyKey = (e.mods.isCtrlDown() || e.mods.isAltDown()) && ! e.mods.isShiftDown();
 
     if (e.mods.isPopupMenu())
     {
@@ -474,8 +519,10 @@ void PatchCanvas::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
+    beginDragAutoRepeat (30);
     dragMoved = false;
     dragAdditive = additive;
+    dragCopy = copyStarted = copyPending = false;
 
     if (auto port = hitPort (p); port.valid && port.output)
     {
@@ -490,7 +537,21 @@ void PatchCanvas::mouseDown (const juce::MouseEvent& e)
     {
         dragWasSelected = selected.count (node) > 0;
 
-        if (additive)
+        if (copyKey && ! additive)
+        {
+            // Ctrl or Alt: a drag from here pulls out copies; a plain click just selects
+            if (! dragWasSelected)
+                select (node, -1);
+            else
+            {
+                primary = node;
+                selectedCord = -1;
+                repaint();
+            }
+
+            dragCopy = node != kInputUid && node != kOutputUid;
+        }
+        else if (additive)
         {
             if (dragWasSelected)
             {
@@ -526,7 +587,7 @@ void PatchCanvas::mouseDown (const juce::MouseEvent& e)
             if (const auto* info = infoFor (uid))
                 dragStart[uid] = boundsOf (*info).getPosition();
 
-        dragStartedUnconnected = selected.size() == 1 && ! nodeIsConnected (node)
+        dragStartedUnconnected = selected.size() == 1 && ! nodeIsConnected (node) && ! dragCopy
                                    && node != kInputUid && node != kOutputUid;
         return;
     }
@@ -574,6 +635,56 @@ void PatchCanvas::mouseDrag (const juce::MouseEvent& e)
             return;
 
         dragMoved = true;
+
+        if (dragCopy && ! copyStarted)
+        {
+            copyStarted = copyPending = true;
+            std::vector<NodeUid> originals;
+            std::vector<juce::Point<float>> where;
+
+            for (const auto& [uid, start] : dragStart)
+                if (uid != kInputUid && uid != kOutputUid)
+                {
+                    originals.push_back (uid);
+                    where.push_back (start);
+                }
+
+            dragStart.clear();
+            const int generation = ++copyGeneration;
+            juce::Component::SafePointer<PatchCanvas> safeThis (this);
+
+            proc.duplicateNodes (originals, where, [safeThis, originals, where, generation] (std::vector<NodeUid> copies)
+            {
+                if (safeThis == nullptr)
+                    return;
+
+                auto& self = *safeThis;
+                self.infos = self.proc.getPatchNodes();
+                self.selected.clear();
+
+                for (size_t i = 0; i < copies.size(); ++i)
+                    if (copies[i] != 0)
+                    {
+                        self.selected.insert (copies[i]);
+
+                        if (generation == self.copyGeneration && self.dragMode == DragMode::node)
+                            self.dragStart[copies[i]] = where[i];
+                    }
+
+                if (self.selected.empty())   // nothing could be copied: keep the originals selected
+                    for (auto uid : originals)
+                        self.selected.insert (uid);
+
+                self.primary = self.selected.empty() ? 0 : *self.selected.rbegin();
+                self.copyPending = false;
+                self.selectionChanged();
+                self.refresh();
+            });
+        }
+
+        if (copyPending)
+            return;
+
         auto delta = p - dragMouseStart;
 
         // Keep the whole group inside the canvas.
@@ -588,13 +699,21 @@ void PatchCanvas::mouseDrag (const juce::MouseEvent& e)
                 bottom = juce::jmax (bottom, start.y + heightOf (*info));
         }
 
-        delta.x = juce::jlimit (-minX, juce::jmax (-minX, (float) getWidth()  - kNodeW - maxX), delta.x);
-        delta.y = juce::jlimit (-minY, juce::jmax (-minY, (float) getHeight() - bottom), delta.y);
+        juce::ignoreUnused (maxX, bottom);
+        delta.x = juce::jmax (-minX, delta.x);   // nothing limits the right or the bottom
+        delta.y = juce::jmax (-minY, delta.y);
 
         for (const auto& [uid, start] : dragStart)
             proc.setNodePosition (uid, start + delta);
 
         infos = proc.getPatchNodes();
+        fitToContent();
+
+        if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+        {
+            const auto inView = e.getEventRelativeTo (vp);
+            vp->autoScroll (inView.x, inView.y, 24, 14);
+        }
 
         // Dragging a lone unconnected node over a cord previews the splice.
         insertHint = -1;
@@ -671,6 +790,23 @@ void PatchCanvas::mouseUp (const juce::MouseEvent& e)
     }
 }
 
+// The wheel scrolls up and down; with Shift it scrolls sideways.
+void PatchCanvas::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+    {
+        auto details = wheel;
+
+        if (e.mods.isShiftDown() && details.deltaX == 0.0f)
+        {
+            details.deltaX = details.deltaY;
+            details.deltaY = 0.0f;
+        }
+
+        vp->mouseWheelMove (e.getEventRelativeTo (vp), details);
+    }
+}
+
 void PatchCanvas::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (auto node = hitNode (e.position); node != 0 && node != kInputUid && node != kOutputUid && onOpenNode)
@@ -696,6 +832,13 @@ bool PatchCanvas::keyPressed (const juce::KeyPress& key)
         }
     }
 
+    if (key == juce::KeyPress ('d', juce::ModifierKeys::commandModifier, 0)
+        || key == juce::KeyPress ('d', juce::ModifierKeys::ctrlModifier, 0))
+    {
+        duplicateSelection();
+        return true;
+    }
+
     if (key == juce::KeyPress ('a', juce::ModifierKeys::commandModifier, 0)
         || key == juce::KeyPress ('a', juce::ModifierKeys::ctrlModifier, 0))
     {
@@ -713,6 +856,44 @@ bool PatchCanvas::keyPressed (const juce::KeyPress& key)
 }
 
 //==============================================================================
+void PatchCanvas::duplicateSelection()
+{
+    std::vector<NodeUid> originals;
+
+    for (auto n : selected)
+        if (n != kInputUid && n != kOutputUid)
+            originals.push_back (n);
+
+    if (originals.empty())
+        return;
+
+    juce::Component::SafePointer<PatchCanvas> safeThis (this);
+
+    proc.duplicateNodes (originals, {}, [safeThis] (std::vector<NodeUid> copies)
+    {
+        if (safeThis == nullptr)
+            return;
+
+        auto& self = *safeThis;
+        self.infos = self.proc.getPatchNodes();
+        std::set<NodeUid> made;
+
+        for (auto c : copies)
+            if (c != 0)
+                made.insert (c);
+
+        if (! made.empty())
+        {
+            self.selected = made;
+            self.primary = *made.rbegin();
+            self.selectedCord = -1;
+        }
+
+        self.selectionChanged();
+        self.refresh();
+    });
+}
+
 void PatchCanvas::showNodeMenu (NodeUid)
 {
     std::vector<NodeUid> targets;
@@ -739,6 +920,7 @@ void PatchCanvas::showNodeMenu (NodeUid)
         menu.addItem (1, targets.size() == 1 ? "Open plugin window" : "Open " + count + " plugin windows");
         menu.addItem (2, "Bypass", true, allBypassed);
         menu.addSeparator();
+        menu.addItem (5, "Duplicate  (Ctrl+D)");
         menu.addItem (3, targets.size() == 1 ? "Remove" : "Remove " + count + " nodes");
 
         juce::Component::SafePointer<PatchCanvas> safeThis (this);
@@ -756,6 +938,8 @@ void PatchCanvas::showNodeMenu (NodeUid)
                     safeThis->proc.setNodeBypassed (n, ! allBypassed);
             else if (result == 3)
                 safeThis->deleteSelection();
+            else if (result == 5)
+                safeThis->duplicateSelection();
         });
 
         return;
