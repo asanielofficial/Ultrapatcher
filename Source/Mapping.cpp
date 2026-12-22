@@ -299,6 +299,7 @@ void UltrapatcherProcessor::clearSlot (int slot)
     markDirty();
     knobs[(size_t) slot].customName.clear();
     knobs[(size_t) slot].targets.clear();
+    knobs[(size_t) slot].orphans.clear();
     rebuildSlot (slot);
     refreshSlotName (slot);
     sendChangeMessage();
@@ -308,6 +309,9 @@ void UltrapatcherProcessor::dropTargetsForNode (NodeUid uid)
 {
     for (int slot = 0; slot < kTotalSlots; ++slot)
     {
+        auto& orphans = knobs[(size_t) slot].orphans;
+        orphans.erase (std::remove_if (orphans.begin(), orphans.end(), [uid] (const MapTarget& t) { return t.uid == uid; }), orphans.end());
+
         auto& targets = knobs[(size_t) slot].targets;
         const auto before = targets.size();
 

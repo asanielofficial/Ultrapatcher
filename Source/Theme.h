@@ -449,6 +449,87 @@ namespace theme
     };
 
     //==========================================================================
+    // A theme used by one control alone. The classic palette is global, so the
+    // control swaps its own in while it paints (ScopedPalette) and carries its
+    // own LookAndFeel for the colours JUILCE reads from there.
+    struct ControlTheme
+    {
+        juce::String id;
+        classic::Palette palette;
+        Look look;
+
+        // Rebuilt in place whenever the dark mode or colour changes, so pointers stay valid.
+        void rebuild (bool dark, const juce::String& colour)
+        {
+            palette = classic::makePalette (id, dark, colour);
+            auto saved = classic::detail::currentPalette();
+            const auto savedColour = classic::detail::currentColour();
+            look.applyTheme (id, dark, colour);
+            look.refreshColours();
+            classic::detail::currentPalette() = std::move (saved);
+            classic::detail::currentColour() = savedColour;
+        }
+    };
+
+    inline std::map<juce::String, std::unique_ptr<ControlTheme>>& controlThemes()
+    {
+        static std::map<juce::String, std::unique_ptr<ControlTheme>> all;
+        return all;
+    }
+
+    inline bool themeExists (const juce::String& id)
+    {
+        for (const auto& t : classic::themes())
+            if (t.id == id)
+                return true;
+
+        return false;
+    }
+
+    // The theme for a control, or null when it should follow the preset (empty,
+    // unknown, or the same as the theme already showing).
+    inline ControlTheme* controlTheme (const juce::String& id, const classic::ThemeChoice& current)
+    {
+        if (id.isEmpty() || id == current.theme || ! themeExists (id))
+            return nullptr;
+
+        auto& slot = controlThemes()[id];
+
+        if (slot == nullptr)
+        {
+            slot = std::make_unique<ControlTheme>();
+            slot->id = id;
+            slot->rebuild (current.darkMode, current.colour);
+        }
+
+        return slot.get();
+    }
+
+    inline void refreshControlThemes (const classic::ThemeChoice& current)
+    {
+        for (auto& [id, t] : controlThemes())
+            t->rebuild (current.darkMode, current.colour);
+    }
+
+    // Paints with another palette for as long as it lives.
+    struct ScopedPalette
+    {
+        explicit ScopedPalette (ControlTheme* t) : theme (t)
+        {
+            if (theme != nullptr)
+                std::swap (classic::detail::currentPalette(), theme->palette);
+        }
+
+        ~ScopedPalette()
+        {
+            if (theme != nullptr)
+                std::swap (classic::detail::currentPalette(), theme->palette);
+        }
+
+        ControlTheme* theme;
+    };
+
+    //==========================================================================
     // One per loaded binary, shared by every open editor (hold it through a
     // juce::SharedResourcePointer). Hosted plugins are separate binaries, so
     // making this the default LookAndFeel does not restyle them.
@@ -463,8 +544,71 @@ namespace theme
             std::map<juce::String, float> effects[2];
         };
 
+        // A theme that travels inside a preset: the choice and the user's colour and effect edits.
+        struct PresetTheme
+        {
+            bool valid = false;
+            classic::ThemeChoice choice;
+            Tweaks tweaks;
+
+            void toXml (juce::XmlElement& parent) const
+            {
+                if (! valid)
+                    return;
+
+                auto* e = parent.createNewChildElement ("THEME");
+                e->setAttribute ("id", choice.theme);
+                e->setAttribute ("dark", choice.darkMode);
+                e->setAttribute ("colour", choice.colour);
+
+                for (int m = 0; m < 2; ++m)
+                {
+                    for (const auto& [k, v] : tweaks.colours[m])
+                    {
+                        auto* c = e->createNewChildElement ("C");
+                        c->setAttribute ("m", m);
+                        c->setAttribute ("k", k);
+                        c->setAttribute ("v", v.toString());
+                    }
+
+                    for (const auto& [k, v] : tweaks.effects[m])
+                    {
+                        auto* f = e->createNewChildElement ("FX");
+                        f->setAttribute ("m", m);
+                        f->setAttribute ("k", k);
+                        f->setAttribute ("v", (double) v);
+                    }
+                }
+            }
+
+            static PresetTheme fromXml (const juce::XmlElement& parent)
+            {
+                PresetTheme t;
+                auto* e = parent.getChildByName ("THEME");
+
+                if (e == nullptr)
+                    return t;
+
+                t.valid = true;
+                t.choice.theme = e->getStringAttribute ("id", "bevel");
+                t.choice.darkMode = e->getBoolAttribute ("dark", true);
+                t.choice.colour = e->getStringAttribute ("colour", "default");
+
+                for (auto* c : e->getChildWithTagNameIterator ("C"))
+                    t.tweaks.colours[c->getIntAttribute ("m") == 1 ? 1 : 0][c->getStringAttribute ("k")] = juce::Colour::fromString (c->getStringAttribute ("v"));
+
+                for (auto* f : e->getChildWithTagNameIterator ("FX"))
+                    t.tweaks.effects[f->getIntAttribute ("m") == 1 ? 1 : 0][f->getStringAttribute ("k")] = (float) f->getDoubleAttribute ("v");
+
+                return t;
+            }
+        };
+
+        static Shared*& self() { static Shared* s = nullptr; return s; }
+
         Shared()
         {
+            self() = this;
             saver.owner = this;
             choice.darkMode = true;   // Ultrapatcher opens in dark Bevel
             juce::LookAndFeel::setDefaultLookAndFeel (&look);
@@ -472,6 +616,7 @@ namespace theme
 
         ~Shared()
         {
+            self() = nullptr;
             if (saver.isTimerRunning())
                 saver.timerCallback();
 
@@ -481,6 +626,13 @@ namespace theme
         // Editors listen here for changes to the interface options.
         juce::ChangeBroadcaster optionsChanged;
 
+        // Picks up theme files added to the folder (a bundle brought some).
+        void reloadThemeFiles (const juce::File& themeFolder)
+        {
+            for (const auto& themeFile : themeFolder.findChildFiles (juce::File::findFiles, false, "*.json"))
+                classic::loadThemes (themeFile);
+        }
+
         // Reads the saved choice and applies it to every open window. Theme
         // files in themeFolder are read first, so the choice can name them.
         void load (const juce::File& file, const juce::File& themeFolder)
@@ -488,9 +640,14 @@ namespace theme
             for (const auto& themeFile : themeFolder.findChildFiles (juce::File::findFiles, false, "*.json"))
                 classic::loadThemes (themeFile);   // a broken file is skipped
 
+            if (overlayActive)
+                return;   // another instance's preset theme is showing; the user's own comes back when it goes
+
             settingsFile = file;
             juce::PropertiesFile properties (file, juce::PropertiesFile::Options());
             choice.load (properties);
+            usePreset = properties.getBoolValue ("usePresetTheme", true);
+            tweaks = Tweaks();
 
             for (int mode = 0; mode < 2; ++mode)
             {
@@ -601,17 +758,86 @@ namespace theme
         {
             choice = newChoice;
             settingsFile = file;
-            juce::PropertiesFile properties (file, juce::PropertiesFile::Options());
-            choice.save (properties);
 
-            if (custom != juce::Colour())
-                properties.setValue ("customColour", custom.toString());
+            if (! overlayActive)
+            {
+                juce::PropertiesFile properties (file, juce::PropertiesFile::Options());
+                choice.save (properties);
 
-            properties.saveIfNeeded();
+                if (custom != juce::Colour())
+                    properties.setValue ("customColour", custom.toString());
+
+                properties.saveIfNeeded();
+            }
+
             apply();
+            presetThemeEdited.sendChangeMessage();
         }
 
         const classic::ThemeChoice& get() const { return choice; }
+
+        //======================================================================
+        // The theme saved in a preset. While one is shown, the user's own theme is
+        // kept aside and edits go to the preset's theme, so loading a preset never
+        // overwrites the user's settings.
+        juce::ChangeBroadcaster presetThemeEdited;
+
+        PresetTheme snapshot() const
+        {
+            PresetTheme t;
+            t.valid = true;
+            t.choice = choice;
+            t.tweaks = tweaks;
+            return t;
+        }
+
+        bool isShowingPresetTheme() const { return overlayActive; }
+        bool getUsePresetTheme() const { return usePreset; }
+
+        void setUsePresetTheme (bool use, const PresetTheme& current)
+        {
+            usePreset = use;
+
+            if (settingsFile != juce::File())
+            {
+                juce::PropertiesFile properties (settingsFile, juce::PropertiesFile::Options());
+                properties.setValue ("usePresetTheme", use);
+                properties.saveIfNeeded();
+            }
+
+            showPresetTheme (current);
+        }
+
+        // Shows a preset's theme (or goes back to the user's own when it has none
+        // or the option is off).
+        void showPresetTheme (const PresetTheme& t)
+        {
+            if (t.valid && usePreset)
+            {
+                if (! overlayActive)
+                {
+                    userChoice = choice;
+                    userTweaks = tweaks;
+                    overlayActive = true;
+                }
+
+                choice = t.choice;
+                tweaks = t.tweaks;
+            }
+            else if (overlayActive)
+            {
+                choice = userChoice;
+                tweaks = userTweaks;
+                overlayActive = false;
+            }
+            else
+            {
+                return;
+            }
+
+            apply();
+            optionsChanged.sendChangeMessage();
+        }
 
     private:
         // Written a moment after the last change, so dragging in a picker does not write a file each step.
@@ -621,6 +847,12 @@ namespace theme
         {
             if (settingsFile == juce::File())
                 return;
+
+            if (overlayActive)
+            {
+                presetThemeEdited.sendChangeMessage();
+                return;
+            }
 
             juce::PropertiesFile properties (settingsFile, juce::PropertiesFile::Options());
 
@@ -688,6 +920,7 @@ namespace theme
             }
 
             look.refreshColours();
+            refreshControlThemes (choice);
             auto& desktop = juce::Desktop::getInstance();
 
             // classic::apply has already told every window; the slider colours
@@ -701,6 +934,9 @@ namespace theme
         juce::Colour custom;
         juce::File settingsFile;
         Tweaks tweaks;
+        bool overlayActive = false, usePreset = true;
+        classic::ThemeChoice userChoice;
+        Tweaks userTweaks;
 
         struct Saver : juce::Timer
         {
@@ -708,4 +944,48 @@ namespace theme
             Shared* owner = nullptr;
         } saver;
     };
+
+    // The theme a control with this id shows, or null to follow the preset's theme.
+    inline ControlTheme* activeControlTheme (const juce::String& id)
+    {
+        if (auto* shared = Shared::self())
+            return controlTheme (id, shared->get());
+
+        return nullptr;
+    }
+
+    // A "Theme" choice for one control: the first entry follows the preset, the rest are every theme
+    // that is loaded, the built-in ones and the user's own.
+    inline void fillThemeBox (juce::ComboBox& box)
+    {
+        box.clear (juce::dontSendNotification);
+        box.addItem ("Preset theme (default)", 1);
+        int index = 0;
+
+        for (const auto& t : classic::themes())
+            box.addItem (t.name, 10 + index++);
+    }
+
+    inline void showThemeChoice (juce::ComboBox& box, const juce::String& id)
+    {
+        int found = 1;
+        int index = 0;
+
+        for (const auto& t : classic::themes())
+        {
+            if (t.id == id)
+                found = 10 + index;
+
+            ++index;
+        }
+
+        box.setSelectedId (found, juce::dontSendNotification);
+    }
+
+    inline juce::String themeChoiceOf (const juce::ComboBox& box)
+    {
+        const int index = box.getSelectedId() - 10;
+        const auto& all = classic::themes();
+        return index >= 0 && index < (int) all.size() ? all[(size_t) index].id : juce::String();
+    }
 }

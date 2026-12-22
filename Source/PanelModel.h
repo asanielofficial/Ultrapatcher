@@ -36,6 +36,7 @@ struct PanelWidget
     bool rounded = false;    // rounder corners
     int thickness = 0;       // 0 as designed, 1 thin, 2 medium, 3 thick
     bool momentary = false;  // buttons: on only while held, instead of toggling
+    juce::String theme;      // a theme id for this control alone; empty follows the preset's theme
     juce::String items;      // dropdown: the choices, separated by commas
     juce::String image;      // picture: a PNG as base64, kept inside the preset
     bool showLabel = true;   // the caption or button text
@@ -71,7 +72,7 @@ struct PanelWidget
     {
         return type == o.type && caption == o.caption && slot == o.slot && slot2 == o.slot2 && colour == o.colour
             && textColour == o.textColour && textSize == o.textSize && style == o.style && showValue == o.showValue
-            && ticks == o.ticks && glow == o.glow && rounded == o.rounded && thickness == o.thickness && momentary == o.momentary
+            && ticks == o.ticks && glow == o.glow && rounded == o.rounded && thickness == o.thickness && momentary == o.momentary && theme == o.theme
             && items == o.items && image == o.image && showLabel == o.showLabel && steps == o.steps
             && stepNames == o.stepNames && icon == o.icon && vizInput == o.vizInput && vizSpeed == o.vizSpeed
             && vizSmoothing == o.vizSmoothing && vizRange == o.vizRange && keyLow == o.keyLow && keyOctaves == o.keyOctaves
@@ -317,16 +318,17 @@ struct MacroLook
     juce::uint32 colour = 0, textColour = 0;
     bool ticks = false, glow = false, rounded = false;
     int thickness = 0;
+    juce::String theme;           // empty follows the preset's theme
 
     bool isDefault() const
     {
-        return type == 0 && style == 0 && colour == 0 && textColour == 0 && ! ticks && ! glow && ! rounded && thickness == 0;
+        return theme.isEmpty() && type == 0 && style == 0 && colour == 0 && textColour == 0 && ! ticks && ! glow && ! rounded && thickness == 0;
     }
 
     bool operator== (const MacroLook& o) const
     {
         return type == o.type && style == o.style && colour == o.colour && textColour == o.textColour
-            && ticks == o.ticks && glow == o.glow && rounded == o.rounded && thickness == o.thickness;
+            && ticks == o.ticks && glow == o.glow && rounded == o.rounded && thickness == o.thickness && theme == o.theme;
     }
 
     void toXml (juce::XmlElement& e) const
@@ -339,6 +341,7 @@ struct MacroLook
         if (glow)       e.setAttribute ("lookGlow", true);
         if (rounded)    e.setAttribute ("lookRounded", true);
         if (thickness)  e.setAttribute ("lookThick", thickness);
+        if (theme.isNotEmpty()) e.setAttribute ("lookTheme", theme);
     }
 
     static MacroLook fromXml (const juce::XmlElement& e)
@@ -352,6 +355,7 @@ struct MacroLook
         l.glow = e.getBoolAttribute ("lookGlow", false);
         l.rounded = e.getBoolAttribute ("lookRounded", false);
         l.thickness = juce::jlimit (0, 3, e.getIntAttribute ("lookThick", 0));
+        l.theme = e.getStringAttribute ("lookTheme");
         return l;
     }
 };
@@ -384,6 +388,7 @@ inline PanelWidget macroAsWidget (int slot, const MacroLook& look, int steps, co
     w.glow = look.glow;
     w.rounded = look.rounded;
     w.thickness = look.thickness;
+    w.theme = look.theme;
     w.showLabel = look.type == 3;     // the name sits under the macro; a button still needs a word on it
     w.caption = look.type == 3 ? "On" : juce::String();
     w.showValue = true;
@@ -475,6 +480,7 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         if (w.glow)      we->setAttribute ("glow", true);
         if (w.rounded)   we->setAttribute ("rounded", true);
         if (w.thickness) we->setAttribute ("thickness", w.thickness);
+        if (w.theme.isNotEmpty()) we->setAttribute ("theme", w.theme);
         if (w.type == WidgetType::button) { we->setAttribute ("btn", 2); if (w.momentary) we->setAttribute ("momentary", true); }
 
         if (w.items.isNotEmpty())  we->setAttribute ("items", w.items);
@@ -590,6 +596,7 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.glow = we->getBoolAttribute ("glow", false);
         w.rounded = we->getBoolAttribute ("rounded", false);
         w.thickness = juce::jlimit (0, 3, we->getIntAttribute ("thickness", 0));
+        w.theme = we->getStringAttribute ("theme");
         w.guiAspect = (float) we->getDoubleAttribute ("guiAspect", 0.0);
         w.icon = IconSpec::fromXml (*we);
 

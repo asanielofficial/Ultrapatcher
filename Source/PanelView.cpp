@@ -891,6 +891,7 @@ class WidgetView : public juce::Component
 public:
     WidgetView (UltrapatcherProcessor& p, const PanelWidget& w) : proc (p), widget (w)
     {
+        refreshTheme();
         rebuildChildren();
         setBounds (w.bounds);
     }
@@ -899,6 +900,7 @@ public:
     {
         const bool rebuild = ! widget.sameContent (w);
         widget = w;
+        refreshTheme();
 
         if (rebuild)
             rebuildChildren();
@@ -1072,12 +1074,43 @@ public:
 
     void lookAndFeelChanged() override
     {
+        refreshTheme();
         applyColour();
         repaint();
     }
 
+    // A control with a theme of its own paints with that palette and carries its LookAndFeel.
+    void refreshTheme()
+    {
+        ownTheme = theme::activeControlTheme (widget.theme);
+        auto* wanted = ownTheme != nullptr ? &ownTheme->look : nullptr;
+
+        if (wanted != lookAndFeelInUse)
+        {
+            lookAndFeelInUse = wanted;
+            setLookAndFeel (wanted);
+        }
+    }
+
+    // The palette is swapped in when this control starts painting and back once its children are done
+    // (paint and paintOverChildren always come as a pair).
+    void paintOverChildren (juce::Graphics&) override
+    {
+        if (paletteSwapped)
+        {
+            std::swap (classic::detail::currentPalette(), ownTheme->palette);
+            paletteSwapped = false;
+        }
+    }
+
     void paint (juce::Graphics& g) override
     {
+        if (ownTheme != nullptr && ! paletteSwapped)
+        {
+            std::swap (classic::detail::currentPalette(), ownTheme->palette);
+            paletteSwapped = true;
+        }
+
         const auto& p = theme::pal();
 
         switch (widget.type)
@@ -1919,6 +1952,9 @@ private:
     }
 
     UltrapatcherProcessor& proc;
+    theme::ControlTheme* ownTheme = nullptr;
+    juce::LookAndFeel* lookAndFeelInUse = nullptr;
+    bool paletteSwapped = false;
     PanelWidget widget;
     bool editing = false, held = false;
 
@@ -3179,6 +3215,8 @@ public:
         roundedOpt.onClick = [this] { change ("rounded", [this] (PanelWidget& w) { w.rounded = roundedOpt.getToggleState(); }); };
         thickBox.addItemList (thicknessNames(), 1);
         thickBox.onChange = [this] { change ("thickness", [this] (PanelWidget& w) { w.thickness = thickBox.getSelectedId() - 1; }); };
+        theme::fillThemeBox (themeBox);
+        themeBox.onChange = [this] { const auto id = theme::themeChoiceOf (themeBox); change ("theme", [id] (PanelWidget& w) { w.theme = id; }); };
         keyBarToggle.onClick = [this] { change ("keyBar", [this] (PanelWidget& w) { w.keyBar = keyBarToggle.getToggleState(); }); };
         octavesBox.onChange = [this] { change ("keyOctaves", [this] (PanelWidget& w) { w.keyOctaves = octavesBox.getSelectedId(); }); };
         lowBox.onChange = [this] { change ("keyLow", [this] (PanelWidget& w) { w.keyLow = lowBox.getSelectedId() - 1; }); };
@@ -3310,6 +3348,8 @@ public:
             glowOpt.setToggleState (current.glow, juce::dontSendNotification);
             roundedOpt.setToggleState (current.rounded, juce::dontSendNotification);
             thickBox.setSelectedId (current.thickness + 1, juce::dontSendNotification);
+            theme::fillThemeBox (themeBox);
+            theme::showThemeChoice (themeBox, current.theme);
 
             keyNodes = proc.getKeyboardNodes();
             linkBox.clear (juce::dontSendNotification);
@@ -3383,6 +3423,7 @@ public:
             lookGlowRow.setVisible (single && opts.glow);
             lookRoundRow.setVisible (single && opts.rounded);
             lookThickRow.setVisible (single && opts.thickness);
+            themeRow.setVisible (single);
         }
 
         speedRow.setVisible (viz);
@@ -3494,7 +3535,7 @@ private:
     std::vector<Row*> rows()
     {
         return { &captionRow, &labelRow, &iconRow, &sourceRow, &source2Row, &styleRow, &modeRow, &holdRow, &audioRow, &speedRow,
-                 &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &guiRow, &momentaryRow, &lookTicksRow, &lookGlowRow, &lookRoundRow, &lookThickRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
+                 &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &guiRow, &momentaryRow, &lookTicksRow, &lookGlowRow, &lookRoundRow, &lookThickRow, &themeRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
                  &valueRow, &linksRow, &positionRow, &sizeRow, &hideLabelsRow, &macroLooksRow, &backgroundRow, &backgroundPictureRow,
                  &backgroundFitRow };
     }
@@ -3673,7 +3714,7 @@ private:
     juce::ToggleButton holdToggle { "Peak hold and clip mark" };
     juce::ToggleButton keyBarToggle { "Show Hold buttons" };
     juce::ToggleButton momentaryOpt { "Momentary (on while held)" }, ticksOpt { "Tick marks" }, glowOpt { "Glow" }, roundedOpt { "Rounded corners" };
-    juce::ComboBox thickBox;
+    juce::ComboBox thickBox, themeBox;
     std::vector<NodeUid> keyNodes, guiNodes;
     juce::ComboBox guiBox_;
     juce::TextButton pictureButton { "Choose picture..." }, backgroundChoose { "Choose..." }, backgroundClear { "Remove" };
@@ -3699,7 +3740,7 @@ private:
         linkRow { "Plays through", { &linkBox } }, keyBarRow { "Hold", { &keyBarToggle } },
         guiRow { "Plugin", { &guiBox_ } },
         momentaryRow { "Action", { &momentaryOpt } }, lookTicksRow { "Scale", { &ticksOpt } }, lookGlowRow { "Glow", { &glowOpt } },
-        lookRoundRow { "Corners", { &roundedOpt } }, lookThickRow { "Line weight", { &thickBox } },
+        lookRoundRow { "Corners", { &roundedOpt } }, lookThickRow { "Line weight", { &thickBox } }, themeRow { "Theme", { &themeBox } },
         hideLabelsRow { "Labels", { &hideLabelsToggle } },
         macroLooksRow { "Macros", { &macroLooksButton } };
 };

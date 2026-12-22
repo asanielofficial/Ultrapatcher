@@ -43,6 +43,8 @@ public:
     void clearSelection();
     void selectInRect (juce::Rectangle<float> area, bool additive);   // canvas coordinates
     void deleteSelection();                                           // Input and Output stay
+    void tidyNodes();                                                 // Ctrl+T: lay nodes out left to right by signal flow
+    void setCleanWires (bool);                                        // route wires in tidy right-angle lanes
     void duplicateSelection();                                        // Ctrl+D: copies go in series right after their originals
 
     void refresh();   // re-read the patch from the processor and repaint
@@ -86,6 +88,8 @@ private:
     NodeUid hitNode (juce::Point<float>) const;
     int hitCord (juce::Point<float>, float tolerance) const;
     juce::Path cordPath (juce::Point<float> from, juce::Point<float> to) const;
+    juce::Path cordPathFor (int cordIndex) const;   // the cord as drawn: curved, or routed when wires are clean
+    juce::Path routedPath (juce::Point<float> from, juce::Point<float> to, float shift) const;
     bool nodeIsConnected (NodeUid) const;
     void select (NodeUid node, int cordIndex);                 // select exactly one node or cord
     void selectionChanged();
@@ -107,6 +111,7 @@ private:
     int copyGeneration = 0;
     int seenScrollRevision = -1;
     NodeUid hoverUid = 0;
+    bool cleanWires = false;
     bool fitting = false;
     std::set<NodeUid> marqueeBase;                     // selection kept while adding with a marquee
     juce::Point<float> marqueeStart, marqueeEnd;

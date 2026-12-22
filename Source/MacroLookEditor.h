@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include "Dialogs.h"
+#include "Theme.h"
 
 // Sets how a macro is drawn on the Surface: its control type, style, colours and the shared options.
 // With `pickMacro` it also has a menu of the eight macros, for use from the Panel.
@@ -16,6 +17,8 @@ public:
 
         typeBox.addItemList (macroTypeNames(), 1);
         thickBox.addItemList (thicknessNames(), 1);
+        theme::fillThemeBox (themeBox);
+        themeBox.onChange = [this] { const auto id = theme::themeChoiceOf (themeBox); edit ([id] (MacroLook& l) { l.theme = id; }); };
         swatches::setUp (colourBox, "Auto (the macro's colour)", [this] (juce::uint32 c) { edit ([c] (MacroLook& l) { l.colour = c; }); });
         swatches::setUp (textColourBox, "Auto (follow the theme)", [this] (juce::uint32 c) { edit ([c] (MacroLook& l) { l.textColour = c; }); });
 
@@ -33,7 +36,7 @@ public:
 
         for (auto l : { L { &macroLabel, "Macro", &macroBox }, L { &typeLabel, "Control", &typeBox }, L { &styleLabel, "Style", &styleBox },
                         L { &colourLabel, "Colour", &colourBox }, L { &textLabel, "Text colour", &textColourBox },
-                        L { &thickLabel, "Line weight", &thickBox } })
+                        L { &thickLabel, "Line weight", &thickBox }, L { &themeLabel, "Theme", &themeBox } })
         {
             l.label->setText (l.text, juce::dontSendNotification);
             addAndMakeVisible (*l.label);
@@ -46,7 +49,7 @@ public:
         for (auto* c : std::initializer_list<juce::Component*> { &ticks, &glow, &rounded, &reset })
             addAndMakeVisible (c);
 
-        setSize (380, pickMacro ? 330 : 300);
+        setSize (380, pickMacro ? 364 : 334);
         load();
     }
 
@@ -69,6 +72,7 @@ public:
         row (colourLabel, colourBox);
         row (textLabel, textColourBox);
         row (thickLabel, thickBox);
+        row (themeLabel, themeBox);
 
         auto toggles = area.removeFromTop (24);
         const int third = toggles.getWidth() / 3;
@@ -110,6 +114,7 @@ private:
         glow.setToggleState (look.glow, juce::dontSendNotification);
         rounded.setToggleState (look.rounded, juce::dontSendNotification);
         thickBox.setSelectedId (look.thickness + 1, juce::dontSendNotification);
+        theme::showThemeChoice (themeBox, look.theme);
         ticks.setEnabled (opts.ticks);
         glow.setEnabled (opts.glow);
         rounded.setEnabled (opts.rounded);
@@ -119,8 +124,8 @@ private:
     UltrapatcherProcessor& proc;
     int slot;
     bool loading = false, showMacro = false;
-    juce::ComboBox macroBox, typeBox, styleBox, colourBox, textColourBox, thickBox;
-    juce::Label macroLabel, typeLabel, styleLabel, colourLabel, textLabel, thickLabel;
+    juce::ComboBox macroBox, typeBox, styleBox, colourBox, textColourBox, thickBox, themeBox;
+    juce::Label macroLabel, typeLabel, styleLabel, colourLabel, textLabel, thickLabel, themeLabel;
     juce::ToggleButton ticks { "Ticks" }, glow { "Glow" }, rounded { "Rounded" };
     juce::TextButton reset { "Back to a knob" };
 };

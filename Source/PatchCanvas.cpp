@@ -1,3 +1,5 @@
+#include <numeric>
+#include <functional>
 #include "PatchCanvas.h"
 
 namespace
@@ -203,6 +205,98 @@ juce::Path PatchCanvas::cordPath (juce::Point<float> from, juce::Point<float> to
     return path;
 }
 
+juce::Path PatchCanvas::routedPath (juce::Point<float> a, juce::Point<float> b, float shift) const
+{
+    const float stub = 18.0f;
+    std::vector<juce::Point<float>> pts { a };
+
+    if (b.x - a.x >= 2.0f * stub + 4.0f)
+    {
+        const float xm = juce::jlimit (a.x + stub, b.x - stub, (a.x + b.x) * 0.5f + shift);
+
+        if (std::abs (a.y - b.y) > 0.5f)
+        {
+            pts.push_back ({ xm, a.y });
+            pts.push_back ({ xm, b.y });
+        }
+    }
+    else
+    {
+        const float below = juce::jmax (a.y, b.y) + 70.0f + shift;   // goes round underneath
+        pts.push_back ({ a.x + stub, a.y });
+        pts.push_back ({ a.x + stub, below });
+        pts.push_back ({ b.x - stub, below });
+        pts.push_back ({ b.x - stub, b.y });
+    }
+
+    pts.push_back (b);
+
+    juce::Path path;
+    path.startNewSubPath (pts.front());
+
+    for (size_t i = 1; i + 1 < pts.size(); ++i)
+    {
+        const auto prev = pts[i - 1], at = pts[i], next = pts[i + 1];
+        const float r = juce::jmin (8.0f, prev.getDistanceFrom (at) * 0.5f, at.getDistanceFrom (next) * 0.5f);
+        const auto in = (at - prev) / juce::jmax (0.001f, prev.getDistanceFrom (at));
+        const auto out = (next - at) / juce::jmax (0.001f, at.getDistanceFrom (next));
+        path.lineTo (at - in * r);
+        path.quadraticTo (at, at + out * r);
+    }
+
+    path.lineTo (pts.back());
+    return path;
+}
+
+juce::Path PatchCanvas::cordPathFor (int c) const
+{
+    const auto& cord = cords[(size_t) c];
+    const auto* s = infoFor (cord.src);
+    const auto* d = infoFor (cord.dst);
+
+    if (s == nullptr || d == nullptr)
+        return {};
+
+    const auto a = portPos (*s, cord.midi, true, cord.srcPort);
+    const auto b = portPos (*d, cord.midi, false, cord.port);
+
+    if (! cleanWires)
+        return cordPath (a, b);
+
+    // Cords into the same node run in side-by-side lanes, ordered by where they start, so they do not overlap.
+    int count = 0, rank = 0;
+
+    for (int j = 0; j < (int) cords.size(); ++j)
+    {
+        const auto& other = cords[(size_t) j];
+
+        if (other.dst != cord.dst)
+            continue;
+
+        ++count;
+
+        if (j == c)
+            continue;
+
+        const auto* os = infoFor (other.src);
+        const float oy = os != nullptr ? portPos (*os, other.midi, true, other.srcPort).y : 0.0f;
+
+        if (oy < a.y || (oy == a.y && j < c))
+            ++rank;
+    }
+
+    return routedPath (a, b, ((float) rank - (float) (count - 1) * 0.5f) * 10.0f);
+}
+
+void PatchCanvas::setCleanWires (bool clean)
+{
+    if (cleanWires != clean)
+    {
+        cleanWires = clean;
+        repaint();
+    }
+}
+
 int PatchCanvas::hitCord (juce::Point<float> p, float tolerance) const
 {
     int best = -1;
@@ -210,26 +304,16 @@ int PatchCanvas::hitCord (juce::Point<float> p, float tolerance) const
 
     for (int c = 0; c < (int) cords.size(); ++c)
     {
-        const auto* s = infoFor (cords[(size_t) c].src);
-        const auto* d = infoFor (cords[(size_t) c].dst);
+        const auto path = cordPathFor (c);
 
-        if (s == nullptr || d == nullptr)
+        if (path.isEmpty())
             continue;
 
-        const auto a = portPos (*s, cords[(size_t) c].midi, true, cords[(size_t) c].srcPort);
-        const auto b = portPos (*d, cords[(size_t) c].midi, false, cords[(size_t) c].port);
-        const float dx = juce::jmax (40.0f, std::abs (b.x - a.x) * 0.5f);
-        const auto c1 = a.translated (dx, 0.0f), c2 = b.translated (-dx, 0.0f);
+        juce::PathFlatteningIterator it (path, {}, 0.8f);
 
-        juce::Point<float> prev = a;
-
-        for (int step = 1; step <= 24; ++step)
+        while (it.next())
         {
-            const float t = (float) step / 24.0f, u = 1.0f - t;
-            const juce::Point<float> q (u * u * u * a.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * b.x,
-                                        u * u * u * a.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * b.y);
-
-            const juce::Line<float> seg (prev, q);
+            const juce::Line<float> seg (it.x1, it.y1, it.x2, it.y2);
             juce::Point<float> nearest;
             const float dist = seg.getDistanceFromPoint (p, nearest);
 
@@ -238,12 +322,195 @@ int PatchCanvas::hitCord (juce::Point<float> p, float tolerance) const
                 bestDistance = dist;
                 best = c;
             }
-
-            prev = q;
         }
     }
 
     return best;
+}
+
+// Lays the selected nodes (or all of them) out left to right in the order the signal flows,
+// with branches stacked and ordered to keep cords from crossing where it can.
+void PatchCanvas::tidyNodes()
+{
+    std::vector<NodeUid> ids;
+
+    for (const auto& i : infos)
+        if (selected.empty() || selected.count (i.uid) > 0)
+            ids.push_back (i.uid);
+
+    const int n = (int) ids.size();
+
+    if (n < 2)
+        return;
+
+    std::map<NodeUid, int> index;
+
+    for (int k = 0; k < n; ++k)
+        index[ids[(size_t) k]] = k;
+
+    std::vector<std::vector<int>> out ((size_t) n), in ((size_t) n);
+
+    for (const auto& cord : cords)
+    {
+        auto a = index.find (cord.src), b = index.find (cord.dst);
+
+        if (a == index.end() || b == index.end() || a->second == b->second)
+            continue;
+
+        if (std::find (out[(size_t) a->second].begin(), out[(size_t) a->second].end(), b->second) == out[(size_t) a->second].end())
+        {
+            out[(size_t) a->second].push_back (b->second);
+            in[(size_t) b->second].push_back (a->second);
+        }
+    }
+
+    // current positions give the starting order, and the origin
+    std::vector<juce::Rectangle<float>> bounds;
+    juce::Rectangle<float> all;
+
+    for (auto uid : ids)
+    {
+        bounds.push_back (boundsOf (*infoFor (uid)));
+        all = all.isEmpty() ? bounds.back() : all.getUnion (bounds.back());
+    }
+
+    const juce::Point<float> origin = selected.empty() ? juce::Point<float> (24.0f, 40.0f) : all.getPosition();
+
+    // find the loops' back edges so they do not push things to the right forever
+    std::vector<int> visit ((size_t) n, 0);
+    std::set<std::pair<int, int>> back;
+    std::vector<int> roots ((size_t) n);
+    std::iota (roots.begin(), roots.end(), 0);
+    std::stable_sort (roots.begin(), roots.end(), [&] (int x, int y)
+    {
+        if (in[(size_t) x].empty() != in[(size_t) y].empty())
+            return in[(size_t) x].empty();
+
+        return bounds[(size_t) x].getX() < bounds[(size_t) y].getX();
+    });
+
+    std::function<void (int)> dfs = [&] (int u)
+    {
+        visit[(size_t) u] = 1;
+
+        for (int v : out[(size_t) u])
+        {
+            if (visit[(size_t) v] == 1)
+                back.insert ({ u, v });
+            else if (visit[(size_t) v] == 0)
+                dfs (v);
+        }
+
+        visit[(size_t) u] = 2;
+    };
+
+    for (int r : roots)
+        if (visit[(size_t) r] == 0)
+            dfs (r);
+
+    std::vector<int> layer ((size_t) n, 0);
+
+    for (int pass = 0; pass < n; ++pass)
+    {
+        bool changed = false;
+
+        for (int u = 0; u < n; ++u)
+            for (int v : out[(size_t) u])
+                if (back.count ({ u, v }) == 0 && layer[(size_t) v] < layer[(size_t) u] + 1)
+                {
+                    layer[(size_t) v] = layer[(size_t) u] + 1;
+                    changed = true;
+                }
+
+        if (! changed)
+            break;
+    }
+
+    const int layers = *std::max_element (layer.begin(), layer.end()) + 1;
+    std::vector<std::vector<int>> column ((size_t) layers);
+
+    for (int k = 0; k < n; ++k)
+        column[(size_t) layer[(size_t) k]].push_back (k);
+
+    for (auto& col : column)
+        std::stable_sort (col.begin(), col.end(), [&] (int x, int y) { return bounds[(size_t) x].getY() < bounds[(size_t) y].getY(); });
+
+    // a few sweeps ordering each column by the average place of its neighbours
+    std::vector<float> rank ((size_t) n, 0.0f);
+
+    auto rankAll = [&]
+    {
+        for (auto& col : column)
+            for (size_t k = 0; k < col.size(); ++k)
+                rank[(size_t) col[k]] = (float) k;
+    };
+
+    auto sweep = [&] (int from, int to, int step, bool useInputs)
+    {
+        for (int l = from; l != to; l += step)
+        {
+            auto& col = column[(size_t) l];
+            std::vector<std::pair<float, int>> keyed;
+
+            for (int node : col)
+            {
+                float sum = 0.0f;
+                int count = 0;
+
+                for (int other : (useInputs ? in : out)[(size_t) node])
+                    if (back.count (useInputs ? std::make_pair (other, node) : std::make_pair (node, other)) == 0)
+                    {
+                        sum += rank[(size_t) other];
+                        ++count;
+                    }
+
+                keyed.push_back ({ count > 0 ? sum / (float) count : rank[(size_t) node], node });
+            }
+
+            std::stable_sort (keyed.begin(), keyed.end(), [] (const auto& x, const auto& y) { return x.first < y.first; });
+
+            for (size_t k = 0; k < col.size(); ++k)
+                col[k] = keyed[k].second;
+
+            rankAll();
+        }
+    };
+
+    rankAll();
+
+    for (int round = 0; round < 3; ++round)
+    {
+        sweep (1, layers, 1, true);
+        sweep (layers - 2, -1, -1, false);
+    }
+
+    // stack each column, centred on the tallest
+    const float gap = 28.0f, across = kNodeW + 100.0f;
+    std::vector<float> heights ((size_t) layers, 0.0f);
+    float tallest = 0.0f;
+
+    for (int l = 0; l < layers; ++l)
+    {
+        for (int node : column[(size_t) l])
+            heights[(size_t) l] += bounds[(size_t) node].getHeight() + gap;
+
+        heights[(size_t) l] -= gap;
+        tallest = juce::jmax (tallest, heights[(size_t) l]);
+    }
+
+    for (int l = 0; l < layers; ++l)
+    {
+        float y = origin.y + (tallest - heights[(size_t) l]) * 0.5f;
+
+        for (int node : column[(size_t) l])
+        {
+            proc.setNodePosition (ids[(size_t) node], { std::round (origin.x + (float) l * across), std::round (y) });
+            y += bounds[(size_t) node].getHeight() + gap;
+        }
+    }
+
+    refresh();
+    fitToContent();
 }
 
 bool PatchCanvas::nodeIsConnected (NodeUid uid) const
@@ -357,7 +624,7 @@ void PatchCanvas::paint (juce::Graphics& g)
         if (s == nullptr || d == nullptr)
             continue;
 
-        const auto path = cordPath (portPos (*s, cord.midi, true, cord.srcPort), portPos (*d, cord.midi, false, cord.port));
+        const auto path = cordPathFor (c);
         const bool cordSelected = c == selectedCord, hinted = c == insertHint;
         auto colour = cord.midi ? midiColour : audioColour;
 
@@ -860,6 +1127,13 @@ bool PatchCanvas::keyPressed (const juce::KeyPress& key)
             deleteSelection();
             return true;
         }
+    }
+
+    if (key == juce::KeyPress ('t', juce::ModifierKeys::commandModifier, 0)
+        || key == juce::KeyPress ('t', juce::ModifierKeys::ctrlModifier, 0))
+    {
+        tidyNodes();
+        return true;
     }
 
     if (key == juce::KeyPress ('d', juce::ModifierKeys::commandModifier, 0)

@@ -997,7 +997,7 @@ private:
 class LibraryWindow final : public juce::DocumentWindow
 {
 public:
-    LibraryWindow (UltrapatcherProcessor& p, std::function<void()> onClose)
+    LibraryWindow (UltrapatcherProcessor& p, std::function<void()> onClose, const juce::String& search = {})
         : juce::DocumentWindow ("Plugin library", theme::pal().face, juce::DocumentWindow::closeButton, false),
           onCloseFn (std::move (onClose))
     {
@@ -1009,6 +1009,13 @@ public:
         centreWithSize (getWidth(), getHeight());
         addToDesktop();
         setVisible (true);
+
+        if (search.isNotEmpty())
+            if (auto* c = content())
+            {
+                c->showIndex (true);
+                c->setSearch (search);
+            }
     }
 
     void lookAndFeelChanged() override
@@ -1026,7 +1033,7 @@ private:
 };
 }
 
-std::unique_ptr<juce::DocumentWindow> openLibraryWindow (UltrapatcherProcessor& p, std::function<void()> onClose)
+std::unique_ptr<juce::DocumentWindow> openLibraryWindow (UltrapatcherProcessor& p, std::function<void()> onClose, const juce::String& search)
 {
-    return std::make_unique<LibraryWindow> (p, std::move (onClose));
+    return std::make_unique<LibraryWindow> (p, std::move (onClose), search);
 }

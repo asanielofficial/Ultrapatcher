@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "MissingPlugin.h"
 #include "PoolParameter.h"
 
 using UpdateKind = juce::AudioProcessorGraph::UpdateKind;
@@ -104,11 +105,14 @@ juce::Array<PatchNodeInfo> UltrapatcherProcessor::getPatchNodes() const
         info.uid = n.uid;
         info.name = n.name;
         info.subtitle = n.desc.manufacturerName;
+        info.missing = n.missing;
 
         if (n.isMaster)
             info.subtitle = "Rack master";
         else if (n.isStrip)
             info.subtitle = "Chain mixer";
+        else if (n.missing)
+            info.subtitle = "Not installed";
         else if (n.builtIn.isNotEmpty())
             info.subtitle = "Built in";
         else if (n.isContainer)
@@ -953,6 +957,9 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
     xml.setAttribute ("modified", isModified());
     xml.setAttribute ("view", panelViewActive ? "panel" : "patch");
     if (patchScroll.x != 0 || patchScroll.y != 0) { xml.setAttribute ("scrollX", patchScroll.x); xml.setAttribute ("scrollY", patchScroll.y); }
+    if (presetTheme != nullptr)
+        xml.addChildElement (new juce::XmlElement (*presetTheme));
+
     panelToXml (panel, xml);
     xml.setAttribute ("mode", mode == RackMode::rack ? "rack" : "patcher");
     xml.setAttribute ("nextUid", (int) nextUid);
@@ -1039,7 +1046,7 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
         const auto& k = knobs[(size_t) slot];
 
         // a knob the panel uses keeps its value too, even with nothing mapped
-        if (k.targets.empty() && k.customName.isEmpty() && k.steps == 0 && ! k.icon.isSet() && k.look.isDefault()
+        if (k.targets.empty() && k.orphans.empty() && k.customName.isEmpty() && k.steps == 0 && ! k.icon.isSet() && k.look.isDefault()
             && ! (slot < kPoolSize && panelUsesKnob (slot)))
             continue;
 
@@ -1059,7 +1066,10 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
         if (slot < kPoolSize)
             e->setAttribute ("value", (double) pool[(size_t) slot]->get());
 
-        for (const auto& t : k.targets)
+        auto allTargets = k.targets;
+        allTargets.insert (allTargets.end(), k.orphans.begin(), k.orphans.end());
+
+        for (const auto& t : allTargets)
         {
             auto* te = e->createNewChildElement ("TARGET");
             te->setAttribute ("uid", (int) t.uid);
@@ -1094,6 +1104,9 @@ UltrapatcherProcessor::SavedPatch UltrapatcherProcessor::parsePatch (const juce:
     p.panel = panelFromXml (xml.getChildByName ("PANEL"));
     p.panelView = xml.getStringAttribute ("view") == "panel";
     p.scroll = { xml.getIntAttribute ("scrollX", 0), xml.getIntAttribute ("scrollY", 0) };
+
+    if (auto* themeXml = xml.getChildByName ("THEME"))
+        p.theme = std::make_shared<juce::XmlElement> (*themeXml);
 
     auto readPoint = [] (const juce::XmlElement* e, juce::Point<float> fallback)
     {
@@ -1346,6 +1359,12 @@ void UltrapatcherProcessor::restorePatch (SavedPatch patch, bool fromHistory)
     patchScroll = patch.scroll;
     ++patchScrollRevision;
 
+    if (! fromHistory)
+    {
+        presetTheme = patch.theme;
+        ++presetThemeRevision;
+    }
+
     inputPos = patch.inputPos;
     outputPos = patch.outputPos;
     nextUid = juce::jmax (kFirstPluginUid, patch.nextUid);
@@ -1369,10 +1388,12 @@ void UltrapatcherProcessor::restorePatch (SavedPatch patch, bool fromHistory)
 
     juce::WeakReference<UltrapatcherProcessor> weak (this);
 
-    for (const auto& sn : job->patch.nodes)
+    for (auto& sn : job->patch.nodes)
     {
         if (sn.isStrip || sn.isContainer || sn.builtIn.isNotEmpty())
             continue;
+
+        sn.desc = resolvePlugin (sn.desc);   // the same plugin even when it lives somewhere else, or in another format, here
 
         formatManager.createPluginInstanceAsync (sn.desc, sr, bs,
             [weak, job, uid = sn.uid] (std::unique_ptr<juce::AudioPluginInstance> instance, const juce::String&)
@@ -1443,6 +1464,13 @@ void UltrapatcherProcessor::applyWiring (SavedPatch& patch)
         for (const auto& t : k.targets)
         {
             auto* proc = getNodeProcessor (t.uid);
+            const auto* placeholder = findNode (t.uid);
+
+            if (placeholder != nullptr && placeholder->missing)
+            {
+                knobs[(size_t) k.slot].orphans.push_back (t);   // waits for the plugin to be installed
+                continue;
+            }
 
             if (proc == nullptr)
                 continue;
@@ -1494,6 +1522,7 @@ void UltrapatcherProcessor::finishRestore (SavedPatch& patch,
         createDefaultCords();
 
     int missing = 0;
+    missingPlugins.clear();
 
     for (const auto& sn : patch.nodes)
     {
@@ -1530,7 +1559,14 @@ void UltrapatcherProcessor::finishRestore (SavedPatch& patch,
 
         if (it == instances.end() || it->second == nullptr)
         {
+            // Not installed here: keep the node, its wires, mappings and saved state so nothing is lost.
             ++missing;
+            missingPlugins.push_back (sn.desc);
+            const auto uid = installNode (std::make_unique<MissingPluginProcessor> (sn.desc, sn.state), sn.desc, sn.uid, sn.pos, sn.bypassed, patch.migrated);
+
+            if (auto* rec = findNode (uid))
+                rec->missing = true;
+
             continue;
         }
 
@@ -1544,8 +1580,13 @@ void UltrapatcherProcessor::finishRestore (SavedPatch& patch,
 
     applyWiring (patch);
 
-    lastError = missing > 0 ? juce::String (missing) + (missing == 1 ? " plugin" : " plugins") + " could not be loaded"
+    lastError = missing > 0 ? juce::String (missing) + (missing == 1 ? " plugin is" : " plugins are") + " not installed (kept as placeholders)"
                             : juce::String();
+
+    if (reportMissing && missing > 0)
+        ++missingRevision;
+
+    reportMissing = false;
     patchChanged();
 
     presetName = patch.presetName;
@@ -1812,6 +1853,7 @@ bool UltrapatcherProcessor::loadPreset (const juce::File& file)
     for (auto* p : pool)
         p->setValueNotifyingHost (0.0f);
 
+    reportMissing = true;
     restorePatch (std::move (patch));
     return true;
 }
@@ -1826,6 +1868,8 @@ void UltrapatcherProcessor::newPreset()
 
     presetName = juce::String();
     presetFile = juce::File();
+    presetTheme = nullptr;
+    ++presetThemeRevision;
     panel = PanelLayout();
     forgetHistory();
     restoring = false;

@@ -21,6 +21,7 @@ struct UiOptions
     bool snap = true, showGrid = true;
     int grid = 8;
 
+    bool cleanWires = false;            // patcher cords run in tidy right-angle lanes
     int buttonStyle = 0;                // toolbar buttons: 0 icon and text, 1 icon only, 2 text only
 
     static UiOptions load (const juce::File& file)
@@ -42,6 +43,7 @@ struct UiOptions
         o.showGrid = f.getBoolValue ("showGrid", o.showGrid);
         o.grid = juce::jlimit (4, 32, f.getIntValue ("grid", o.grid));
         o.buttonStyle = juce::jlimit (0, 2, f.getIntValue ("buttonStyle", o.buttonStyle));
+        o.cleanWires = f.getBoolValue ("cleanWires", o.cleanWires);
         return o;
     }
 
@@ -63,6 +65,7 @@ struct UiOptions
         f.setValue ("showGrid", showGrid);
         f.setValue ("grid", grid);
         f.setValue ("buttonStyle", buttonStyle);
+        f.setValue ("cleanWires", cleanWires);
         f.saveIfNeeded();
     }
 

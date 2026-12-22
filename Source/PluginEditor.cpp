@@ -844,6 +844,9 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
 {
     sharedTheme->load (proc.getThemeFile(), proc.getThemeFolder());
     options = UiOptions::load (proc.getUiFile());
+    canvas.setCleanWires (options.cleanWires);
+    sharedTheme->presetThemeEdited.addChangeListener (this);
+    applyPresetTheme();
 
     for (auto* c : std::initializer_list<juce::Component*> { &patcherButton, &rackButton, &panelButton, &panelView, &scanButton, &addButton,
                                                               &removeButton, &openButton, &bypassButton, &pinButton,
@@ -989,6 +992,7 @@ UltrapatcherEditor::~UltrapatcherEditor()
     proc.removeChangeListener (this);
     proc.knownPlugins.removeChangeListener (this);
     sharedTheme->optionsChanged.removeChangeListener (this);
+    sharedTheme->presetThemeEdited.removeChangeListener (this);
     overlay.reset();
     panelView.releasePluginGuis (0);
     pluginWindows.clear();   // hosted editors must die before anything else
@@ -1267,6 +1271,20 @@ void UltrapatcherEditor::changeListenerCallback (juce::ChangeBroadcaster* source
         return;
     }
 
+    if (source == &sharedTheme->presetThemeEdited)
+    {
+        if (sharedTheme->isShowingPresetTheme())
+            storePresetTheme();   // edits to a preset's theme belong to that preset
+
+        return;
+    }
+
+    if (source == &proc && proc.getPresetThemeRevision() != shownThemeRevision)
+        applyPresetTheme();
+
+    if (source == &proc && proc.getMissingRevision() != shownMissingRevision)
+        showMissingPlugins();
+
     // A node is about to be removed: destroy its plugin window first.
     if (source == &proc && proc.isStructureChanging())
     {
@@ -1284,6 +1302,32 @@ void UltrapatcherEditor::changeListenerCallback (juce::ChangeBroadcaster* source
     }
 
     refresh();
+}
+
+// The preset's own theme, when it has one and the user allows it.
+void UltrapatcherEditor::applyPresetTheme()
+{
+    shownThemeRevision = proc.getPresetThemeRevision();
+    theme::Shared::PresetTheme t;
+
+    if (auto stored = proc.getPresetTheme())
+    {
+        juce::XmlElement wrapper ("preset");
+        wrapper.addChildElement (new juce::XmlElement (*stored));
+        t = theme::Shared::PresetTheme::fromXml (wrapper);
+    }
+
+    sharedTheme->showPresetTheme (t);
+}
+
+// Puts the theme being shown into the preset, so saving keeps it.
+void UltrapatcherEditor::storePresetTheme()
+{
+    juce::XmlElement wrapper ("preset");
+    sharedTheme->snapshot().toXml (wrapper);
+
+    if (auto* e = wrapper.getChildElement (0))
+        proc.setPresetTheme (std::make_shared<juce::XmlElement> (*e));
 }
 
 juce::String UltrapatcherEditor::getSelectedIdentifier() const
@@ -1607,6 +1651,8 @@ void UltrapatcherEditor::showContextMenu()
     menu.addItem (5, "Add patcher node");
     menu.addItem (6, "Add mixer");
     menu.addItem (7, "Add keyboard");
+    menu.addSeparator();
+    menu.addItem (8, "Tidy nodes (Ctrl+T)", proc.getMode() == RackMode::patcher && ! showingPanel);
 
     juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
 
@@ -1622,6 +1668,7 @@ void UltrapatcherEditor::showContextMenu()
         else if (result == 5) safeThis->proc.addContainer (RackMode::patcher);
         else if (result == 6) safeThis->proc.addBuiltIn ("mixer");
         else if (result == 7) safeThis->proc.addBuiltIn ("keyboard");
+        else if (result == 8) safeThis->canvas.tidyNodes();
     });
 }
 
@@ -1672,12 +1719,17 @@ void UltrapatcherEditor::openSettings()
     });
 }
 
-void UltrapatcherEditor::openLibrary()
+void UltrapatcherEditor::openLibrary (const juce::String& search)
 {
     if (libraryWindow != nullptr)
     {
-        libraryWindow->toFront (true);
-        return;
+        if (search.isEmpty())
+        {
+            libraryWindow->toFront (true);
+            return;
+        }
+
+        libraryWindow.reset();   // reopened below, so it shows what was asked for
     }
 
     juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
@@ -1689,7 +1741,7 @@ void UltrapatcherEditor::openLibrary()
             if (safeThis != nullptr)
                 safeThis->libraryWindow.reset();
         });
-    });
+    }, search);
 }
 
 void UltrapatcherEditor::openUpdates()
@@ -1781,6 +1833,7 @@ void UltrapatcherEditor::showPanelView (bool show)
 void UltrapatcherEditor::applyOptions()
 {
     options = UiOptions::load (proc.getUiFile());
+    canvas.setCleanWires (options.cleanWires);
     panelView.applyOptions();
     updateVisibility();
     resized();
@@ -1814,6 +1867,25 @@ void UltrapatcherEditor::showViewMenu()
         item (zoomMenu, juce::String (percent) + "%", options.zoom == percent, [percent] (UiOptions& o) { o.zoom = percent; });
 
     menu.addSubMenu ("Zoom", zoomMenu);
+
+    item (menu, "Clean wires in the patcher", options.cleanWires, [] (UiOptions& o) { o.cleanWires = ! o.cleanWires; });
+    menu.addItem ("Tidy patcher nodes (Ctrl+T)", true, false, [safe] { if (safe != nullptr) safe->canvas.tidyNodes(); });
+    menu.addItem ("Use preset themes", true, sharedTheme->getUsePresetTheme(), [safe]
+    {
+        if (safe == nullptr)
+            return;
+
+        theme::Shared::PresetTheme t;
+
+        if (auto stored = safe->proc.getPresetTheme())
+        {
+            juce::XmlElement wrapper ("preset");
+            wrapper.addChildElement (new juce::XmlElement (*stored));
+            t = theme::Shared::PresetTheme::fromXml (wrapper);
+        }
+
+        safe->sharedTheme->setUsePresetTheme (! safe->sharedTheme->getUsePresetTheme(), t);
+    });
 
     juce::PopupMenu buttonMenu;
     item (buttonMenu, "Icons and text", options.buttonStyle == 0, [] (UiOptions& o) { o.buttonStyle = 0; });
@@ -2015,6 +2087,9 @@ void UltrapatcherEditor::showPresetMenu()
     menu.addItem (6, "Delete...", hasFile);
     menu.addSeparator();
     menu.addItem (7, "Show preset folder");
+    menu.addSeparator();
+    menu.addItem (8, "Export bundle to share...");
+    menu.addItem (9, "Import bundle...");
 
     juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
 
@@ -2034,6 +2109,8 @@ void UltrapatcherEditor::showPresetMenu()
             case 5: self.showRenameDialog (self.proc.getPresetFile()); break;
             case 6: self.confirmDelete (self.proc.getPresetFile()); break;
             case 7: self.handlePresetAction ("folder", {}); break;
+            case 8: self.exportBundleDialog(); break;
+            case 9: self.importBundleDialog(); break;
             default: break;
         }
     });
@@ -2094,6 +2171,8 @@ void UltrapatcherEditor::savePresetNow (std::function<void()> then)
 
 void UltrapatcherEditor::writePreset (const juce::File& file, std::function<void()> then)
 {
+    storePresetTheme();
+
     if (proc.savePreset (file))
     {
         updatePresetLabel();
@@ -2158,7 +2237,7 @@ void UltrapatcherEditor::loadPresetFile (const juce::File& file)
 
 void UltrapatcherEditor::openPresetFileDialog()
 {
-    fileChooser = std::make_unique<juce::FileChooser> ("Open a preset", proc.getPresetFolder(), "*.upatch");
+    fileChooser = std::make_unique<juce::FileChooser> ("Open a preset", proc.getPresetFolder(), "*.upatch;*.upbundle");
 
     juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
 
@@ -2167,9 +2246,101 @@ void UltrapatcherEditor::openPresetFileDialog()
                               {
                                   const auto result = fc.getResult();
 
-                                  if (safeThis != nullptr && result.existsAsFile())
+                                  if (safeThis == nullptr || ! result.existsAsFile())
+                                      return;
+
+                                  if (result.hasFileExtension ("upbundle"))
+                                      safeThis->importBundleFile (result);
+                                  else
                                       safeThis->loadPresetFile (result);
                               });
+}
+
+// A bundle is a preset with what it needs to work on another computer: its theme, and a list of its plugins.
+void UltrapatcherEditor::exportBundleDialog()
+{
+    const auto name = proc.getPresetName().isNotEmpty() ? proc.getPresetName() : juce::String ("Untitled");
+    fileChooser = std::make_unique<juce::FileChooser> ("Export a bundle to share", proc.getPresetFolder().getChildFile (name + ".upbundle"), "*.upbundle");
+    juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
+
+    fileChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [safeThis] (const juce::FileChooser& fc)
+                              {
+                                  auto result = fc.getResult();
+
+                                  if (safeThis == nullptr || result == juce::File())
+                                      return;
+
+                                  safeThis->storePresetTheme();
+                                  juce::String error;
+
+                                  if (! safeThis->proc.exportBundle (result.withFileExtension ("upbundle"), error))
+                                      juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Export failed", error, "OK", safeThis.getComponent());
+                              });
+}
+
+void UltrapatcherEditor::importBundleDialog()
+{
+    fileChooser = std::make_unique<juce::FileChooser> ("Import a bundle", juce::File(), "*.upbundle");
+    juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
+
+    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [safeThis] (const juce::FileChooser& fc)
+                              {
+                                  const auto result = fc.getResult();
+
+                                  if (safeThis != nullptr && result.existsAsFile())
+                                      safeThis->importBundleFile (result);
+                              });
+}
+
+void UltrapatcherEditor::importBundleFile (const juce::File& bundle)
+{
+    juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
+
+    withUnsavedCheck ([safeThis, bundle]
+    {
+        if (safeThis == nullptr)
+            return;
+
+        juce::String error;
+        const auto preset = safeThis->proc.importBundle (bundle, error);
+
+        if (preset == juce::File())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Import failed", error, "OK", safeThis.getComponent());
+            return;
+        }
+
+        safeThis->sharedTheme->reloadThemeFiles (safeThis->proc.getThemeFolder());   // so the bundle's theme can be shown
+        safeThis->proc.loadPreset (preset);
+    });
+}
+
+// Plugins a preset uses that are not installed here: which they are, and a way to find them.
+void UltrapatcherEditor::showMissingPlugins()
+{
+    shownMissingRevision = proc.getMissingRevision();
+    const auto missing = proc.getMissingPlugins();
+
+    if (missing.empty())
+        return;
+
+    juce::String text = "These plugins are not installed on this computer. They stay in the patch as pass-through placeholders, wires, macros and saved settings included, and come back to life once you install them and open the preset again.\n\n";
+
+    for (const auto& d : missing)
+        text << "  " << d.name << (d.manufacturerName.isNotEmpty() ? " - " + d.manufacturerName : juce::String()) << "  (" << d.pluginFormatName << ")\n";
+
+    juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
+    const auto first = missing.front().name;
+
+    juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::InfoIcon, "Missing plugins", text,
+                                        "Find in Library", "Close", this,
+                                        juce::ModalCallbackFunction::create ([safeThis, first] (int result)
+    {
+        if (result == 1 && safeThis != nullptr)
+            safeThis->openLibrary (first);
+    }));
 }
 
 // Previous and next walk the preset list in the order the browser shows it.

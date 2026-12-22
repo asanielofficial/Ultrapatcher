@@ -9,7 +9,9 @@ result. Builds as a VST3 and as a standalone application.
 - **Patcher view:** hosted plugins as nodes, connected with audio and MIDI cords.
   The canvas has no limit to the right or downwards: it grows past your furthest node, scrolls
   with the wheel (Shift+wheel sideways) and remembers where you were looking in the preset.
-  **Ctrl+D** duplicates the selected nodes, and holding **Ctrl** (or Alt) while dragging a node
+  **Ctrl+T** (or **View > Tidy patcher nodes**) lays the selected nodes, or all of them, out left
+  to right in signal order, and can be undone. **View > Clean wires in the patcher** draws every
+  cord in neat right-angle lanes. **Ctrl+D** duplicates the selected nodes, and holding **Ctrl** (or Alt) while dragging a node
   drags out a copy. A copy is wired in series straight after its original, so a serial chain stays
   serial. The same works on rack devices and panel controls, and a macro's menu can copy it into
   the next empty macro.
@@ -198,6 +200,18 @@ by kind, format, category or sidechain.
   work the same way on the output side. Sidechain inputs and extra outputs are
   Patcher features; a rack chain uses the first stereo pair.
 
+## Sharing presets
+
+**Preset > Export bundle to share...** writes one `.upbundle` file: the preset (which already
+carries its icons and pictures), a custom theme it uses and a list of the plugins it needs.
+**Import bundle...** (or opening a bundle with **Open file...**) unpacks it and opens the preset.
+
+Plugins are matched by name and maker, so a VST3 on Windows finds the same plugin as an AU or
+VST3 on macOS. Plugins that are not installed stay in the patch as pass-through placeholders with
+their wires, macro mappings and saved settings intact, and a list shows what is missing with a
+button that searches the Plugin library for it. Install the plugin and open the preset again to
+bring the node to life.
+
 ## Plugin library
 
 **Library** in the toolbar opens the plugin database, with two views.
@@ -290,6 +304,18 @@ selection, title bar and so on) and its effects (gloss, glow, highlights, sheen,
 radius), live. Changes belong to the light or the dark version in use. **Reset**
 returns one value to the theme's own; **Save as theme file...** turns your changes
 into a theme you can load again or share.
+
+### Themes in presets and on single controls
+
+A preset saves the theme it was made with: the theme, light or dark, the accent and any
+colour or effect changes from **Settings > Colours**. Opening the preset shows that theme,
+and your own theme comes back when you open one without. While a preset's theme is showing,
+changes you make to the theme belong to that preset (save it to keep them) and your own
+settings are not touched. **View > Use preset themes** turns this off.
+
+Every panel control and macro has a **Theme** choice (in the inspector, and in **Macro looks...**).
+The default follows the preset; any loaded theme, built in or your own, can be picked for one
+control alone.
 
 Every colour menu in the program (controls, text, backgrounds, icons, links) ends in
 **Pick a colour...**, which opens the picker at the colour in use, with an opacity slider.

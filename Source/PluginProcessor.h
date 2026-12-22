@@ -31,6 +31,7 @@ struct PatchNodeInfo
     bool acceptsMidi = false, producesMidi = false;
     int inputPorts = 1;       // stereo audio inputs: the mixer's, or a plugin's sidechain buses
     int outputPorts = 1;      // stereo audio outputs: more than one on multi-out plugins
+    bool missing = false;         // the plugin is not installed here; a pass-through stands in
     bool growingInputs = false;   // mixer: shows the ports in use plus one spare
 };
 
@@ -260,6 +261,10 @@ public:
     bool bindParamToWidget (int widgetId, NodeUid, int paramIndex);
 
     // Where the patch canvas was scrolled to; saved with the patch.
+    // The theme this preset carries, as the editor writes it (a THEME element); empty when it has none.
+    std::shared_ptr<const juce::XmlElement> getPresetTheme() const { return presetTheme; }
+    void setPresetTheme (std::shared_ptr<const juce::XmlElement> t) { presetTheme = std::move (t); }
+    int getPresetThemeRevision() const { return presetThemeRevision.load(); }   // bumps when loading a preset sets it
     juce::Point<int> getPatchScroll() const { return patchScroll; }
     void setPatchScroll (juce::Point<int> p) { patchScroll = p; }
     int getPatchScrollRevision() const { return patchScrollRevision.load(); }   // bumps when a patch sets it
@@ -279,6 +284,14 @@ public:
     void setCurrentPresetFile (const juce::File&);   // after a rename or delete; an empty file keeps the name
     bool savePreset (const juce::File&);   // writes the file, makes it the current preset, clears the modified mark
     bool loadPreset (const juce::File&);   // plugins load asynchronously
+
+    // Sharing: a bundle is one file holding the preset, the theme it uses if that is a custom one, and
+    // a list of the plugins it needs.
+    bool exportBundle (const juce::File& destination, juce::String& error);
+    juce::File importBundle (const juce::File& bundle, juce::String& error);   // unpacks, then opens the preset
+    juce::PluginDescription resolvePlugin (const juce::PluginDescription&) const;   // the same plugin as installed here, if it is
+    std::vector<juce::PluginDescription> getMissingPlugins() const { return missingPlugins; }
+    int getMissingRevision() const { return missingRevision.load(); }   // bumps when opening a preset finds plugins that are not installed
     void newPreset();                      // an empty patch and fresh modulators
 
     // True once the user has edited anything since the last save or load:
@@ -328,6 +341,7 @@ private:
         bool isStrip = false;   // a rack chain's mixer, not a hosted plugin
         bool isContainer = false;   // a nested Ultrapatcher (a rack or a patch used as a node)
         bool isMaster = false;      // the rack's master strip (also a strip)
+        bool missing = false;       // the plugin is not installed: a pass-through stands in for it
         juce::String builtIn;       // "mixer" or "keyboard"
         int channels = 0;           // of a built-in mixer
         juce::Point<float> pos;
@@ -364,6 +378,7 @@ private:
         PanelLayout panel;
         bool panelView = false;
         juce::Point<int> scroll;
+        std::shared_ptr<const juce::XmlElement> theme;
     };
     struct RestoreJob;
 
@@ -377,7 +392,7 @@ private:
         float lastPoolApplied = 0.0f;
         float lastHostedSeen = 0.0f;
     };
-    struct KnobMeta { juce::String customName; std::vector<MapTarget> targets; int steps = 0; juce::String stepNames; IconSpec icon; MacroLook look; };
+    struct KnobMeta { juce::String customName; std::vector<MapTarget> targets; std::vector<MapTarget> orphans; int steps = 0; juce::String stepNames; IconSpec icon; MacroLook look; };
 
     // patch (patch.cpp)
     NodeRecord* findNode (NodeUid);
@@ -481,6 +496,11 @@ private:
     bool panelViewActive = false;
     juce::Point<int> patchScroll;
     std::atomic<int> patchScrollRevision { 0 };
+    std::shared_ptr<const juce::XmlElement> presetTheme;
+    std::atomic<int> presetThemeRevision { 0 };
+    std::vector<juce::PluginDescription> missingPlugins;
+    std::atomic<int> missingRevision { 0 };
+    bool reportMissing = false;
 
     // History
     struct HistoryEntry { juce::String label, xml; };

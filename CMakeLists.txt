@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Ultrapatcher VERSION 0.14.1)
+project(Ultrapatcher VERSION 0.15.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,6 +22,7 @@ juce_add_plugin(Ultrapatcher
 target_sources(Ultrapatcher PRIVATE
     Source/PluginProcessor.cpp
     Source/PatchEngine.cpp
+    Source/Bundle.cpp
     Source/Mapping.cpp
     Source/RackEngine.cpp
     Source/BuiltIns.cpp

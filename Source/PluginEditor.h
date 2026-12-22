@@ -129,9 +129,17 @@ private:
     void showPanelView (bool show);
     void updateVisibility();
     void openSettings();
-    void openLibrary();
+    void openLibrary (const juce::String& search = {});
+    void exportBundleDialog();
+    void importBundleDialog();
+    void importBundleFile (const juce::File&);
+    void showMissingPlugins();
+    int shownMissingRevision = 0;
     void openUpdates();
     void applyOptions();
+    void applyPresetTheme();
+    void storePresetTheme();
+    int shownThemeRevision = -1;
     void showViewMenu();
     void changeOptions (std::function<void (UiOptions&)>);
     void openNodeWindow (NodeUid);
