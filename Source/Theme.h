@@ -497,7 +497,14 @@ namespace theme
 
         if (slot == nullptr)
         {
+            // A new classic Look applies the current theme by id when it is built. With edited colours the
+            // current palette has no id the registry knows, which would reset everything to the default
+            // Bevel, so the palette is put back as it was.
+            auto saved = classic::detail::currentPalette();
+            const auto savedColour = classic::detail::currentColour();
             slot = std::make_unique<ControlTheme>();
+            classic::detail::currentPalette() = std::move (saved);
+            classic::detail::currentColour() = savedColour;
             slot->id = id;
             slot->rebuild (current.darkMode, current.colour);
         }
