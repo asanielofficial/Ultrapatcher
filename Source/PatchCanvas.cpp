@@ -66,13 +66,18 @@ void PatchCanvas::fitToContent()
 
     for (const auto& i : infos)
     {
+        if (i.pos.x < 0.0f)      // the Output at its default place sits inside the view
+            continue;
+
         const auto b = boundsOf (i);
         right = juce::jmax (right, b.getRight());
         bottom = juce::jmax (bottom, b.getBottom());
     }
 
-    const int w = juce::jmax (vp->getMaximumVisibleWidth(), (int) std::ceil (right) + 360);
-    const int h = juce::jmax (vp->getMaximumVisibleHeight(), (int) std::ceil (bottom) + 280);
+    // room to keep going once a node gets close to the edge; no scrollbars while everything fits
+    const int viewW = vp->getMaximumVisibleWidth(), viewH = vp->getMaximumVisibleHeight();
+    const int w = right + 40.0f > (float) viewW ? (int) std::ceil (right) + 360 : viewW;
+    const int h = bottom + 40.0f > (float) viewH ? (int) std::ceil (bottom) + 280 : viewH;
 
     if (w != getWidth() || h != getHeight())
         setSize (w, h);
@@ -403,6 +408,11 @@ void PatchCanvas::paint (juce::Graphics& g)
         {
             g.setColour (theme::readableOn (p.selection, p.window));
             g.drawRect (box.expanded (2), 2);
+        }
+        else if (i.uid == hoverUid && dragMode == DragMode::none)
+        {
+            g.setColour (p.text.withAlpha (0.35f));
+            g.drawRect (box.expanded (2), 1);
         }
 
         // port labels
@@ -804,6 +814,26 @@ void PatchCanvas::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWh
         }
 
         vp->mouseWheelMove (e.getEventRelativeTo (vp), details);
+    }
+}
+
+void PatchCanvas::mouseMove (const juce::MouseEvent& e)
+{
+    const auto over = hitNode (e.position);
+
+    if (over != hoverUid)
+    {
+        hoverUid = over;
+        repaint();
+    }
+}
+
+void PatchCanvas::mouseExit (const juce::MouseEvent&)
+{
+    if (hoverUid != 0)
+    {
+        hoverUid = 0;
+        repaint();
     }
 }
 

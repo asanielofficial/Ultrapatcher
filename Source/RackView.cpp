@@ -153,7 +153,7 @@ private:
     int id;
 
     juce::Label nameLabel;
-    juce::TextButton muteButton { "M" }, soloButton { "S" }, removeButton { "x" };
+    juce::TextButton muteButton { "M" }, soloButton { "S" }, removeButton { juce::String (juce::CharPointer_UTF8 ("\xc3\x97")) };
     juce::Slider volSlider, panSlider;
     std::unique_ptr<juce::SliderParameterAttachment> volAttachment, panAttachment;
     std::unique_ptr<juce::ButtonParameterAttachment> muteAttachment, soloAttachment;

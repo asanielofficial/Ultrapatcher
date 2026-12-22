@@ -1017,6 +1017,15 @@ public:
         pr.set ("thickness", widget.thickness);
     }
 
+    // Buttons size their words to the height of the box, like switches, unless a size is set.
+    float buttonText() const
+    {
+        const float base = textSize (13.0f);
+        return widget.textSize > 0 ? base : juce::jmax (base, juce::jmin (34.0f, (float) getHeight() * 0.34f));
+    }
+
+    bool wideKnob() const { return widget.type == WidgetType::knob && (float) getWidth() >= 2.4f * (float) getHeight(); }
+
     // Everything that depends on the box size; called whenever it changes.
     void refreshSizes()
     {
@@ -1027,7 +1036,11 @@ public:
         {
             passLook (*slider);
             const float sc = scale();
-            const auto pos = slider->getTextBoxPosition();
+            auto pos = slider->getTextBoxPosition();
+
+            // a knob in a wide, short box sits at the left with its value beside it, instead of shrinking
+            if (widget.type == WidgetType::knob && pos != juce::Slider::NoTextBox)
+                pos = wideKnob() ? juce::Slider::TextBoxRight : juce::Slider::TextBoxBelow;
 
             if (pos != juce::Slider::NoTextBox)
                 slider->setTextBoxStyle (pos, false, juce::roundToInt (60.0f * sc), juce::roundToInt (16.0f * sc));
@@ -1043,7 +1056,7 @@ public:
         }
         else if (auto* ib = dynamic_cast<IconButton*> (button.get()))
         {
-            ib->textSize = textSize (13.0f);
+            ib->textSize = buttonText();
             ib->state = lookState();
         }
 
@@ -1490,6 +1503,14 @@ public:
         {
             case WidgetType::knob:
             case WidgetType::sliderV:
+                if (wideKnob())
+                {
+                    const int room = juce::jmin (area.getWidth() * 6 / 10, area.getHeight() + juce::roundToInt (68.0f * scale()));
+                    if (slider != nullptr) slider->setBounds (area.removeFromLeft (room));
+                    if (captionView != nullptr) captionView->setBounds (area);
+                    break;
+                }
+
                 if (captionView != nullptr) captionView->setBounds (area.removeFromBottom (height));
                 if (slider != nullptr)      slider->setBounds (area);
                 break;
@@ -1684,7 +1705,7 @@ private:
                 made->text = ! widget.showLabel ? juce::String()
                              : widget.caption.isNotEmpty() || widget.icon.isSet() ? widget.caption : juce::String ("Button");
                 made->icon = widget.icon;
-                made->textSize = textSize (13.0f);
+                made->textSize = buttonText();
                 static const int buttonLooks[] = { 0, 1, 2, 4, 5, 3 };
                 made->look = buttonLooks[juce::jlimit (0, 5, widget.style)];
                 made->setButtonText (widget.icon.isSet() ? juce::String() : made->text);

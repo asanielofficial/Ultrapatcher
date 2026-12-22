@@ -191,9 +191,27 @@ namespace theme
             if (style == juce::Slider::LinearBar || style == juce::Slider::LinearBarVertical)
             {
                 const juce::Rectangle<int> r (x, y, w, h);
+                const auto bo = looks::optsOf (s);
                 field (g, r);
+                const auto bar = r.reduced (2).withRight (juce::jlimit (2, juce::jmax (2, r.getRight() - 2), (int) pos));
+
+                if (bo.glow)
+                    looks::halo (g, bar.toFloat(), fill, false, bo.scale);
+
                 g.setColour (fill);
-                g.fillRect (r.reduced (2).withRight (juce::jlimit (2, juce::jmax (2, r.getRight() - 2), (int) pos)));
+                g.fillRect (bar);
+
+                if (bo.ticks)       // eleven marks along the bottom edge
+                {
+                    g.setColour (pal().text.withAlpha (0.55f));
+
+                    for (int i = 0; i <= 10; ++i)
+                    {
+                        const float at = (float) r.getX() + 2.0f + (float) (r.getWidth() - 4) * (float) i / 10.0f;
+                        g.fillRect (at - 0.5f, (float) r.getBottom() - 2.0f - juce::jmax (3.0f, 4.0f * bo.scale), 1.0f, juce::jmax (3.0f, 4.0f * bo.scale));
+                    }
+                }
+
                 return;
             }
 
@@ -206,13 +224,19 @@ namespace theme
                 return;
             }
 
-            const int half = juce::jmax (3, juce::roundToInt (3.0f * o.scale));
+            const int half = juce::jmax (2, juce::roundToInt (3.0f * o.scale * (o.thick)));
             const auto track = vertical ? juce::Rectangle<int> (x + w / 2 - half, y, half * 2, h)
                                         : juce::Rectangle<int> (x, y + h / 2 - half, w, half * 2);
 
-            if (const int steps = s.getProperties().getWithDefault ("steps", 0); steps > 1 && steps <= 64)
+            int marks = s.getProperties().getWithDefault ("steps", 0);
+
+            if (! (marks > 1 && marks <= 64))
+                marks = o.ticks ? 11 : 0;   // the Ticks option on a smooth slider
+
+            if (marks > 1)
             {
                 g.setColour (pal().text.withAlpha (0.55f));
+                const int steps = marks;
 
                 for (int i = 0; i < steps; ++i)
                 {
@@ -226,9 +250,13 @@ namespace theme
             }
 
             field (g, track);
+            const auto lit = vertical ? track.reduced (2, 1).withTop ((int) pos) : track.reduced (1, 2).withRight ((int) pos);
+
+            if (o.glow)
+                looks::halo (g, lit.toFloat(), fill, false, o.scale);
+
             g.setColour (fill);
-            g.fillRect (vertical ? track.reduced (2, 1).withTop ((int) pos)
-                                 : track.reduced (1, 2).withRight ((int) pos));
+            g.fillRect (lit);
 
             const int tl = juce::roundToInt (20.0f * o.scale), ts = juce::roundToInt (11.0f * o.scale);
             const auto thumb = vertical ? juce::Rectangle<int> (x + w / 2 - tl / 2, (int) pos - ts / 2, tl, ts)

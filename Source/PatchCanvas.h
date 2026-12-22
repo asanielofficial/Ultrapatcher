@@ -59,6 +59,8 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     bool keyPressed (const juce::KeyPress&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
 
     static constexpr float kNodeW = 150.0f, kNodeH = 80.0f;
 
@@ -104,6 +106,7 @@ private:
     bool dragCopy = false, copyStarted = false, copyPending = false;   // Ctrl or Alt held: drag out copies
     int copyGeneration = 0;
     int seenScrollRevision = -1;
+    NodeUid hoverUid = 0;
     bool fitting = false;
     std::set<NodeUid> marqueeBase;                     // selection kept while adding with a marquee
     juce::Point<float> marqueeStart, marqueeEnd;
