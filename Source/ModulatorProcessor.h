@@ -105,11 +105,13 @@ public:
                 held = rng.nextFloat();
 
             lastPhase = p;
+            phaseOut.store ((float) p);
             output.store (held);
             return;
         }
 
         lastPhase = p;
+        phaseOut.store ((float) p);
         output.store (shapeValue (shape->getIndex(), (float) p));
     }
 
@@ -180,6 +182,7 @@ public:
     juce::AudioParameterFloat* release = nullptr;
 
     std::atomic<float> output { 0.0f };   // read by the mapping code and drawn by the UI
+    std::atomic<float> phaseOut { 0.0f }; // where in its cycle an LFO or random modulator is, for the panel's displays
 
 private:
     double freePhase = 0.0, lastPhase = 0.0;

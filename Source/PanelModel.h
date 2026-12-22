@@ -7,11 +7,11 @@
 // instance's sources. The patch lives on its own screen; the panel is what you
 // play. It is part of the preset.
 // New types go at the end: presets store the name, menus list them in this order.
-enum class WidgetType { knob, sliderV, sliderH, button, xy, label, box, meter, toggle, dropdown, readout, image, visualizer, keyboard, levelMeter, pluginGui };
+enum class WidgetType { knob, sliderV, sliderH, button, xy, label, box, meter, toggle, dropdown, readout, image, visualizer, keyboard, levelMeter, pluginGui, modulator };
 
 inline constexpr WidgetType kWidgetTypes[] = { WidgetType::knob, WidgetType::sliderV, WidgetType::sliderH, WidgetType::button,
                                                WidgetType::toggle, WidgetType::dropdown, WidgetType::xy, WidgetType::meter,
-                                               WidgetType::readout, WidgetType::visualizer, WidgetType::levelMeter, WidgetType::keyboard, WidgetType::pluginGui, WidgetType::label, WidgetType::box,
+                                               WidgetType::readout, WidgetType::visualizer, WidgetType::levelMeter, WidgetType::modulator, WidgetType::keyboard, WidgetType::pluginGui, WidgetType::label, WidgetType::box,
                                                WidgetType::image };
 
 struct PanelWidget
@@ -152,6 +152,7 @@ inline juce::StringArray widgetStyleNames (WidgetType t)
         case WidgetType::image:   return pictureFitNames();
         case WidgetType::visualizer: return { "Spectrum", "Spectrogram", "Waveform", "Stereo field" };
         case WidgetType::levelMeter: return { "Bars", "LEDs", "Analog needle", "Numeric" };
+        case WidgetType::modulator: return { "Waveform", "Trace", "Bar", "Dial", "Card" };
         case WidgetType::pluginGui: break;
     }
 
@@ -195,6 +196,7 @@ inline WidgetOptions widgetOptions (WidgetType t)
         case WidgetType::sliderV:
         case WidgetType::sliderH:  return { true, true, true, true };
         case WidgetType::meter:    return { true, true, true, true };
+        case WidgetType::modulator: return { false, true, true, true };
         case WidgetType::xy:       return { false, true, true, true };
         case WidgetType::button:
         case WidgetType::toggle:   return { false, true, true, false };
@@ -234,6 +236,7 @@ inline const char* widgetTypeName (WidgetType t)
         case WidgetType::visualizer: return "visualizer";
         case WidgetType::levelMeter: return "levelMeter";
         case WidgetType::pluginGui: return "pluginGui";
+        case WidgetType::modulator: return "modulator";
         case WidgetType::keyboard: return "keyboard";
     }
 
@@ -268,6 +271,7 @@ inline juce::String widgetTypeLabel (WidgetType t)
         case WidgetType::visualizer: return "Visualizer";
         case WidgetType::levelMeter: return "Level meter";
         case WidgetType::pluginGui: return "Plugin GUI";
+        case WidgetType::modulator: return "Modulator";
         case WidgetType::keyboard: return "Keyboard";
     }
 
@@ -293,6 +297,7 @@ inline juce::Point<int> defaultWidgetSize (WidgetType t)
         case WidgetType::visualizer: return { 280, 140 };
         case WidgetType::levelMeter: return { 110, 200 };
         case WidgetType::pluginGui: return { 400, 300 };
+        case WidgetType::modulator: return { 260, 170 };
         case WidgetType::keyboard: return { 360, 112 };
     }
 
@@ -302,7 +307,7 @@ inline juce::Point<int> defaultWidgetSize (WidgetType t)
 inline bool widgetHasSource (WidgetType t)
 {
     return t != WidgetType::label && t != WidgetType::box && t != WidgetType::image && t != WidgetType::visualizer
-        && t != WidgetType::keyboard && t != WidgetType::levelMeter && t != WidgetType::pluginGui;
+        && t != WidgetType::keyboard && t != WidgetType::levelMeter && t != WidgetType::pluginGui && t != WidgetType::modulator;
 }
 
 // Meters and readouts only watch a source, so they can also follow a modulator.
@@ -318,12 +323,12 @@ inline bool widgetCanStep (WidgetType t)
 inline bool widgetHasCaption (WidgetType t)
 {
     return t != WidgetType::label && t != WidgetType::image && t != WidgetType::visualizer && t != WidgetType::keyboard
-        && t != WidgetType::levelMeter && t != WidgetType::pluginGui;
+        && t != WidgetType::levelMeter && t != WidgetType::pluginGui && t != WidgetType::modulator;
 }
 
 inline bool widgetCanHaveIcon (WidgetType t)
 {
-    return t != WidgetType::image && t != WidgetType::visualizer && t != WidgetType::keyboard && t != WidgetType::levelMeter && t != WidgetType::pluginGui;
+    return t != WidgetType::image && t != WidgetType::visualizer && t != WidgetType::keyboard && t != WidgetType::levelMeter && t != WidgetType::pluginGui && t != WidgetType::modulator;
 }
 
 // How one of the eight macros on the Surface is drawn and played. Defaults are the knob it always was.

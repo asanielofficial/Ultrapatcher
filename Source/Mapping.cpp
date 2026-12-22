@@ -26,6 +26,31 @@ juce::RangedAudioParameter* UltrapatcherProcessor::getPoolParameter (int slot) c
     return juce::isPositiveAndBelow (slot, kPoolSize) ? pool[(size_t) slot] : nullptr;
 }
 
+juce::RangedAudioParameter* UltrapatcherProcessor::getPanelParameter (int slot) const
+{
+    if (! isModParamSlot (slot))
+        return getPoolParameter (slot);
+
+    const int m = (slot - kModParamBase) / kModParamsEach, p = (slot - kModParamBase) % kModParamsEach;
+
+    if (auto* mod = getModulator (m))
+        if (juce::isPositiveAndBelow (p, mod->getParameters().size()))
+            return dynamic_cast<juce::RangedAudioParameter*> (mod->getParameters()[p]);
+
+    return nullptr;
+}
+
+juce::String UltrapatcherProcessor::getPanelParameterName (int slot) const
+{
+    if (! isModParamSlot (slot))
+        return getSourceName (slot);
+
+    if (auto* p = getPanelParameter (slot))
+        return "Mod " + juce::String ((slot - kModParamBase) / kModParamsEach + 1) + " " + p->getName (40);
+
+    return {};
+}
+
 ModulatorProcessor* UltrapatcherProcessor::getModulator (int index) const
 {
     return juce::isPositiveAndBelow (index, kMods) ? mods[(size_t) index].get() : nullptr;

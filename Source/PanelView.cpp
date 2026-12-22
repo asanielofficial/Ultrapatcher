@@ -3,6 +3,7 @@
 #include "SourceColours.h"
 #include "Visualizer.h"
 #include "LevelMeter.h"
+#include "ModulatorView.h"
 #include "LinkEditor.h"
 #include "Theme.h"
 #include "MacroLookEditor.h"
@@ -892,6 +893,9 @@ public:
         if (levelMeter != nullptr)
             levelMeter->tick();
 
+        if (modView != nullptr)
+            modView->tick();
+
         if (gui != nullptr)
         {
             const bool had = gui->isAttached();
@@ -945,7 +949,13 @@ public:
         if (widget.colour != 0)
             return juce::Colour (widget.colour);
 
-        return widget.slot >= 0 ? sourceColour (widget.slot) : theme::pal().wave;
+        if (widget.type == WidgetType::modulator)
+            return widget.slot >= 0 ? sourceColour (UltrapatcherProcessor::modSlot (widget.slot % UltrapatcherProcessor::kMods)) : theme::pal().wave;
+
+        return widget.slot >= 0 && ! UltrapatcherProcessor::isModParamSlot (widget.slot) ? sourceColour (widget.slot)
+             : UltrapatcherProcessor::isModParamSlot (widget.slot)
+                 ? sourceColour (UltrapatcherProcessor::modSlot (((widget.slot - UltrapatcherProcessor::kModParamBase) / UltrapatcherProcessor::kModParamsEach) % UltrapatcherProcessor::kMods))
+                 : theme::pal().wave;
     }
 
     juce::Colour textColour() const
@@ -1473,6 +1483,7 @@ public:
             case WidgetType::xy:
             case WidgetType::visualizer:
             case WidgetType::levelMeter:
+            case WidgetType::modulator:
             case WidgetType::keyboard:
                 break;   // drawn by their child controls
         }
@@ -1549,6 +1560,10 @@ public:
                 if (levelMeter != nullptr) levelMeter->setBounds (area);
                 break;
 
+            case WidgetType::modulator:
+                if (modView != nullptr) modView->setBounds (area);
+                break;
+
             case WidgetType::pluginGui:
                 if (gui != nullptr) gui->setBounds (area);
                 break;
@@ -1590,6 +1605,8 @@ private:
 
         if (widget.type != WidgetType::levelMeter)
             levelMeter.reset();
+
+        modView.reset();
     }
 
     void applyColour()
@@ -1632,6 +1649,9 @@ private:
             levelMeter->configure (widget.meterMode, widget.style, widget.vizInput, (float) widget.vizRange, widget.meterHold,
                                    widget.colour != 0 ? juce::Colour (widget.colour) : juce::Colour());
 
+        if (modView != nullptr)
+            modView->configure (widget.style, c, widget.glow, widget.rounded, widget.thickness, textColour(), textSize (13.0f));
+
         if (xy != nullptr)
             xy->setColourOfThumb (c);
 
@@ -1646,7 +1666,7 @@ private:
     void rebuildChildren()
     {
         clearChildren();
-        auto* param = proc.getPoolParameter (widget.slot);   // null for no source or a modulator
+        auto* param = proc.getPanelParameter (widget.slot);   // null for no source; a modulator's own parameter is allowed
 
         auto makeCaption = [this]
         {
@@ -1764,7 +1784,12 @@ private:
 
             case WidgetType::dropdown:
             {
-                const auto items = widgetChoices (widget);
+                auto items = widgetChoices (widget);
+
+                // bound to a modulator's choice (type, shape, division) with no list of its own: use its names
+                if (widget.items.isEmpty())
+                    if (auto* pc = dynamic_cast<juce::AudioParameterChoice*> (param))
+                        items = pc->choices;
 
                 if (widget.style == 0)
                 {
@@ -1907,6 +1932,11 @@ private:
 
                 break;
 
+            case WidgetType::modulator:
+                modView = std::make_unique<ModulatorView> (proc, juce::jmax (0, widget.slot));
+                addAndMakeVisible (*modView);
+                break;
+
             case WidgetType::label:
             case WidgetType::box:
             case WidgetType::meter:
@@ -1937,6 +1967,7 @@ private:
     std::unique_ptr<CaptionView> captionView;
     std::unique_ptr<Visualizer> visualizer;
     std::unique_ptr<LevelMeter> levelMeter;
+    std::unique_ptr<ModulatorView> modView;
     std::unique_ptr<PluginGuiHolder> gui;
     juce::Image picture;
     std::unique_ptr<juce::SliderParameterAttachment> sliderAttachment;
@@ -3255,16 +3286,40 @@ public:
         source.addItem ("(none)", 1);
         source2.addItem ("(none)", 1);
 
-        for (int i = 0; i < UltrapatcherProcessor::kPoolSize; ++i)
+        if (single && type == WidgetType::modulator)
         {
-            const auto name = "Macro " + juce::String (i + 1) + ": " + proc.getSourceName (i);
-            source.addItem (name, 2 + i);
-            source2.addItem (name, 2 + i);
-        }
+            source.clear (juce::dontSendNotification);
+            source.addItem ("(none)", 1);
 
-        if (single && widgetOnlyWatches (type))
             for (int m = 0; m < UltrapatcherProcessor::kMods; ++m)
-                source.addItem (proc.getSourceName (UltrapatcherProcessor::modSlot (m)), 2 + UltrapatcherProcessor::modSlot (m));
+                source.addItem ("Modulator " + juce::String (m + 1) + ": " + proc.getSourceName (UltrapatcherProcessor::modSlot (m)), 2 + m);
+        }
+        else
+        {
+            for (int i = 0; i < UltrapatcherProcessor::kPoolSize; ++i)
+            {
+                const auto name = "Macro " + juce::String (i + 1) + ": " + proc.getSourceName (i);
+                source.addItem (name, 2 + i);
+                source2.addItem (name, 2 + i);
+            }
+
+            if (single && widgetOnlyWatches (type))
+                for (int m = 0; m < UltrapatcherProcessor::kMods; ++m)
+                    source.addItem (proc.getSourceName (UltrapatcherProcessor::modSlot (m)), 2 + UltrapatcherProcessor::modSlot (m));
+
+            // an interactive control may instead be bound to one setting of a modulator: rate, shape, division ...
+            if (single && widgetIsInteractive (type) && type != WidgetType::xy)
+                for (int m = 0; m < UltrapatcherProcessor::kMods; ++m)
+                {
+                    juce::PopupMenu sub;
+
+                    if (auto* mod = proc.getModulator (m))
+                        for (int p = 0; p < mod->getParameters().size() && p < UltrapatcherProcessor::kModParamsEach; ++p)
+                            sub.addItem (2 + UltrapatcherProcessor::modParamSlot (m, p), mod->getParameters()[p]->getName (40));
+
+                    source.getRootMenu()->addSubMenu ("Modulator " + juce::String (m + 1) + " setting", sub);
+                }
+        }
 
         const auto styles = single ? widgetStyleNames (type) : juce::StringArray();
         styleBox.clear (juce::dontSendNotification);
@@ -3293,7 +3348,7 @@ public:
             if (items.getText() != current.items)
                 items.setText (current.items, false);
 
-            source.setSelectedId (current.slot < 0 ? 1 : 2 + current.slot, juce::dontSendNotification);
+            source.setSelectedId (current.slot < 0 ? (type == WidgetType::modulator ? 2 : 1) : 2 + current.slot, juce::dontSendNotification);
             source2.setSelectedId (current.slot2 < 0 ? 1 : 2 + current.slot2, juce::dontSendNotification);
             styleBox.setSelectedId (juce::jmin (current.style, styles.size() - 1) + 1, juce::dontSendNotification);
             swatches::show (colourBox, current.colour);
@@ -3400,7 +3455,8 @@ public:
         linksRow.setVisible (single || panelMode);
         hideLabelsRow.setVisible (panelMode);
         macroLooksRow.setVisible (panelMode);
-        sourceRow.setVisible (single && widgetHasSource (type));
+        sourceRow.setVisible (single && (widgetHasSource (type) || type == WidgetType::modulator));
+        sourceRow.label.setText (type == WidgetType::modulator ? "Modulator" : "Source", juce::dontSendNotification);
         source2Row.setVisible (single && type == WidgetType::xy);
         styleRow.setVisible (! styles.isEmpty());
         itemsRow.setVisible (single && type == WidgetType::dropdown);

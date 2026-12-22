@@ -143,6 +143,12 @@ but leaves its knob mapping.
 
 Pictures are stored inside the preset, so large ones make larger presets.
 
+### Modulator controls
+
+Add a **Modulator** from the panel's control list and pick one of the eight modulators in the inspector. Styles: **Waveform** (the shape with a marker that moves through the cycle), **Trace** (a scrolling history of the output), **Bar**, **Dial** and **Card**. The card shows the waveform and the modulator's own settings (type, shape, rate or sync division, phase, attack and release) and lists what it drives. Any modulator control can be dragged onto a parameter to assign it. Colours, theme, glow, rounded corners and thickness work as on other controls.
+
+Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
+
 ## Undo and redo
 
 One history covers the whole preset, whichever view you are in: patch and rack

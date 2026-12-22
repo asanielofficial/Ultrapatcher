@@ -87,6 +87,11 @@ public:
     static constexpr int kTotalSlots = kPoolSize + kMods;   // knobs first, then modulators
     static constexpr int modSlot (int modulator) { return kPoolSize + modulator; }
 
+    // A panel control can also be bound to one parameter of a modulator (rate, shape, ...): slots from 1000 up.
+    static constexpr int kModParamBase = 1000, kModParamsEach = 16;
+    static constexpr int modParamSlot (int modulator, int param) { return kModParamBase + modulator * kModParamsEach + param; }
+    static constexpr bool isModParamSlot (int slot) { return slot >= kModParamBase; }
+
     UltrapatcherProcessor();
     ~UltrapatcherProcessor() override;
 
@@ -182,6 +187,9 @@ public:
     //==========================================================================
     // Knob mappings.
     juce::RangedAudioParameter* getPoolParameter (int slot) const;   // knob slots only
+    juce::RangedAudioParameter* getPanelParameter (int slot) const;  // a knob, or a modulator's parameter (modParamSlot)
+    juce::String getPanelParameterName (int slot) const;             // "Mod 2 Rate"
+    static int modParamCount() { return 8; }
     std::vector<MapTarget> getSlotTargets (int slot) const;
     juce::String getSlotDisplayName (int slot) const;   // a knob's own name, or empty
     juce::String getSourceName (int slot) const;        // always something to show: "Macro 3", "Mod 2 LFO"
