@@ -305,6 +305,14 @@ radius), live. Changes belong to the light or the dark version in use. **Reset**
 returns one value to the theme's own; **Save as theme file...** turns your changes
 into a theme you can load again or share.
 
+### Flat theme and styles that follow the theme
+
+**Flat** is a new theme in Settings > Themes (light and dark): solid colours, thin outlines, no bevels
+or gloss. Control styles now draw from the theme: knob bodies, slider thumbs and grooves, pill and
+lamp buttons, switch tracks and radio dots take the raised bevel of Bevel, the gradients and gloss of
+Gel and Glass, or stay plain in Flat. The rocker is a switch style only and the lamp a button style
+only, and the old Bar slider is the Filled one; presets saved before are converted when opened.
+
 ### Themes in presets and on single controls
 
 A preset saves the theme it was made with: the theme, light or dark, the accent and any

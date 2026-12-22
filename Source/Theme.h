@@ -24,6 +24,14 @@ namespace looks
 
     // A soft halo, used by several looks.
     void halo (juce::Graphics&, juce::Rectangle<float>, juce::Colour, bool ellipse, float scale);
+
+    // Surfaces drawn the way the current theme draws its own: raised with a bevel in Bevel, with a gradient
+    // and gloss in Gel and Glass, and plain in Flat (their effect strengths are all zero). So a control's
+    // style changes with the theme instead of looking the same everywhere.
+    // tint: leave unset for the theme's button colours, or give a colour to build the face from.
+    void surface (juce::Graphics&, juce::Rectangle<float>, bool ellipse, juce::Colour tint, bool down, bool over, float radius = -1.0f);
+    void well (juce::Graphics&, juce::Rectangle<float>, bool ellipse, float radius = -1.0f);   // a sunken field or groove
+    void lamp (juce::Graphics&, juce::Rectangle<float>, juce::Colour accent, bool on);          // a round indicator
 }
 
 // Ultrapatcher's side of Classic Look: the drawing helpers its own views use,
@@ -613,9 +621,44 @@ namespace theme
 
         static Shared*& self() { static Shared* s = nullptr; return s; }
 
+        // Flat: solid fills, thin outlines, no bevels, gloss or gradients. It is the Gel drawing with every
+        // effect turned to zero, so it needs no drawing code of its own and follows the same colour options.
+        static void registerFlatTheme()
+        {
+            using C = juce::Colour;
+            classic::Palette light, dark;
+            light.id = "flat";
+            light.name = "Flat";
+            light.style = classic::Style::gel;
+            light.face = C (0xfff3f4f6);        light.window = C (0xffffffff);       light.text = C (0xff1f2328);
+            light.light = C (0xffffffff);       light.shadow = C (0xffd0d4da);       light.dark = C (0xffb4b9c1);
+            light.edge = C (0xffffffff);        light.border = C (0xffc9ced6);       light.selection = C (0xff2f7cf6);
+            light.selectionText = C (0xffffffff); light.title1 = C (0xffe9ebef);     light.title2 = C (0xffe9ebef);
+            light.titleText = C (0xff1f2328);   light.wave = C (0xff2f7cf6);         light.buttonTop = C (0xffe6e8ec);
+            light.buttonBottom = C (0xffe6e8ec); light.hover = C (0xff2f7cf6);       light.buttonOutline = C (0xffc4c9d1);
+            light.hoverTop = C (0xffd9dde3);    light.hoverBottom = C (0xffd9dde3);  light.titleButton = C (0xffe9ebef);
+            light.closeButton = C (0xffe5484d); light.titleGlyph = C (0xff1f2328);
+            light.fx.radius = 2.0f;             light.fx.titleRadius = 0.0f;         light.fx.gloss = 0.0f;
+            light.fx.innerHighlight = 0.0f;     light.fx.glow = 0.0f;                light.fx.titleSheen = 0.0f;
+            light.fx.windowSheen = 0.0f;        light.fx.windowGradient = 0.0f;      light.fx.selectionLift = 0.0f;
+            light.fx.selectionSink = 0.0f;      light.fx.selectionOutline = 0.0f;    light.fx.selectionRim = 0.0f;
+            light.fx.selectionGloss = 0.0f;     light.fx.fieldShade = 0.0f;
+
+            dark = light;
+            dark.face = C (0xff2b2d31);         dark.window = C (0xff1e1f22);        dark.text = C (0xffe3e5e8);
+            dark.light = C (0xff3a3d42);        dark.shadow = C (0xff17181a);        dark.dark = C (0xff0e0f10);
+            dark.edge = C (0xff4a4d52);         dark.border = C (0xff3f4248);        dark.selection = C (0xff3b82f6);
+            dark.title1 = C (0xff25272a);       dark.title2 = C (0xff25272a);        dark.titleText = C (0xffe3e5e8);
+            dark.wave = C (0xff5aa2ff);         dark.buttonTop = C (0xff383b40);     dark.buttonBottom = C (0xff383b40);
+            dark.hover = C (0xff5aa2ff);        dark.buttonOutline = C (0xff4a4d54); dark.hoverTop = C (0xff43464c);
+            dark.hoverBottom = C (0xff43464c);  dark.titleButton = C (0xff25272a);   dark.titleGlyph = C (0xffe3e5e8);
+            classic::addTheme (light, dark);
+        }
+
         Shared()
         {
             self() = this;
+            registerFlatTheme();
             saver.owner = this;
             choice.darkMode = true;   // Ultrapatcher opens in dark Bevel
             juce::LookAndFeel::setDefaultLookAndFeel (&look);

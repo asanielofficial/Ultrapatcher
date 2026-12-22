@@ -138,9 +138,9 @@ inline juce::StringArray widgetStyleNames (WidgetType t)
     {
         case WidgetType::knob:    return { "Classic", "Arc", "Dot", "Vintage", "Flat", "Pointer", "Segmented", "Chicken head", "Minimal", "Neon ring" };
         case WidgetType::sliderV:
-        case WidgetType::sliderH: return { "Fader", "Bar", "Channel strip", "Thin line", "Filled", "LED ladder", "Centre zero", "Ball" };
-        case WidgetType::button:  return { "Classic", "Flat", "Pill", "Lamp", "Rocker", "Outline" };
-        case WidgetType::toggle:  return { "Switch", "Pill", "Checkbox", "Radio", "Lamp", "Rocker", "Flat" };
+        case WidgetType::sliderH: return { "Fader", "Bar", "Channel strip", "Thin line", "LED ladder", "Centre zero", "Ball" };
+        case WidgetType::button:  return { "Classic", "Flat", "Pill", "Lamp", "Outline" };
+        case WidgetType::toggle:  return { "Switch", "Pill", "Checkbox", "Radio", "Rocker", "Flat" };
         case WidgetType::dropdown: return { "Classic", "Flat", "Segmented", "Stepper", "List" };
         case WidgetType::label:   return { "Left", "Centred", "Right", "Left plain", "Centred plain", "Right plain",
                                            "Left underlined", "Centred underlined", "Right underlined" };
@@ -166,6 +166,22 @@ inline void upgradeOldButtonStyle (int oldStyle, int& style, bool& momentary)
     const int i = juce::jlimit (0, 10, oldStyle);
     style = look[i];
     momentary = hold[i];
+}
+
+// Style lists lost entries that were doubles of others (the rocker is only a switch now, the lamp only a
+// button, and the older bar slider is the filled one). Presets saved before (no "sv" attribute) are converted.
+constexpr int kStyleVersion = 2;
+
+inline int upgradeStyleList (WidgetType t, int oldStyle)
+{
+    static const int button[] = { 0, 1, 2, 3, 1, 4 };      // the rocker becomes a flat button
+    static const int toggle[] = { 0, 1, 2, 3, 3, 4, 5 };   // the lamp becomes a radio dot
+    static const int slider[] = { 0, 1, 2, 3, 1, 4, 5, 6 };
+
+    if (t == WidgetType::button) return button[juce::jlimit (0, 5, oldStyle)];
+    if (t == WidgetType::toggle) return toggle[juce::jlimit (0, 6, oldStyle)];
+    if (t == WidgetType::sliderV || t == WidgetType::sliderH) return slider[juce::jlimit (0, 7, oldStyle)];
+    return oldStyle;
 }
 
 // Which of the shared options a type responds to.
@@ -342,6 +358,7 @@ struct MacroLook
         if (rounded)    e.setAttribute ("lookRounded", true);
         if (thickness)  e.setAttribute ("lookThick", thickness);
         if (theme.isNotEmpty()) e.setAttribute ("lookTheme", theme);
+        e.setAttribute ("lookSv", kStyleVersion);
     }
 
     static MacroLook fromXml (const juce::XmlElement& e)
@@ -356,6 +373,13 @@ struct MacroLook
         l.rounded = e.getBoolAttribute ("lookRounded", false);
         l.thickness = juce::jlimit (0, 3, e.getIntAttribute ("lookThick", 0));
         l.theme = e.getStringAttribute ("lookTheme");
+
+        if (! e.hasAttribute ("lookSv") && l.style > 0)   // saved before some style lists were trimmed
+        {
+            static const WidgetType types[] = { WidgetType::knob, WidgetType::toggle, WidgetType::sliderV, WidgetType::button, WidgetType::dropdown };
+            l.style = upgradeStyleList (types[l.type], l.style);
+        }
+
         return l;
     }
 };
@@ -481,6 +505,7 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         if (w.rounded)   we->setAttribute ("rounded", true);
         if (w.thickness) we->setAttribute ("thickness", w.thickness);
         if (w.theme.isNotEmpty()) we->setAttribute ("theme", w.theme);
+        we->setAttribute ("sv", kStyleVersion);
         if (w.type == WidgetType::button) { we->setAttribute ("btn", 2); if (w.momentary) we->setAttribute ("momentary", true); }
 
         if (w.items.isNotEmpty())  we->setAttribute ("items", w.items);
@@ -545,6 +570,7 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
 inline PanelLayout panelFromXml (const juce::XmlElement* e)
 {
     PanelLayout panel;
+    std::map<int, WidgetType> oldStyles;   // widgets saved before the style lists were trimmed, by id
     std::vector<int> oldButtons;   // buttons saved before "momentary" became its own option
 
     if (e == nullptr)
@@ -611,6 +637,13 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
             }
         }
 
+        if (! we->hasAttribute ("sv") && (w.type == WidgetType::button || w.type == WidgetType::toggle
+                                          || w.type == WidgetType::sliderV || w.type == WidgetType::sliderH))
+        {
+            w.style = upgradeStyleList (w.type, w.style);
+            oldStyles[w.id] = w.type;
+        }
+
         panel.nextId = juce::jmax (panel.nextId, w.id + 1);
         panel.widgets.push_back (std::move (w));
     }
@@ -639,6 +672,10 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
             upgradeOldButtonStyle (l.value.getIntValue(), converted, unused);
             l.value = juce::String (converted);
         }
+
+        if (l.property == LinkProperty::style)
+            if (auto it = oldStyles.find (l.target); it != oldStyles.end())
+                l.value = juce::String (upgradeStyleList (it->second, l.value.getIntValue()));
 
         panel.links.push_back (std::move (l));
     }

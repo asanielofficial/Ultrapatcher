@@ -38,6 +38,208 @@ void halo (Graphics& g, Rectangle<float> r, Colour c, bool ellipse, float scale)
 
 namespace
 {
+    float cornerFor (const classic::Palette& p, float radius)
+    {
+        const auto fx = classic::effectsOf (p);
+        return radius >= 0.0f ? radius : classic::metrics().cornerSize * fx.radius / 3.0f;
+    }
+}
+
+void surface (Graphics& g, Rectangle<float> r, bool ellipse, Colour tint, bool down, bool over, float radius)
+{
+    const auto& p = theme::pal();
+    const auto fx = classic::effectsOf (p);
+    const bool dark = classic::isDark (p);
+    const float corner = ellipse ? 0.0f : cornerFor (p, radius);
+    const bool tinted = tint != Colour();
+
+    Path shape;
+
+    if (ellipse) shape.addEllipse (r);
+    else         shape.addRoundedRectangle (r.getX(), r.getY(), r.getWidth(), r.getHeight(), corner);
+
+    if (p.style == classic::Style::bevel)
+    {
+        g.setColour (tinted ? tint : p.face);
+        g.fillPath (shape);
+
+        const auto area = r.reduced (0.5f);
+        const juce::Colour hi = down ? p.shadow : p.edge, lo = down ? p.edge : p.dark;
+
+        if (ellipse)
+        {
+            Path a, b;
+            a.addCentredArc (area.getCentreX(), area.getCentreY(), area.getWidth() * 0.5f, area.getHeight() * 0.5f, 0.0f,
+                             juce::MathConstants<float>::pi * 0.75f, juce::MathConstants<float>::pi * 1.75f, true);
+            b.addCentredArc (area.getCentreX(), area.getCentreY(), area.getWidth() * 0.5f, area.getHeight() * 0.5f, 0.0f,
+                             -juce::MathConstants<float>::pi * 0.25f, juce::MathConstants<float>::pi * 0.75f, true);
+            g.setColour (hi);  g.strokePath (a, PathStrokeType (1.5f));
+            g.setColour (lo);  g.strokePath (b, PathStrokeType (1.5f));
+        }
+        else
+        {
+            g.setColour (hi);  g.fillRect (area.getX(), area.getY(), area.getWidth(), 1.0f);  g.fillRect (area.getX(), area.getY(), 1.0f, area.getHeight());
+            g.setColour (lo);  g.fillRect (area.getX(), area.getBottom() - 1.0f, area.getWidth(), 1.0f);  g.fillRect (area.getRight() - 1.0f, area.getY(), 1.0f, area.getHeight());
+        }
+
+        if (over)
+        {
+            g.setColour (p.hover.withAlpha (0.18f));
+            g.fillPath (shape);
+        }
+
+        return;
+    }
+
+    auto top = tinted ? tint.brighter (0.12f) : p.buttonTop, bottom = tinted ? tint.darker (0.12f) : p.buttonBottom;
+
+    if (down)
+    {
+        const auto t = top;
+        top = bottom.darker (0.08f);
+        bottom = t.darker (0.08f);
+    }
+
+    if (p.style == classic::Style::glass && over && ! tinted)
+    {
+        top = classic::orElse (p.hoverTop, Colour (dark ? 0xff40637f : 0xffeaf6fd));
+        bottom = classic::orElse (p.hoverBottom, Colour (dark ? 0xff27465f : 0xffa7d9f5));
+    }
+    else if (over)
+    {
+        top = top.brighter (0.06f);
+        bottom = bottom.brighter (0.06f);
+    }
+
+    g.setGradientFill (juce::ColourGradient (top, 0.0f, r.getY(), bottom, 0.0f, r.getBottom(), false));
+    g.fillPath (shape);
+
+    {
+        // gloss: the upper half is lighter, softly in Gel and with a hard edge in Glass
+        juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (shape);
+        const float dim = dark ? 0.5f : 1.0f;
+        const auto gloss = r.withHeight (r.getHeight() * (p.style == classic::Style::glass ? 0.5f : 0.55f));
+        const auto sheen = juce::Colours::white.withAlpha (fx.gloss * dim * (down ? 0.3f : 1.0f));
+
+        if (fx.gloss > 0.0f)
+        {
+            if (p.style == classic::Style::glass)
+            {
+                g.setColour (sheen);
+                g.fillRect (gloss);
+            }
+            else
+            {
+                g.setGradientFill (juce::ColourGradient (sheen, 0.0f, gloss.getY(), sheen.withAlpha (0.0f), 0.0f, gloss.getBottom(), false));
+                g.fillRect (gloss);
+            }
+        }
+
+        if (! down && fx.innerHighlight > 0.0f)
+        {
+            g.setColour (juce::Colours::white.withAlpha (fx.innerHighlight * dim));
+            g.fillRect (r.getX() + corner * 0.5f + (ellipse ? r.getWidth() * 0.2f : 0.0f), r.getY() + 1.0f,
+                        r.getWidth() - corner - (ellipse ? r.getWidth() * 0.4f : 0.0f), 1.0f);
+        }
+    }
+
+    if (over && fx.glow > 0.0f && ! ellipse)
+    {
+        for (int i = 3; i >= 1; --i)
+        {
+            g.setColour (p.hover.withAlpha (fx.glow * 0.18f / (float) i));
+            g.drawRoundedRectangle (r.expanded ((float) i * 0.5f), corner + (float) i * 0.5f, 1.0f);
+        }
+    }
+
+    const auto outline = p.style == classic::Style::gel ? Colour (dark ? 0xff6d8fc2 : 0xff24518f) : p.dark;
+    g.setColour (p.style == classic::Style::glass && over ? p.hover : classic::orElse (p.buttonOutline, outline));
+
+    if (ellipse) g.drawEllipse (r.reduced (0.5f), 1.0f);
+    else         g.drawRoundedRectangle (r.reduced (0.5f), corner, 1.0f);
+}
+
+void well (Graphics& g, Rectangle<float> r, bool ellipse, float radius)
+{
+    const auto& p = theme::pal();
+    const auto fx = classic::effectsOf (p);
+    const float corner = ellipse ? 0.0f : cornerFor (p, radius);
+
+    Path shape;
+
+    if (ellipse) shape.addEllipse (r);
+    else         shape.addRoundedRectangle (r.getX(), r.getY(), r.getWidth(), r.getHeight(), corner);
+
+    g.setColour (p.window);
+    g.fillPath (shape);
+
+    if (p.style == classic::Style::bevel)
+    {
+        const auto area = r.reduced (0.5f);
+
+        if (ellipse)
+        {
+            Path a, b;
+            a.addCentredArc (area.getCentreX(), area.getCentreY(), area.getWidth() * 0.5f, area.getHeight() * 0.5f, 0.0f,
+                             juce::MathConstants<float>::pi * 0.75f, juce::MathConstants<float>::pi * 1.75f, true);
+            b.addCentredArc (area.getCentreX(), area.getCentreY(), area.getWidth() * 0.5f, area.getHeight() * 0.5f, 0.0f,
+                             -juce::MathConstants<float>::pi * 0.25f, juce::MathConstants<float>::pi * 0.75f, true);
+            g.setColour (p.shadow);  g.strokePath (a, PathStrokeType (1.5f));
+            g.setColour (p.edge);    g.strokePath (b, PathStrokeType (1.5f));
+        }
+        else
+        {
+            g.setColour (p.shadow);  g.fillRect (area.getX(), area.getY(), area.getWidth(), 1.0f);  g.fillRect (area.getX(), area.getY(), 1.0f, area.getHeight());
+            g.setColour (p.edge);    g.fillRect (area.getX(), area.getBottom() - 1.0f, area.getWidth(), 1.0f);  g.fillRect (area.getRight() - 1.0f, area.getY(), 1.0f, area.getHeight());
+        }
+
+        return;
+    }
+
+    if (fx.fieldShade > 0.0f)
+    {
+        juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (shape);
+        const float depth = juce::jmin (6.0f, (ellipse ? r.getHeight() : r.getHeight()) * 0.4f);
+        g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (fx.fieldShade * (classic::isDark (p) ? 1.6f : 1.0f)), 0.0f, r.getY(),
+                                                 juce::Colours::transparentBlack, 0.0f, r.getY() + depth, false));
+        g.fillRect (r);
+    }
+
+    g.setColour (p.border);
+
+    if (ellipse) g.drawEllipse (r.reduced (0.5f), 1.0f);
+    else         g.drawRoundedRectangle (r.reduced (0.5f), corner, 1.0f);
+}
+
+void lamp (Graphics& g, Rectangle<float> dot, Colour accent, bool on)
+{
+    const auto& p = theme::pal();
+    const auto fx = classic::effectsOf (p);
+    const auto base = on ? accent : p.window.darker (0.15f);
+
+    if (p.style == classic::Style::bevel || fx.gloss <= 0.0f)
+    {
+        g.setColour (base);
+        g.fillEllipse (dot);
+    }
+    else
+    {
+        g.setGradientFill (juce::ColourGradient (on ? accent.brighter (0.5f) : p.window.brighter (0.15f), dot.getCentreX() - dot.getWidth() * 0.2f,
+                                                 dot.getY() + dot.getHeight() * 0.15f, on ? accent.darker (0.2f) : p.window.darker (0.3f),
+                                                 dot.getRight(), dot.getBottom(), true));
+        g.fillEllipse (dot);
+        g.setColour (juce::Colours::white.withAlpha (fx.gloss * (on ? 0.5f : 0.25f)));
+        g.fillEllipse (Rectangle<float> (dot.getWidth() * 0.5f, dot.getHeight() * 0.32f).withCentre ({ dot.getCentreX(), dot.getY() + dot.getHeight() * 0.3f }));
+    }
+
+    g.setColour (p.style == classic::Style::bevel ? p.shadow : p.edge);
+    g.drawEllipse (dot.reduced (0.5f), 1.0f);
+}
+
+namespace
+{
     Colour accentOf (const juce::Slider& s)
     {
         return theme::readableOn (s.findColour (juce::Slider::rotarySliderFillColourId), theme::pal().window, 2.0f)
@@ -61,11 +263,7 @@ namespace
     {
         const auto& p = theme::pal();
         const auto box = Rectangle<float> (r * 2.0f, r * 2.0f).withCentre (c);
-        g.setGradientFill (juce::ColourGradient (lit ? p.face.brighter (0.3f) : p.face, box.getX(), box.getY(),
-                                                 p.dark, box.getRight(), box.getBottom(), false));
-        g.fillEllipse (box);
-        g.setColour (p.edge.withAlpha (0.8f));
-        g.drawEllipse (box, 1.0f);
+        surface (g, box, true, lit ? p.buttonTop.brighter (0.2f) : Colour(), false, false);
     }
 
     void tickRing (Graphics& g, Point<float> c, float r, float len, float from, float to, int n, Colour colour, float width)
@@ -154,10 +352,7 @@ void drawKnob (Graphics& g, Rectangle<float> area, float prop, float a0, float a
         {
             const float body = radius * 0.92f;
             const auto box = Rectangle<float> (body * 2.0f, body * 2.0f).withCentre (c);
-            g.setGradientFill (juce::ColourGradient::vertical (p.window.brighter (0.15f), box.getY(), p.window.darker (0.2f), box.getBottom()));
-            g.fillEllipse (box);
-            g.setColour (p.edge);
-            g.drawEllipse (box, 1.2f);
+            surface (g, box, true, p.window.interpolatedWith (p.face, 0.25f), false, false);
 
             Path wedge;
             const float half = juce::jmax (0.14f, 0.2f * o.thick);
@@ -219,11 +414,24 @@ void drawKnob (Graphics& g, Rectangle<float> area, float prop, float a0, float a
                 g.strokePath (beak, PathStrokeType (u * 5.0f));
             }
 
-            g.setGradientFill (juce::ColourGradient (p.face.brighter (0.5f), c.x - body * 0.5f, c.y - body * 0.5f,
-                                                     p.face.darker (0.3f), c.x + body * 0.6f, c.y + body * 0.6f, false));
-            g.fillPath (beak);
-            g.setColour (p.edge);
-            g.strokePath (beak, PathStrokeType (1.2f));
+            {
+                // the beak takes the theme's button face and outline
+                const auto fx = classic::effectsOf (p);
+                g.setGradientFill (juce::ColourGradient (p.buttonTop, c.x - body * 0.5f, c.y - body * 0.5f,
+                                                         p.buttonBottom, c.x + body * 0.6f, c.y + body * 0.6f, false));
+                g.fillPath (beak);
+
+                if (fx.gloss > 0.0f)
+                {
+                    juce::Graphics::ScopedSaveState keep (g);
+                    g.reduceClipRegion (beak.getBounds().toNearestInt());
+                    g.setColour (juce::Colours::white.withAlpha (fx.gloss * 0.5f));
+                    g.fillPath (beak, juce::AffineTransform::scale (0.8f, 0.8f, c.x, c.y).translated (-body * 0.03f, -body * 0.04f));
+                }
+
+                g.setColour (p.style == classic::Style::bevel ? p.dark : classic::orElse (p.buttonOutline, p.edge));
+                g.strokePath (beak, PathStrokeType (1.2f));
+            }
             pointerFrom (body * 0.45f, body * 0.92f, line, alive ? accent : p.text.withAlpha (0.4f));
             break;
         }
@@ -326,8 +534,7 @@ void drawLinear (Graphics& g, Rectangle<int> area, float pos, bool vertical, int
         {
             const float groove = juce::jmax (3.0f, 5.0f * u * o.thick);
             const auto slot = bar (0.0f, length, groove);
-            g.setColour (p.window.darker (0.2f));
-            fillRound (slot.expanded (1.0f), 2.0f);
+            well (g, slot.expanded (1.5f), false, o.rounded ? slot.getWidth() * 0.5f : -1.0f);
             g.setColour (accent.withAlpha (0.9f));
             fillRound (bar (0.0f, posAlong, groove), 1.5f);
 
@@ -365,10 +572,9 @@ void drawLinear (Graphics& g, Rectangle<int> area, float pos, bool vertical, int
             g.fillRect (bar (0.0f, posAlong, line * 1.8f));
             const float d = juce::jmin (cross, 13.0f * u);
             const auto thumb = Rectangle<float> (d, d).withCentre (at (posAlong, 0.0f));
-            g.setColour (p.face);
-            g.fillEllipse (thumb);
+            surface (g, thumb, true, Colour(), false, s.isMouseOverOrDragging());
             g.setColour (alive ? accent : p.text.withAlpha (0.4f));
-            g.drawEllipse (thumb.reduced (0.5f), juce::jmax (1.2f, 1.6f * u));
+            g.drawEllipse (thumb.reduced (1.5f), juce::jmax (1.2f, 1.6f * u));
             break;
         }
 
@@ -376,10 +582,7 @@ void drawLinear (Graphics& g, Rectangle<int> area, float pos, bool vertical, int
         {
             const float width = juce::jmin (cross, juce::jmax (6.0f, 14.0f * u * o.thick));
             const auto track = bar (0.0f, length, width);
-            g.setColour (p.window);
-            fillRound (track, 2.0f);
-            g.setColour (p.border.withAlpha (0.8f));
-            g.drawRoundedRectangle (track.reduced (0.5f), o.rounded ? width * 0.5f : 2.0f, 1.0f);
+            well (g, track, false, o.rounded ? width * 0.5f : -1.0f);
 
             if (alive)
             {
@@ -429,10 +632,7 @@ void drawLinear (Graphics& g, Rectangle<int> area, float pos, bool vertical, int
         {
             const float width = juce::jmin (cross, juce::jmax (4.0f, 8.0f * u * o.thick));
             const float mid = length * 0.5f;
-            g.setColour (p.window);
-            fillRound (bar (0.0f, length, width), 2.0f);
-            g.setColour (p.border);
-            g.drawRect (bar (0.0f, length, width), 1.0f);
+            well (g, bar (0.0f, length, width), false, o.rounded ? width * 0.5f : -1.0f);
 
             if (alive)
             {
@@ -453,7 +653,7 @@ void drawLinear (Graphics& g, Rectangle<int> area, float pos, bool vertical, int
             Path diamond;
             const auto m = at (posAlong, 0.0f);
             diamond.addQuadrilateral (m.x, m.y - d * 0.7f, m.x + d * 0.7f, m.y, m.x, m.y + d * 0.7f, m.x - d * 0.7f, m.y);
-            g.setColour (p.face);
+            g.setGradientFill (juce::ColourGradient (p.buttonTop, 0.0f, m.y - d * 0.7f, p.buttonBottom, 0.0f, m.y + d * 0.7f, false));
             g.fillPath (diamond);
             g.setColour (alive ? accent : p.text.withAlpha (0.4f));
             g.strokePath (diamond, PathStrokeType (juce::jmax (1.2f, 1.5f * u)));
@@ -463,8 +663,7 @@ void drawLinear (Graphics& g, Rectangle<int> area, float pos, bool vertical, int
         default:  // 7, ball: a groove and a round handle
         {
             const float groove = juce::jmax (2.0f, 4.0f * u * o.thick);
-            g.setColour (p.window.darker (0.15f));
-            fillRound (bar (0.0f, length, groove).expanded (1.0f), 2.0f);
+            well (g, bar (0.0f, length, groove).expanded (1.5f), false, groove);
 
             if (alive)
             {
@@ -481,11 +680,7 @@ void drawLinear (Graphics& g, Rectangle<int> area, float pos, bool vertical, int
             if (alive && o.glow)
                 halo (g, ball, accent, true, u * 0.5f);
 
-            g.setGradientFill (juce::ColourGradient (p.face.brighter (0.5f), ball.getX() + d * 0.3f, ball.getY() + d * 0.25f,
-                                                     p.dark, ball.getRight(), ball.getBottom(), true));
-            g.fillEllipse (ball);
-            g.setColour (p.edge);
-            g.drawEllipse (ball, 1.0f);
+            surface (g, ball, true, Colour(), false, s.isMouseOverOrDragging());
             g.setColour (alive ? accent : p.text.withAlpha (0.4f));
             g.fillEllipse (Rectangle<float> (d * 0.28f, d * 0.28f).withCentre (ball.getCentre()));
             break;

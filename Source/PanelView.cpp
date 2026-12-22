@@ -101,7 +101,7 @@ namespace
         juce::Colour onColour, textColour;
         float textSize = 13.0f;
         IconSpec icon;
-        int look = 0;               // 0 switch, 1 pill, 2 checkbox, 3 radio, 4 lamp, 5 rocker, 6 flat
+        int look = 0;               // 0 switch, 1 pill, 2 checkbox, 3 radio, 5 rocker, 6 flat
         LookState state;
 
         void paintButton (juce::Graphics& g, bool over, bool) override
@@ -143,13 +143,14 @@ namespace
                     if (glow)
                         looks::halo (g, track, accent, false, sc * 0.5f);
 
-                    g.setColour (on ? accent : p.window);
-                    g.fillRoundedRectangle (track, track.getHeight() * 0.5f);
-                    g.setColour (on ? accent.darker (0.3f) : p.border);
-                    g.drawRoundedRectangle (track.reduced (0.5f), track.getHeight() * 0.5f, 1.0f);
+                    if (on)
+                        looks::surface (g, track, false, accent, false, false, track.getHeight() * 0.5f);
+                    else
+                        looks::well (g, track, false, track.getHeight() * 0.5f);
+
                     const float d = track.getHeight() - (float) pad * 2.0f;
-                    g.setColour (over ? p.face.brighter (0.25f) : p.face.brighter (0.1f));
-                    g.fillEllipse (juce::Rectangle<float> (d, d).withPosition (on ? track.getRight() - d - (float) pad : track.getX() + (float) pad, track.getY() + (float) pad));
+                    looks::surface (g, juce::Rectangle<float> (d, d).withPosition (on ? track.getRight() - d - (float) pad : track.getX() + (float) pad, track.getY() + (float) pad),
+                                    true, juce::Colour(), false, over);
                     break;
                 }
 
@@ -178,38 +179,24 @@ namespace
                 }
 
                 case 3:   // radio
-                case 4:   // lamp
                 {
-                    const float d = look == 3 ? (float) height : (float) height * 0.85f;
+                    const float d = (float) height;
                     const auto dot = juce::Rectangle<float> (d, d).withCentre ({ (float) area.getX() + (float) height * 0.5f, (float) area.getCentreY() });
                     area.removeFromLeft (height);
+                    looks::well (g, dot, true);
 
-                    if (look == 3)
+                    if (over)
                     {
-                        g.setColour (p.window);
-                        g.fillEllipse (dot);
-                        g.setColour (over ? accent : p.border);
+                        g.setColour (accent.withAlpha (0.8f));
                         g.drawEllipse (dot.reduced (0.5f), juce::jmax (1.2f, 1.5f * sc));
-
-                        if (on)
-                        {
-                            if (glow)
-                                looks::halo (g, dot.reduced (d * 0.25f), accent, true, sc * 0.4f);
-
-                            g.setColour (accent);
-                            g.fillEllipse (dot.reduced (d * 0.25f));
-                        }
                     }
-                    else
+
+                    if (on)
                     {
                         if (glow)
-                            looks::halo (g, dot, accent, true, sc * 0.6f);
+                            looks::halo (g, dot.reduced (d * 0.25f), accent, true, sc * 0.4f);
 
-                        g.setGradientFill (juce::ColourGradient (on ? accent.brighter (0.5f) : p.window.brighter (0.15f), dot.getCentreX() - d * 0.2f, dot.getY() + d * 0.15f,
-                                                                 on ? accent.darker (0.2f) : p.window.darker (0.3f), dot.getRight(), dot.getBottom(), true));
-                        g.fillEllipse (dot);
-                        g.setColour (p.edge);
-                        g.drawEllipse (dot, 1.0f);
+                        looks::lamp (g, dot.reduced (d * 0.22f), accent, true);
                     }
 
                     break;
@@ -285,7 +272,7 @@ namespace
         IconSpec icon;
         juce::String text;
         float textSize = 13.0f;
-        int look = 0;               // 0 the theme's button, 1 flat, 2 pill, 3 outline, 4 lamp, 5 rocker
+        int look = 0;               // 0 the theme's button, 1 flat, 2 pill, 3 outline, 4 lamp
         LookState state;
 
         void paintButton (juce::Graphics& g, bool over, bool down) override
@@ -323,8 +310,7 @@ namespace
 
             switch (look)
             {
-                case 1:   // flat
-                case 2:   // pill
+                case 1:   // flat: a plain colour, whatever the theme
                 {
                     auto face = on ? accent : p.face;
 
@@ -333,13 +319,14 @@ namespace
 
                     g.setColour (face.withMultipliedAlpha (alpha));
                     g.fillRoundedRectangle (whole, radius);
+                    ink = theme::readableOn (p.text, face, 4.5f);
+                    break;
+                }
 
-                    if (look == 2)
-                    {
-                        g.setColour (on ? accent.darker (0.3f) : p.border);
-                        g.drawRoundedRectangle (whole.reduced (0.5f), radius, 1.0f);
-                    }
-
+                case 2:   // pill: the theme's button surface, fully rounded
+                {
+                    auto face = on ? accent : p.buttonTop;
+                    looks::surface (g, whole, false, on ? accent.withMultipliedAlpha (alpha) : juce::Colour(), on, over, whole.getHeight() * 0.5f);
                     ink = theme::readableOn (p.text, face, 4.5f);
                     break;
                 }
@@ -365,29 +352,7 @@ namespace
                     if (on && state.glow)
                         looks::halo (g, dot, accent, true, state.scale * 0.6f);
 
-                    g.setGradientFill (juce::ColourGradient (on ? accent.brighter (0.5f) : p.window.brighter (0.15f), dot.getCentreX() - d * 0.2f, dot.getY() + d * 0.15f,
-                                                             on ? accent.darker (0.2f) : p.window.darker (0.3f), dot.getRight(), dot.getBottom(), true));
-                    g.fillEllipse (dot);
-                    g.setColour (p.edge);
-                    g.drawEllipse (dot, 1.0f);
-                    ink = p.text;
-                    break;
-                }
-
-                default:  // rocker
-                {
-                    drawField (g, getLocalBounds(), state.rounded, state.scale);
-                    auto inner = getLocalBounds().reduced (juce::jmax (2, juce::roundToInt (3.0f * state.scale)));
-                    auto paddle = on ? inner.removeFromTop (inner.getHeight() * 56 / 100) : inner.removeFromBottom (inner.getHeight() * 56 / 100);
-                    classic::raised (g, paddle, false, over);
-
-                    if (on)
-                    {
-                        g.setColour (accent);
-                        g.fillRect (paddle.withHeight (juce::jmax (2, paddle.getHeight() / 8)));
-                    }
-
-                    content = paddle.reduced (4, 0);
+                    looks::lamp (g, dot, accent, on);
                     ink = p.text;
                     break;
                 }
@@ -1700,7 +1665,9 @@ private:
             case WidgetType::sliderH:
             {
                 slider = std::make_unique<juce::Slider>();
-                const bool bar = widget.type != WidgetType::knob && widget.style == 1;   // the older "Bar" look is JUCE's bar slider
+                const bool bar = false;   // the bar slider is the filled look now (see sliderVariant)
+                static const int sliderVariant[] = { 0, 4, 2, 3, 5, 6, 7 };   // fader, bar, channel strip, thin line, LED, centre zero, ball
+                const int styleCode = widget.type == WidgetType::knob ? widget.style : sliderVariant[juce::jlimit (0, 6, widget.style)];
                 slider->setSliderStyle (widget.type == WidgetType::knob      ? juce::Slider::RotaryHorizontalVerticalDrag
                                         : widget.type == WidgetType::sliderV ? (bar ? juce::Slider::LinearBarVertical : juce::Slider::LinearVertical)
                                                                              : (bar ? juce::Slider::LinearBar : juce::Slider::LinearHorizontal));
@@ -1708,7 +1675,7 @@ private:
                 if (widget.type == WidgetType::knob)
                     slider->getProperties().set ("knobStyle", widget.style);
                 else
-                    slider->getProperties().set ("sliderStyle", widget.style);
+                    slider->getProperties().set ("sliderStyle", styleCode);
 
                 // a bar shows its number inside itself
                 if (bar)
@@ -1739,8 +1706,8 @@ private:
                              : widget.caption.isNotEmpty() || widget.icon.isSet() ? widget.caption : juce::String ("Button");
                 made->icon = widget.icon;
                 made->textSize = buttonText();
-                static const int buttonLooks[] = { 0, 1, 2, 4, 5, 3 };
-                made->look = buttonLooks[juce::jlimit (0, 5, widget.style)];
+                static const int buttonLooks[] = { 0, 1, 2, 4, 3 };   // classic, flat, pill, lamp, outline
+                made->look = buttonLooks[juce::jlimit (0, 4, widget.style)];
                 made->setButtonText (widget.icon.isSet() ? juce::String() : made->text);
                 button = std::move (made);
                 button->getProperties().set ("textSize", widget.textSize);
@@ -1780,7 +1747,8 @@ private:
             {
                 auto made = std::make_unique<SwitchButton>();
                 made->icon = widget.icon;
-                made->look = juce::jlimit (0, 6, widget.style);
+                static const int switchLooks[] = { 0, 1, 2, 3, 5, 6 };   // switch, pill, checkbox, radio, rocker, flat
+                made->look = switchLooks[juce::jlimit (0, 5, widget.style)];
                 made->setButtonText (! widget.showLabel ? juce::String()
                                      : widget.caption.isNotEmpty() || widget.icon.isSet() ? widget.caption : juce::String ("Switch"));
                 button = std::move (made);
