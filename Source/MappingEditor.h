@@ -26,7 +26,7 @@ struct MappingRow
 {
     juce::String label;
     int slot = 0, targetIndex = 0;
-    float rangeMin = 0.0f, rangeMax = 1.0f;
+    float rangeMin = 0.0f, rangeMax = 1.0f, curve = 0.0f;
 };
 
 // Edits mappings: for each one, the range the target sweeps as its source goes
@@ -73,10 +73,11 @@ public:
         g.drawText (header, 12, kTitle + 4, 200, 18, juce::Justification::centredLeft);
         g.drawText ("Source at 0", 232, kTitle + 4, 150, 18, juce::Justification::centred);
         g.drawText ("Source at 1", 390, kTitle + 4, 150, 18, juce::Justification::centred);
+        g.drawText ("Curve", 548, kTitle + 4, 90, 18, juce::Justification::centred);
 
         for (int i = 0; i < rows.size(); ++i)
         {
-            g.setColour (sourceColour (rows[i]->slot));
+            g.setColour (proc.getSourceColour (rows[i]->slot));
             g.fillRect (juce::Rectangle<int> (4, kTitle + 26 + i * 30 + 3, 3, 18));
         }
     }
@@ -91,7 +92,8 @@ public:
             r->label.setBounds (12, y, 214, 24);
             r->low.setBounds (232, y, 150, 24);
             r->high.setBounds (390, y, 150, 24);
-            r->remove.setBounds (548, y, 26, 24);
+            r->curve.setBounds (548, y, 90, 24);
+            r->remove.setBounds (644, y, 26, 24);
             y += 30;
         }
     }
@@ -101,7 +103,7 @@ private:
     {
         int slot = 0, targetIndex = 0;
         juce::Label label;
-        juce::Slider low, high;
+        juce::Slider low, high, curve;
         TrashButton remove;
     };
 
@@ -128,6 +130,14 @@ private:
                 s->setNumDecimalPlacesToDisplay (2);
             }
 
+            r->curve.setSliderStyle (juce::Slider::LinearHorizontal);
+            r->curve.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+            r->curve.setRange (-1.0, 1.0, 0.01);
+            r->curve.setDoubleClickReturnValue (true, 0.0);
+            r->curve.setTooltip ("Response curve: left starts fast, right starts slowly, centre is straight");
+            r->curve.setValue (spec.curve, juce::dontSendNotification);
+            r->curve.onValueChange = [this, r] { proc.setTargetCurve (r->slot, r->targetIndex, (float) r->curve.getValue()); };
+
             r->low.setValue (spec.rangeMin, juce::dontSendNotification);
             r->high.setValue (spec.rangeMax, juce::dontSendNotification);
 
@@ -150,11 +160,11 @@ private:
                 });
             };
 
-            for (auto* c : std::initializer_list<juce::Component*> { &r->label, &r->low, &r->high, &r->remove })
+            for (auto* c : std::initializer_list<juce::Component*> { &r->label, &r->low, &r->high, &r->curve, &r->remove })
                 addAndMakeVisible (c);
         }
 
-        setSize (586, juce::jmax (80 + kTitle, kTitle + 32 + (int) specs.size() * 30));
+        setSize (680, juce::jmax (80 + kTitle, kTitle + 32 + (int) specs.size() * 30));
         resized();
         repaint();
     }
@@ -178,7 +188,7 @@ inline std::unique_ptr<MappingEditor> makeSlotMappingEditor (UltrapatcherProcess
 
         for (int i = 0; i < (int) targets.size(); ++i)
             rows.push_back ({ targets[(size_t) i].nodeName + ": " + targets[(size_t) i].paramName, slot, i,
-                              targets[(size_t) i].rangeMin, targets[(size_t) i].rangeMax });
+                              targets[(size_t) i].rangeMin, targets[(size_t) i].rangeMax, targets[(size_t) i].curve });
 
         return rows;
     }, "Nothing is mapped yet. Drag this source onto a parameter in the Parameters list.", "Parameter");
@@ -191,7 +201,7 @@ inline std::unique_ptr<MappingEditor> makeParamMappingEditor (UltrapatcherProces
         std::vector<MappingRow> rows;
 
         for (const auto& m : proc.getMappingsForParam (uid, paramIndex))
-            rows.push_back ({ proc.getSourceName (m.slot), m.slot, m.targetIndex, m.rangeMin, m.rangeMax });
+            rows.push_back ({ proc.getSourceName (m.slot), m.slot, m.targetIndex, m.rangeMin, m.rangeMax, m.curve });
 
         return rows;
     }, "Nothing drives this parameter yet. Drag a knob or modulator onto it, or right-click it.", "Source");

@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PoolParameter.h"
+#include "SourceColours.h"
 
 //==============================================================================
 // Sources and mappings.
@@ -90,7 +91,10 @@ juce::String UltrapatcherProcessor::getSourceName (int slot) const
     if (! juce::isPositiveAndBelow (m, kMods))
         return {};
 
-    static const char* typeNames[] = { "off", "LFO", "random", "envelope" };
+    if (mods[(size_t) m]->customName.isNotEmpty())
+        return mods[(size_t) m]->customName;
+
+    static const char* typeNames[] = { "off", "LFO", "random", "envelope", "follower" };
     return "Mod " + juce::String (m + 1) + " " + typeNames[mods[(size_t) m]->type->getIndex()];
 }
 
@@ -192,7 +196,7 @@ void UltrapatcherProcessor::rebuildSlot (int slot)
             const auto& params = proc->getParameters();
 
             if (juce::isPositiveAndBelow (t.paramIndex, params.size()))
-                live.push_back ({ params[t.paramIndex], t.rangeMin, t.rangeMax });
+                live.push_back ({ params[t.paramIndex], t.rangeMin, t.rangeMax, t.curve });
         }
     }
 
@@ -292,6 +296,141 @@ void UltrapatcherProcessor::removeTarget (int slot, int targetIndex)
     sendChangeMessage();
 }
 
+void UltrapatcherProcessor::setTargetCurve (int slot, int targetIndex, float curve)
+{
+    if (! juce::isPositiveAndBelow (slot, kTotalSlots))
+        return;
+
+    auto& k = knobs[(size_t) slot];
+
+    if (! juce::isPositiveAndBelow (targetIndex, (int) k.targets.size()))
+        return;
+
+    markDirty();
+    k.targets[(size_t) targetIndex].curve = juce::jlimit (-1.0f, 1.0f, curve);
+    rebuildSlot (slot);
+
+    {
+        const juce::SpinLock::ScopedLockType sl (mappingLock);
+        slots[(size_t) slot].lastPoolApplied = -1.0f;
+    }
+
+    sendChangeMessage();
+}
+
+juce::Colour UltrapatcherProcessor::getSourceColour (int slot) const
+{
+    const int m = slot - kPoolSize;
+
+    if (juce::isPositiveAndBelow (m, kMods) && mods[(size_t) m]->customColour != 0)
+        return juce::Colour (mods[(size_t) m]->customColour);
+
+    return sourceColour (slot);
+}
+
+void UltrapatcherProcessor::setModulatorName (int index, const juce::String& name)
+{
+    if (auto* m = getModulator (index))
+    {
+        markDirty();
+        m->customName = name.trim();
+        sendChangeMessage();
+    }
+}
+
+void UltrapatcherProcessor::setModulatorColour (int index, juce::uint32 argb)
+{
+    if (auto* m = getModulator (index))
+    {
+        markDirty();
+        m->customColour = argb;
+        sendChangeMessage();
+    }
+}
+
+// Copies a modulator (settings, curve and everything it drives) into the first one that is off and drives nothing.
+int UltrapatcherProcessor::duplicateModulator (int index)
+{
+    auto* src = getModulator (index);
+
+    if (src == nullptr)
+        return -1;
+
+    int to = -1;
+
+    for (int i = 0; i < kMods && to < 0; ++i)
+        if (i != index && mods[(size_t) i]->type->getIndex() == ModulatorProcessor::off
+            && knobs[(size_t) modSlot (i)].targets.empty())
+            to = i;
+
+    if (to < 0)
+        return -1;
+
+    markDirty();
+    juce::MemoryBlock state;
+    src->getStateInformation (state);
+    mods[(size_t) to]->setStateInformation (state.getData(), (int) state.getSize());
+
+    if (src->customName.isNotEmpty())
+        mods[(size_t) to]->customName = src->customName + " copy";
+
+    auto& dst = knobs[(size_t) modSlot (to)];
+    const auto& from = knobs[(size_t) modSlot (index)];
+    dst.targets = from.targets;
+    dst.orphans = from.orphans;
+    dst.steps = from.steps;
+    rebuildSlot (modSlot (to));
+    refreshSlotName (modSlot (to));
+    sendChangeMessage();
+    return to;
+}
+
+void UltrapatcherProcessor::swapModulators (int a, int b)
+{
+    auto* ma = getModulator (a);
+    auto* mb = getModulator (b);
+
+    if (ma == nullptr || mb == nullptr || a == b)
+        return;
+
+    markDirty();
+    juce::MemoryBlock sa, sb;
+    ma->getStateInformation (sa);
+    mb->getStateInformation (sb);
+    ma->setStateInformation (sb.getData(), (int) sb.getSize());
+    mb->setStateInformation (sa.getData(), (int) sa.getSize());
+
+    std::swap (knobs[(size_t) modSlot (a)].targets, knobs[(size_t) modSlot (b)].targets);
+    std::swap (knobs[(size_t) modSlot (a)].orphans, knobs[(size_t) modSlot (b)].orphans);
+    rebuildSlot (modSlot (a));
+    rebuildSlot (modSlot (b));
+
+    // panel controls that show or bind to either one follow it
+    auto panel = getPanel();
+
+    for (auto w : panel.widgets)
+    {
+        auto changed = w;
+
+        auto swapIndex = [a, b] (int m) { return m == a ? b : m == b ? a : m; };
+
+        if (w.type == WidgetType::modulator)
+            changed.slot = swapIndex (w.slot);
+        else if (isModParamSlot (w.slot))
+        {
+            const int m = (w.slot - kModParamBase) / kModParamsEach, p = (w.slot - kModParamBase) % kModParamsEach;
+            changed.slot = modParamSlot (swapIndex (m), p);
+        }
+        else if (w.slot >= modSlot (0) && w.slot < modSlot (kMods))
+            changed.slot = modSlot (swapIndex (w.slot - kPoolSize));
+
+        if (changed.slot != w.slot)
+            updateWidget (changed);
+    }
+
+    sendChangeMessage();
+}
+
 void UltrapatcherProcessor::setTargetRange (int slot, int targetIndex, float rangeMin, float rangeMax)
 {
     if (! juce::isPositiveAndBelow (slot, kTotalSlots))
@@ -362,7 +501,7 @@ std::vector<UltrapatcherProcessor::ParamMapping> UltrapatcherProcessor::getMappi
 
         for (int i = 0; i < (int) targets.size(); ++i)
             if (targets[(size_t) i].uid == uid && targets[(size_t) i].paramIndex == paramIndex)
-                found.push_back ({ slot, i, targets[(size_t) i].rangeMin, targets[(size_t) i].rangeMax });
+                found.push_back ({ slot, i, targets[(size_t) i].rangeMin, targets[(size_t) i].rangeMax, targets[(size_t) i].curve });
     }
 
     return found;
@@ -419,7 +558,12 @@ void UltrapatcherProcessor::advanceModulators (const juce::AudioBuffer<float>& b
         level = juce::jmax (level, buffer.getMagnitude (ch, 0, buffer.getNumSamples()));
 
     for (auto& m : mods)
+    {
+        if (m->type->getIndex() == ModulatorProcessor::follower)
+            m->followValue.store (pool[(size_t) juce::jlimit (0, kPoolSize - 1, m->follow->get() - 1)]->get());
+
         m->advance (buffer.getNumSamples(), currentSampleRate, bpm, ppq, level);
+    }
 }
 
 void UltrapatcherProcessor::resetModulators()
@@ -453,7 +597,14 @@ void UltrapatcherProcessor::applyPoolToHosted()
         const float snapped = s.steps > 1 ? std::round (value * last) / last : value;
 
         for (auto& t : s.targets)
-            t.param->setValue (juce::jlimit (0.0f, 1.0f, t.rangeMin + snapped * (t.rangeMax - t.rangeMin)));
+        {
+            float x = snapped;
+
+            if (t.curve > 0.001f)       x = std::pow (x, 1.0f + t.curve * 3.0f);
+            else if (t.curve < -0.001f) x = std::pow (x, 1.0f / (1.0f + -t.curve * 3.0f));
+
+            t.param->setValue (juce::jlimit (0.0f, 1.0f, t.rangeMin + x * (t.rangeMax - t.rangeMin)));
+        }
 
         if (s.twoWay)
             s.lastHostedSeen = s.targets.front().param->getValue(); // read back: stepped params may snap

@@ -9,7 +9,7 @@ class SurfacePanel::KnobCell : public juce::Component
 {
 public:
     KnobCell (UltrapatcherProcessor& p, int slotIndex)
-        : proc (p), slot (slotIndex), colour (sourceColour (slotIndex))
+        : proc (p), slot (slotIndex), colour (p.getSourceColour (slotIndex))
     {
         addAndMakeVisible (nameLabel);
         addAndMakeVisible (mappingsButton);
@@ -178,7 +178,7 @@ private:
 
             for (size_t i = 0; i < targets.size(); ++i)
                 if (proc.addTarget (other, targets[i].uid, targets[i].paramIndex))
-                    proc.setTargetRange (other, (int) proc.getSlotTargets (other).size() - 1, targets[i].rangeMin, targets[i].rangeMax);
+                    { const int ti = (int) proc.getSlotTargets (other).size() - 1; proc.setTargetRange (other, ti, targets[i].rangeMin, targets[i].rangeMax); proc.setTargetCurve (other, ti, targets[i].curve); }
 
             proc.setSlotSteps (other, proc.getSlotSteps (slot), proc.getSlotStepNames (slot));
             proc.setSlotIcon (other, proc.getSlotIcon (slot));

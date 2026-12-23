@@ -121,6 +121,26 @@ void UltrapatcherProcessor::reorderWidget (int id, bool toFront)
     sendChangeMessage();
 }
 
+void UltrapatcherProcessor::moveWidgetBy (int id, int steps)
+{
+    auto it = std::find_if (panel.widgets.begin(), panel.widgets.end(), [id] (const PanelWidget& w) { return w.id == id; });
+
+    if (it == panel.widgets.end() || steps == 0)
+        return;
+
+    const int from = (int) (it - panel.widgets.begin());
+    const int to = juce::jlimit (0, (int) panel.widgets.size() - 1, from + steps);
+
+    if (to == from)
+        return;
+
+    const auto w = *it;
+    panel.widgets.erase (it);
+    panel.widgets.insert (panel.widgets.begin() + to, w);
+    markDirty();
+    sendChangeMessage();
+}
+
 void UltrapatcherProcessor::setPanelSize (int width, int height)
 {
     panel.width = juce::jlimit (200, 4000, width);

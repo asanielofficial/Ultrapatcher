@@ -149,6 +149,26 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### More modulator options (0.18)
+
+- **New settings:** depth, offset, smoothing, invert, and retrigger (restart the cycle when the host starts playing). Square has an adjustable pulse width and Steps an adjustable step count.
+- **New shapes:** smooth random, steps, exp up, exp down, bounce and **Custom**, a sixteen-point curve you draw (on the panel card, in the Modulators panel menu, or by dragging on a Waveform control).
+- **Follower type:** a modulator that follows one of the macros, with smoothing.
+- **Name and colour** each modulator from its menu, **duplicate** it (settings, curve and assignments) into the next free one, or **move** it up or down; panel controls follow.
+- **Per assignment:** each mapping now has a response curve next to its range (Mappings dialog; also opened by clicking the footer of a panel modulator card). Setting the low end above the high end inverts it.
+- **Panel modulator styles:** Waveform, Trace, Bar, Dial, Card, Filled wave, History bars, Vertical bar, Ring and Compact card. The full card has every setting for the modulator's type.
+
+### More control customisation (0.18)
+
+Select a control and press **Fonts, border, value format...** in the inspector:
+
+- **Look:** font family, bold and italic, corner radius, background, border colour and width, drop shadow, opacity, track and handle colours.
+- **Value (knobs and sliders):** number format, unit text, the lowest and highest part of the range the control can reach, and a response curve.
+- **Layer:** a name for the layers list, locked, hidden.
+- **Style presets:** save a control's look under a name and apply it to other controls.
+
+While designing, the **layers list** at the left shows the stack (top first) with an eye (hide) and a lock for each control; click to select, Shift/Ctrl-click to add, and Forward / Back to reorder. Right-click > **Group, lock and style** (or Ctrl+G / Ctrl+Shift+G) groups controls so they are picked and moved together, and copies and pastes a style between controls. Locked controls can't be moved, resized or deleted. Hidden controls disappear from the finished panel.
+
 ## Undo and redo
 
 One history covers the whole preset, whichever view you are in: patch and rack

@@ -1077,6 +1077,9 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
             te->setAttribute ("name", t.paramName);
             te->setAttribute ("min", (double) t.rangeMin);
             te->setAttribute ("max", (double) t.rangeMax);
+
+            if (! juce::approximatelyEqual (t.curve, 0.0f))
+                te->setAttribute ("curve", (double) t.curve);
         }
     }
 
@@ -1205,6 +1208,7 @@ UltrapatcherProcessor::SavedPatch UltrapatcherProcessor::parsePatch (const juce:
                     t.paramName = te->getStringAttribute ("name");
                     t.rangeMin = (float) te->getDoubleAttribute ("min", 0.0);
                     t.rangeMax = (float) te->getDoubleAttribute ("max", 1.0);
+                    t.curve = (float) te->getDoubleAttribute ("curve", 0.0);
                     k.targets.push_back (t);
                 }
 
@@ -1488,7 +1492,11 @@ void UltrapatcherProcessor::applyWiring (SavedPatch& patch)
                     if (params[i]->getName (64) == t.paramName) { index = i; break; }
 
             if (index >= 0 && addTarget (k.slot, t.uid, index))
-                setTargetRange (k.slot, (int) knobs[(size_t) k.slot].targets.size() - 1, t.rangeMin, t.rangeMax);
+            {
+                const int ti = (int) knobs[(size_t) k.slot].targets.size() - 1;
+                setTargetRange (k.slot, ti, t.rangeMin, t.rangeMax);
+                setTargetCurve (k.slot, ti, t.curve);
+            }
         }
 
         refreshSlotName (k.slot);

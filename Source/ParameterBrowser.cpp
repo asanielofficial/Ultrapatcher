@@ -208,12 +208,12 @@ private:
         const auto menuColour = getLookAndFeel().findColour (juce::PopupMenu::backgroundColourId);
 
         for (int k = 0; k < UltrapatcherProcessor::kKnobs; ++k)
-            knobMenu.addColouredItem (100 + k, proc.getSourceName (k), theme::readableOn (sourceColour (k), menuColour, 4.5f),
+            knobMenu.addColouredItem (100 + k, proc.getSourceName (k), theme::readableOn (proc.getSourceColour (k), menuColour, 4.5f),
                                       true, isMappedFrom (k));
 
         for (int m = 0; m < UltrapatcherProcessor::kMods; ++m)
             modMenu.addColouredItem (200 + m, proc.getSourceName (UltrapatcherProcessor::modSlot (m)),
-                                     theme::readableOn (sourceColour (UltrapatcherProcessor::modSlot (m)), menuColour, 4.5f), true,
+                                     theme::readableOn (proc.getSourceColour (UltrapatcherProcessor::modSlot (m)), menuColour, 4.5f), true,
                                      isMappedFrom (UltrapatcherProcessor::modSlot (m)));
 
         juce::PopupMenu menu;

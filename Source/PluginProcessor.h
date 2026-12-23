@@ -57,6 +57,7 @@ struct MapTarget
     int paramIndex = -1;
     juce::String nodeName, paramName;
     float rangeMin = 0.0f, rangeMax = 1.0f;
+    float curve = 0.0f;   // -1..1: 0 is straight, above 0 starts slowly, below 0 starts quickly
 };
 
 // What the rack view needs to draw one chain.
@@ -198,7 +199,7 @@ public:
     ModulatorProcessor* getModulator (int index) const;
 
     // Every source mapped to one parameter, for the parameter browser's rings.
-    struct ParamMapping { int slot = 0; int targetIndex = 0; float rangeMin = 0.0f, rangeMax = 1.0f; };
+    struct ParamMapping { int slot = 0; int targetIndex = 0; float rangeMin = 0.0f, rangeMax = 1.0f; float curve = 0.0f; };
     std::vector<ParamMapping> getMappingsForParam (NodeUid, int paramIndex) const;
     void clearMappingsForParam (NodeUid, int paramIndex);
     void setSlotCustomName (int slot, const juce::String&);
@@ -221,6 +222,14 @@ public:
     bool addTarget (int slot, NodeUid, int paramIndex);
     void removeTarget (int slot, int targetIndex);
     void setTargetRange (int slot, int targetIndex, float rangeMin, float rangeMax);
+    void setTargetCurve (int slot, int targetIndex, float curve);
+
+    // Modulator housekeeping: name, colour, copy to the next free modulator, swap two (assignments follow).
+    juce::Colour getSourceColour (int slot) const;
+    void setModulatorName (int index, const juce::String& name);
+    void setModulatorColour (int index, juce::uint32 argb);
+    int duplicateModulator (int index);                 // the index of the copy, or -1 when none is free
+    void swapModulators (int a, int b);
     void clearSlot (int slot);
 
     //==========================================================================
@@ -233,6 +242,8 @@ public:
     void removeWidget (int id);
     int duplicateWidget (int id);                      // returns the copy's id, or 0
     void reorderWidget (int id, bool toFront);
+    void moveWidgetBy (int id, int steps);   // one step toward the front is +1
+
     void setPanelHideLabels (bool);
     void setPanelLinks (std::vector<PanelLink>);
     bool panelUsesKnob (int slot) const;
@@ -391,7 +402,7 @@ private:
     struct RestoreJob;
 
     // Live mapping state, shared with the audio thread under mappingLock.
-    struct LiveTarget { juce::AudioProcessorParameter* param = nullptr; float rangeMin = 0.0f, rangeMax = 1.0f; };
+    struct LiveTarget { juce::AudioProcessorParameter* param = nullptr; float rangeMin = 0.0f, rangeMax = 1.0f, curve = 0.0f; };
     struct SlotState
     {
         std::vector<LiveTarget> targets;

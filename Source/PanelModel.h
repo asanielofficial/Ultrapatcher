@@ -44,6 +44,30 @@ struct PanelWidget
     juce::String stepNames;  // what each position is called, separated by commas
     IconSpec icon;
 
+    // Look details. Zero or empty is the old look. Fonts apply to the control's own text.
+    int fontStyle = 0;                 // 1 bold, 2 italic
+    juce::String fontName;             // a typeface installed on the computer; empty is the theme's font
+    int radius = 0;                    // corner radius in pixels for the control's own panel; 0 follows "rounded"
+    juce::uint32 bgColour = 0;         // a fill behind the control
+    juce::uint32 borderColour = 0;
+    int borderWidth = 0;
+    bool shadow = false;
+    int opacity = 100;                 // percent
+    juce::uint32 trackColour = 0;      // sliders and knobs: the groove or ring
+    juce::uint32 thumbColour = 0;      // sliders and knobs: the handle
+
+    // Value display (knobs and sliders)
+    int valueFormat = 0;               // 0 automatic, 1 whole numbers, 2..4 one to three decimals, 5 percent of the range
+    juce::String unit;                 // shown after the number; empty keeps the parameter's own
+    int rangeLow = 0, rangeHigh = 100; // the part of the range the control can reach, in percent
+    int valueCurve = 0;                // -100..100: 0 is even, above 0 gives more room to low values, below 0 to high ones
+
+    // Layers
+    juce::String name;                 // what the layers list calls it; empty uses the control's text
+    bool locked = false;               // can't be moved, resized or deleted by accident
+    bool hidden = false;               // not shown (still listed under layers)
+    int group = 0;                     // controls with the same non-zero group are picked and moved together
+
     // visualizer (its kind is the style)
     bool vizInput = false;   // watch the dry input rather than the output
     int vizSpeed = 1;        // 0 slow, 1 medium, 2 fast
@@ -77,7 +101,67 @@ struct PanelWidget
             && stepNames == o.stepNames && icon == o.icon && vizInput == o.vizInput && vizSpeed == o.vizSpeed
             && vizSmoothing == o.vizSmoothing && vizRange == o.vizRange && keyLow == o.keyLow && keyOctaves == o.keyOctaves
             && keyLink == o.keyLink && keyBar == o.keyBar && meterMode == o.meterMode && meterHold == o.meterHold
-            && guiNode == o.guiNode;
+            && guiNode == o.guiNode && fontStyle == o.fontStyle && fontName == o.fontName && radius == o.radius
+            && bgColour == o.bgColour && borderColour == o.borderColour && borderWidth == o.borderWidth && shadow == o.shadow
+            && opacity == o.opacity && trackColour == o.trackColour && thumbColour == o.thumbColour
+            && valueFormat == o.valueFormat && unit == o.unit && rangeLow == o.rangeLow && rangeHigh == o.rangeHigh && valueCurve == o.valueCurve
+            && name == o.name && locked == o.locked && hidden == o.hidden && group == o.group;
+    }
+
+    // The fields that make up a control's look, for copying a style from one control to another and for style presets.
+    void copyLookFrom (const PanelWidget& o)
+    {
+        colour = o.colour; textColour = o.textColour; textSize = o.textSize; ticks = o.ticks; glow = o.glow; rounded = o.rounded;
+        thickness = o.thickness; theme = o.theme; fontStyle = o.fontStyle; fontName = o.fontName; radius = o.radius;
+        bgColour = o.bgColour; borderColour = o.borderColour; borderWidth = o.borderWidth; shadow = o.shadow; opacity = o.opacity;
+        trackColour = o.trackColour; thumbColour = o.thumbColour;
+
+        if (type == o.type)
+            style = o.style;
+    }
+
+    void writeLook (juce::XmlElement& e) const
+    {
+        e.setAttribute ("colour", juce::String ((juce::int64) colour));
+        e.setAttribute ("textColour", juce::String ((juce::int64) textColour));
+        e.setAttribute ("textSize", textSize);
+        e.setAttribute ("ticks", ticks);
+        e.setAttribute ("glow", glow);
+        e.setAttribute ("rounded", rounded);
+        e.setAttribute ("thickness", thickness);
+        e.setAttribute ("theme", theme);
+        e.setAttribute ("fontStyle", fontStyle);
+        e.setAttribute ("fontName", fontName);
+        e.setAttribute ("radius", radius);
+        e.setAttribute ("bg", juce::String ((juce::int64) bgColour));
+        e.setAttribute ("border", juce::String ((juce::int64) borderColour));
+        e.setAttribute ("borderWidth", borderWidth);
+        e.setAttribute ("shadow", shadow);
+        e.setAttribute ("opacity", opacity);
+        e.setAttribute ("track", juce::String ((juce::int64) trackColour));
+        e.setAttribute ("thumb", juce::String ((juce::int64) thumbColour));
+    }
+
+    void readLook (const juce::XmlElement& e)
+    {
+        colour = (juce::uint32) e.getStringAttribute ("colour", "0").getLargeIntValue();
+        textColour = (juce::uint32) e.getStringAttribute ("textColour", "0").getLargeIntValue();
+        textSize = juce::jlimit (0, 96, e.getIntAttribute ("textSize", 0));
+        ticks = e.getBoolAttribute ("ticks", false);
+        glow = e.getBoolAttribute ("glow", false);
+        rounded = e.getBoolAttribute ("rounded", false);
+        thickness = juce::jlimit (0, 3, e.getIntAttribute ("thickness", 0));
+        theme = e.getStringAttribute ("theme");
+        fontStyle = juce::jlimit (0, 3, e.getIntAttribute ("fontStyle", 0));
+        fontName = e.getStringAttribute ("fontName");
+        radius = juce::jlimit (0, 40, e.getIntAttribute ("radius", 0));
+        bgColour = (juce::uint32) e.getStringAttribute ("bg", "0").getLargeIntValue();
+        borderColour = (juce::uint32) e.getStringAttribute ("border", "0").getLargeIntValue();
+        borderWidth = juce::jlimit (0, 12, e.getIntAttribute ("borderWidth", 0));
+        shadow = e.getBoolAttribute ("shadow", false);
+        opacity = juce::jlimit (10, 100, e.getIntAttribute ("opacity", 100));
+        trackColour = (juce::uint32) e.getStringAttribute ("track", "0").getLargeIntValue();
+        thumbColour = (juce::uint32) e.getStringAttribute ("thumb", "0").getLargeIntValue();
     }
 };
 
@@ -152,7 +236,7 @@ inline juce::StringArray widgetStyleNames (WidgetType t)
         case WidgetType::image:   return pictureFitNames();
         case WidgetType::visualizer: return { "Spectrum", "Spectrogram", "Waveform", "Stereo field" };
         case WidgetType::levelMeter: return { "Bars", "LEDs", "Analog needle", "Numeric" };
-        case WidgetType::modulator: return { "Waveform", "Trace", "Bar", "Dial", "Card" };
+        case WidgetType::modulator: return { "Waveform", "Trace", "Bar", "Dial", "Card", "Filled wave", "History bars", "Vertical bar", "Ring", "Compact card" };
         case WidgetType::pluginGui: break;
     }
 
@@ -510,6 +594,27 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         if (w.rounded)   we->setAttribute ("rounded", true);
         if (w.thickness) we->setAttribute ("thickness", w.thickness);
         if (w.theme.isNotEmpty()) we->setAttribute ("theme", w.theme);
+
+        if (w.fontStyle)               we->setAttribute ("fontStyle", w.fontStyle);
+        if (w.fontName.isNotEmpty())   we->setAttribute ("fontName", w.fontName);
+        if (w.radius)                  we->setAttribute ("radius", w.radius);
+        if (w.bgColour)                we->setAttribute ("bg", juce::String ((juce::int64) w.bgColour));
+        if (w.borderColour)            we->setAttribute ("border", juce::String ((juce::int64) w.borderColour));
+        if (w.borderWidth)             we->setAttribute ("borderWidth", w.borderWidth);
+        if (w.shadow)                  we->setAttribute ("shadow", true);
+        if (w.opacity != 100)          we->setAttribute ("opacity", w.opacity);
+        if (w.trackColour)             we->setAttribute ("track", juce::String ((juce::int64) w.trackColour));
+        if (w.thumbColour)             we->setAttribute ("thumb", juce::String ((juce::int64) w.thumbColour));
+        if (w.valueFormat)             we->setAttribute ("valueFormat", w.valueFormat);
+        if (w.unit.isNotEmpty())       we->setAttribute ("unit", w.unit);
+        if (w.rangeLow != 0)           we->setAttribute ("rangeLow", w.rangeLow);
+        if (w.rangeHigh != 100)        we->setAttribute ("rangeHigh", w.rangeHigh);
+        if (w.valueCurve)              we->setAttribute ("valueCurve", w.valueCurve);
+        if (w.name.isNotEmpty())       we->setAttribute ("name", w.name);
+        if (w.locked)                  we->setAttribute ("locked", true);
+        if (w.hidden)                  we->setAttribute ("hidden", true);
+        if (w.group)                   we->setAttribute ("group", w.group);
+
         we->setAttribute ("sv", kStyleVersion);
         if (w.type == WidgetType::button) { we->setAttribute ("btn", 2); if (w.momentary) we->setAttribute ("momentary", true); }
 
@@ -628,6 +733,25 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.rounded = we->getBoolAttribute ("rounded", false);
         w.thickness = juce::jlimit (0, 3, we->getIntAttribute ("thickness", 0));
         w.theme = we->getStringAttribute ("theme");
+        w.fontStyle = juce::jlimit (0, 3, we->getIntAttribute ("fontStyle", 0));
+        w.fontName = we->getStringAttribute ("fontName");
+        w.radius = juce::jlimit (0, 40, we->getIntAttribute ("radius", 0));
+        w.bgColour = (juce::uint32) we->getStringAttribute ("bg", "0").getLargeIntValue();
+        w.borderColour = (juce::uint32) we->getStringAttribute ("border", "0").getLargeIntValue();
+        w.borderWidth = juce::jlimit (0, 12, we->getIntAttribute ("borderWidth", 0));
+        w.shadow = we->getBoolAttribute ("shadow", false);
+        w.opacity = juce::jlimit (10, 100, we->getIntAttribute ("opacity", 100));
+        w.trackColour = (juce::uint32) we->getStringAttribute ("track", "0").getLargeIntValue();
+        w.thumbColour = (juce::uint32) we->getStringAttribute ("thumb", "0").getLargeIntValue();
+        w.valueFormat = juce::jlimit (0, 5, we->getIntAttribute ("valueFormat", 0));
+        w.unit = we->getStringAttribute ("unit");
+        w.rangeLow = juce::jlimit (0, 99, we->getIntAttribute ("rangeLow", 0));
+        w.rangeHigh = juce::jlimit (w.rangeLow + 1, 100, we->getIntAttribute ("rangeHigh", 100));
+        w.valueCurve = juce::jlimit (-100, 100, we->getIntAttribute ("valueCurve", 0));
+        w.name = we->getStringAttribute ("name");
+        w.locked = we->getBoolAttribute ("locked", false);
+        w.hidden = we->getBoolAttribute ("hidden", false);
+        w.group = we->getIntAttribute ("group", 0);
         w.guiAspect = (float) we->getDoubleAttribute ("guiAspect", 0.0);
         w.icon = IconSpec::fromXml (*we);
 

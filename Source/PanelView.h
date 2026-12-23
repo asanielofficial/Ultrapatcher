@@ -15,6 +15,8 @@ class PanelInspector;
 //    list to make a knob already bound to it;
 //  - drag to move, drag the corner to resize, drag a rectangle to select
 //    several; the inspector sets caption, source, colour and exact geometry.
+class LayersBar;
+
 class PanelView : public juce::Component
 {
 public:
@@ -49,6 +51,7 @@ private:
     juce::Label hint;
     std::unique_ptr<PanelContent> content;
     std::unique_ptr<PanelInspector> inspector;
+    std::unique_ptr<LayersBar> layers;
     juce::Viewport inspectorView;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PanelView)

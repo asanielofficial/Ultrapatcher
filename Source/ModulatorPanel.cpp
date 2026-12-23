@@ -1,5 +1,6 @@
 #include "ModulatorPanel.h"
 #include "MappingEditor.h"
+#include "ModulatorCurve.h"
 
 //==============================================================================
 class ModulatorPanel::Cell : public juce::Component
@@ -7,26 +8,27 @@ class ModulatorPanel::Cell : public juce::Component
 public:
     Cell (ModulatorPanel& ownerPanel, UltrapatcherProcessor& p, int index)
         : owner (ownerPanel), proc (p), mod (*p.getModulator (index)), modIndex (index),
-          slot (UltrapatcherProcessor::modSlot (index)), colour (sourceColour (slot)),
+          slot (UltrapatcherProcessor::modSlot (index)), colour (p.getSourceColour (slot)),
           typeWatcher (*mod.type, [this] (float) { updateVisibility(); }),
-          syncWatcher (*mod.sync, [this] (float) { updateVisibility(); })
+          syncWatcher (*mod.sync, [this] (float) { updateVisibility(); }),
+          shapeWatcher (*mod.shape, [this] (float) { updateVisibility(); })
     {
         typeWatcher.sendInitialUpdate();
         syncWatcher.sendInitialUpdate();
+        shapeWatcher.sendInitialUpdate();
 
-        for (auto* c : std::initializer_list<juce::Component*> { &title, &menuButton, &typeBox, &shapeBox, &divisionBox,
-                                                                  &rateSlider, &attackSlider, &releaseSlider, &syncButton })
+        for (auto* c : allControls())
             addAndMakeVisible (c);
 
-        title.setText ("Mod " + juce::String (index + 1), juce::dontSendNotification);
+        title.setText (proc.getSourceName (slot), juce::dontSendNotification);
         title.setFont (juce::Font (juce::FontOptions (12.5f, juce::Font::bold)));
         setMouseCursor (juce::MouseCursor::DraggingHandCursor);
         title.setMouseCursor (juce::MouseCursor::DraggingHandCursor);
         title.addMouseListener (this, false);
 
-        for (auto* c : std::initializer_list<juce::Component*> { &menuButton, &typeBox, &shapeBox, &divisionBox,
-                                                                  &rateSlider, &attackSlider, &releaseSlider, &syncButton })
-            c->setMouseCursor (juce::MouseCursor::NormalCursor);
+        for (auto* c : allControls())
+            if (c != &title)
+                c->setMouseCursor (juce::MouseCursor::NormalCursor);
 
         menuButton.onClick = [this] { showMenu(); };
 
@@ -34,16 +36,25 @@ public:
         shapeBox.addItemList (mod.shape->choices, 1);
         divisionBox.addItemList (mod.division->choices, 1);
 
-        for (auto* s : { &rateSlider, &attackSlider, &releaseSlider })
+        for (auto* s : { &rateSlider, &attackSlider, &releaseSlider, &depthSlider, &offsetSlider, &smoothSlider, &followSlider, &stepsSlider, &widthSlider })
         {
             s->setSliderStyle (juce::Slider::LinearBar);
             s->setTextBoxIsEditable (true);
             s->setColour (juce::Slider::trackColourId, colour.withAlpha (0.35f));
         }
 
-        syncButton.setClickingTogglesState (true);
-        syncButton.setColour (juce::TextButton::buttonOnColourId, colour);
-        syncButton.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+        for (auto* b : { &syncButton, &invertButton, &retriggerButton })
+        {
+            b->setClickingTogglesState (true);
+            b->setColour (juce::TextButton::buttonOnColourId, colour);
+            b->setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+        }
+
+        invertButton.setTooltip ("Flip the output upside down");
+        retriggerButton.setTooltip ("Restart the cycle when the host starts playing");
+        depthSlider.setTooltip ("Depth: how much of the range the modulator uses");
+        offsetSlider.setTooltip ("Offset: moves the whole output up or down");
+        smoothSlider.setTooltip ("Smoothing: slews the output so it can't jump");
 
         typeAttachment     = std::make_unique<juce::ComboBoxParameterAttachment> (*mod.type, typeBox, nullptr);
         shapeAttachment    = std::make_unique<juce::ComboBoxParameterAttachment> (*mod.shape, shapeBox, nullptr);
@@ -52,6 +63,14 @@ public:
         attackAttachment   = std::make_unique<juce::SliderParameterAttachment> (*mod.attack, attackSlider, nullptr);
         releaseAttachment  = std::make_unique<juce::SliderParameterAttachment> (*mod.release, releaseSlider, nullptr);
         syncAttachment     = std::make_unique<juce::ButtonParameterAttachment> (*mod.sync, syncButton, nullptr);
+        depthAttachment    = std::make_unique<juce::SliderParameterAttachment> (*mod.depth, depthSlider, nullptr);
+        offsetAttachment   = std::make_unique<juce::SliderParameterAttachment> (*mod.offset, offsetSlider, nullptr);
+        smoothAttachment   = std::make_unique<juce::SliderParameterAttachment> (*mod.smooth, smoothSlider, nullptr);
+        followAttachment   = std::make_unique<juce::SliderParameterAttachment> (*mod.follow, followSlider, nullptr);
+        stepsAttachment    = std::make_unique<juce::SliderParameterAttachment> (*mod.steps, stepsSlider, nullptr);
+        widthAttachment    = std::make_unique<juce::SliderParameterAttachment> (*mod.width, widthSlider, nullptr);
+        invertAttachment   = std::make_unique<juce::ButtonParameterAttachment> (*mod.invert, invertButton, nullptr);
+        retriggerAttachment = std::make_unique<juce::ButtonParameterAttachment> (*mod.retrigger, retriggerButton, nullptr);
 
         history.fill (0.0f);
         updateVisibility();
@@ -65,12 +84,25 @@ public:
 
     void pushValue()
     {
+        if (title.getText() != proc.getSourceName (slot) || colour != proc.getSourceColour (slot))
+            refresh();
+
         history[(size_t) head] = mod.output.load();
         head = (head + 1) % (int) history.size();
         repaint (scopeArea);
     }
 
-    void refresh() { repaint(); }
+    void refresh()
+    {
+        title.setText (proc.getSourceName (slot), juce::dontSendNotification);
+        colour = proc.getSourceColour (slot);
+        title.setColour (juce::Label::textColourId, theme::readableOn (colour, theme::pal().face, 4.5f));
+
+        for (auto* b : { &syncButton, &invertButton, &retriggerButton })
+            b->setColour (juce::TextButton::buttonOnColourId, colour);
+
+        repaint();
+    }
 
     void paint (juce::Graphics& g) override
     {
@@ -115,26 +147,8 @@ public:
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced (6, 6);
-        area.removeFromTop (3);
-
-        auto head1 = area.removeFromTop (20);
-        menuButton.setBounds (head1.removeFromRight (24));
-        title.setBounds (head1);
-
-        area.removeFromTop (2);
-        typeBox.setBounds (area.removeFromTop (22));
-        area.removeFromTop (3);
-
-        rowA = area.removeFromTop (22);
-        area.removeFromTop (3);
-        rowB = area.removeFromTop (22);
-        area.removeFromTop (3);
-        rowC = area.removeFromTop (22);
-        area.removeFromTop (4);
-        scopeArea = area;
-
         layoutRows();
+        repaint();
     }
 
     // The card is a handle everywhere its controls are not, its name included.
@@ -161,33 +175,73 @@ private:
         }
     }
 
-    // Which controls matter depends on the type.
-    void updateVisibility()
+    std::vector<juce::Component*> allControls()
     {
-        const int t = mod.type->getIndex();
-        const bool periodic = t == ModulatorProcessor::lfo || t == ModulatorProcessor::random;
-        const bool env = t == ModulatorProcessor::envelope;
-        const bool synced = mod.sync->get();
-
-        shapeBox.setVisible (t == ModulatorProcessor::lfo);
-        rateSlider.setVisible (periodic && ! synced);
-        divisionBox.setVisible (periodic && synced);
-        syncButton.setVisible (periodic);
-        attackSlider.setVisible (env);
-        releaseSlider.setVisible (env);
-        layoutRows();
-        repaint();
+        return { &title, &menuButton, &typeBox, &shapeBox, &divisionBox, &rateSlider, &attackSlider, &releaseSlider,
+                 &depthSlider, &offsetSlider, &smoothSlider, &followSlider, &stepsSlider, &widthSlider,
+                 &syncButton, &invertButton, &retriggerButton };
     }
 
+    void updateVisibility() { layoutRows(); repaint(); }
+
+    // Which controls show depends on the type (and the shape): each row is a list of components side by side.
     void layoutRows()
     {
-        // row A: shape (LFO) or attack (envelope); row B: rate or division, or release; row C: sync
-        shapeBox.setBounds (rowA);
-        attackSlider.setBounds (rowA);
-        rateSlider.setBounds (rowB);
-        divisionBox.setBounds (rowB);
-        releaseSlider.setBounds (rowB);
-        syncButton.setBounds (rowC);
+        if (getWidth() < 10)
+            return;
+
+        const int t = mod.type->getIndex();
+        const bool lfo = t == ModulatorProcessor::lfo, rnd = t == ModulatorProcessor::random;
+        const bool periodic = lfo || rnd, env = t == ModulatorProcessor::envelope, fol = t == ModulatorProcessor::follower;
+        const bool synced = mod.sync->get();
+        const int shape = mod.shape->getIndex();
+
+        for (auto* c : allControls())
+            if (c != &title && c != &menuButton)
+                c->setVisible (false);
+
+        auto area = getLocalBounds().reduced (6, 6);
+        area.removeFromTop (3);
+
+        auto head1 = area.removeFromTop (20);
+        menuButton.setBounds (head1.removeFromRight (24));
+        title.setBounds (head1);
+        area.removeFromTop (2);
+
+        std::vector<std::vector<juce::Component*>> rows;
+        rows.push_back ({ &typeBox });
+
+        if (lfo)   rows.push_back ({ &shapeBox });
+        if (fol)   rows.push_back ({ &followSlider });
+        if (lfo && shape == ModulatorProcessor::steppedShape) rows.push_back ({ &stepsSlider });
+        if (lfo && shape == ModulatorProcessor::square)       rows.push_back ({ &widthSlider });
+        if (periodic) rows.push_back ({ synced ? (juce::Component*) &divisionBox : (juce::Component*) &rateSlider });
+        if (env)      rows.push_back ({ &attackSlider }), rows.push_back ({ &releaseSlider });
+        if (t != ModulatorProcessor::off)
+        {
+            rows.push_back ({ &depthSlider });
+            rows.push_back ({ &offsetSlider });
+            rows.push_back ({ &smoothSlider });
+
+            if (periodic) rows.push_back ({ &syncButton, &invertButton, &retriggerButton });
+            else          rows.push_back ({ &invertButton });
+        }
+
+        for (auto& row : rows)
+        {
+            auto r = area.removeFromTop (22);
+            area.removeFromTop (2);
+            const int n = (int) row.size();
+
+            for (int i = 0; i < n; ++i)
+            {
+                row[(size_t) i]->setBounds (i == n - 1 ? r : r.removeFromLeft (r.getWidth() / (n - i)).withTrimmedRight (2));
+                row[(size_t) i]->setVisible (true);
+            }
+        }
+
+        area.removeFromTop (2);
+        scopeArea = area;
     }
 
     void showMenu()
@@ -196,6 +250,8 @@ private:
         menu.addItem (1, "Edit mappings...");
         menu.addItem (2, "Clear mappings");
         menu.addItem (3, "Show parameters");
+        menu.addSeparator();
+        addModulatorMenuItems (menu, 10);
 
         juce::Component::SafePointer<Cell> safeThis (this);
 
@@ -211,6 +267,8 @@ private:
                 safeThis->proc.clearSlot (safeThis->slot);
             else if (result == 3 && safeThis->owner.onShowParameters)
                 safeThis->owner.onShowParameters (safeThis->modIndex);
+            else if (result >= 10)
+                handleModulatorMenu (safeThis->proc, safeThis->modIndex, result, 10, safeThis->menuButton);
         });
     }
 
@@ -224,14 +282,15 @@ private:
     juce::Label title;
     juce::TextButton menuButton { "..." };
     juce::ComboBox typeBox, shapeBox, divisionBox;
-    juce::Slider rateSlider, attackSlider, releaseSlider;
-    juce::TextButton syncButton { "Sync" };
-    juce::Rectangle<int> rowA, rowB, rowC, scopeArea;
+    juce::Slider rateSlider, attackSlider, releaseSlider, depthSlider, offsetSlider, smoothSlider, followSlider, stepsSlider, widthSlider;
+    juce::TextButton syncButton { "Sync" }, invertButton { "Inv" }, retriggerButton { "Retrig" };
+    juce::Rectangle<int> scopeArea;
 
     std::unique_ptr<juce::ComboBoxParameterAttachment> typeAttachment, shapeAttachment, divisionAttachment;
-    std::unique_ptr<juce::SliderParameterAttachment> rateAttachment, attackAttachment, releaseAttachment;
-    std::unique_ptr<juce::ButtonParameterAttachment> syncAttachment;
-    juce::ParameterAttachment typeWatcher, syncWatcher;
+    std::unique_ptr<juce::SliderParameterAttachment> rateAttachment, attackAttachment, releaseAttachment,
+                                                     depthAttachment, offsetAttachment, smoothAttachment, followAttachment, stepsAttachment, widthAttachment;
+    std::unique_ptr<juce::ButtonParameterAttachment> syncAttachment, invertAttachment, retriggerAttachment;
+    juce::ParameterAttachment typeWatcher, syncWatcher, shapeWatcher;
 
     std::array<float, 72> history {};
     int head = 0;

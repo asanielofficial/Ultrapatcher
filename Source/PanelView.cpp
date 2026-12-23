@@ -4,6 +4,8 @@
 #include "Visualizer.h"
 #include "LevelMeter.h"
 #include "ModulatorView.h"
+#include "LookDetails.h"
+#include <optional>
 #include "LinkEditor.h"
 #include "Theme.h"
 #include "MacroLookEditor.h"
@@ -12,7 +14,21 @@ namespace
 {
     constexpr int kHandle = 14;
 
-    juce::Font fontOf (float h, int style = juce::Font::plain) { return juce::Font (juce::FontOptions (h, style)); }
+    // A control can set its own typeface and weight; its text is drawn while this is set (see WidgetView::paint).
+    struct FontOverride { juce::String name; int style = 0; };
+    FontOverride& fontOverride() { static FontOverride o; return o; }
+
+    juce::Font fontOf (float h, int style = juce::Font::plain)
+    {
+        const auto& o = fontOverride();
+        const int flags = style | ((o.style & 1) != 0 ? juce::Font::bold : 0) | ((o.style & 2) != 0 ? juce::Font::italic : 0);
+        auto options = juce::FontOptions (h, flags);
+
+        if (o.name.isNotEmpty())
+            options = options.withName (o.name);
+
+        return juce::Font (options);
+    }
 
     // Pictures live in the preset as base64 PNGs.
     juce::Image decodePicture (const juce::String& text)
@@ -860,6 +876,7 @@ public:
         refreshTheme();
         rebuildChildren();
         setBounds (w.bounds);
+        applyFade();
     }
 
     void update (const PanelWidget& w)
@@ -872,6 +889,7 @@ public:
             rebuildChildren();
 
         setBounds (w.bounds);
+        applyFade();
         repaint();
     }
 
@@ -879,8 +897,24 @@ public:
     {
         editing = shouldEdit;
         setInterceptsMouseClicks (false, ! editing);
+        applyFade();
         repaint();
     }
+
+    // Opacity, and what a hidden control does: gone in the finished panel, faint while designing.
+    void applyFade()
+    {
+        setAlpha ((float) widget.opacity / 100.0f * (widget.hidden && editing ? 0.35f : 1.0f));
+        const bool show = ! widget.hidden || editing;
+
+        if (show != wasShown)
+        {
+            wasShown = show;
+            setVisible (show);
+        }
+    }
+
+    bool shouldShow() const { return ! widget.hidden || editing; }
 
     void tick()
     {
@@ -950,11 +984,11 @@ public:
             return juce::Colour (widget.colour);
 
         if (widget.type == WidgetType::modulator)
-            return widget.slot >= 0 ? sourceColour (UltrapatcherProcessor::modSlot (widget.slot % UltrapatcherProcessor::kMods)) : theme::pal().wave;
+            return widget.slot >= 0 ? proc.getSourceColour (UltrapatcherProcessor::modSlot (widget.slot % UltrapatcherProcessor::kMods)) : theme::pal().wave;
 
-        return widget.slot >= 0 && ! UltrapatcherProcessor::isModParamSlot (widget.slot) ? sourceColour (widget.slot)
+        return widget.slot >= 0 && ! UltrapatcherProcessor::isModParamSlot (widget.slot) ? proc.getSourceColour (widget.slot)
              : UltrapatcherProcessor::isModParamSlot (widget.slot)
-                 ? sourceColour (UltrapatcherProcessor::modSlot (((widget.slot - UltrapatcherProcessor::kModParamBase) / UltrapatcherProcessor::kModParamsEach) % UltrapatcherProcessor::kMods))
+                 ? proc.getSourceColour (UltrapatcherProcessor::modSlot (((widget.slot - UltrapatcherProcessor::kModParamBase) / UltrapatcherProcessor::kModParamsEach) % UltrapatcherProcessor::kMods))
                  : theme::pal().wave;
     }
 
@@ -1071,10 +1105,41 @@ public:
     // (paint and paintOverChildren always come as a pair).
     void paintOverChildren (juce::Graphics&) override
     {
+        fontOverride() = {};
+
         if (paletteSwapped)
         {
             std::swap (classic::detail::currentPalette(), ownTheme->palette);
             paletteSwapped = false;
+        }
+    }
+
+    // A fill, border and shadow behind the control, if any were asked for.
+    void paintBackdrop (juce::Graphics& g) const
+    {
+        if (widget.bgColour == 0 && widget.borderWidth == 0 && ! widget.shadow)
+            return;
+
+        auto r = getLocalBounds().toFloat().reduced (1.0f);
+        const float rad = widget.radius > 0 ? (float) widget.radius : widget.rounded ? juce::jmax (4.0f, 8.0f * scale()) : 2.0f;
+
+        if (widget.shadow)
+        {
+            r = r.withTrimmedRight (3.0f).withTrimmedBottom (3.0f);
+            g.setColour (juce::Colours::black.withAlpha (0.35f));
+            g.fillRoundedRectangle (r.translated (3.0f, 3.0f), rad);
+        }
+
+        if (widget.bgColour != 0)
+        {
+            g.setColour (juce::Colour (widget.bgColour));
+            g.fillRoundedRectangle (r, rad);
+        }
+
+        if (widget.borderWidth > 0)
+        {
+            g.setColour (widget.borderColour != 0 ? juce::Colour (widget.borderColour) : textColour());
+            g.drawRoundedRectangle (r.reduced ((float) widget.borderWidth * 0.5f), rad, (float) widget.borderWidth);
         }
     }
 
@@ -1085,6 +1150,9 @@ public:
             std::swap (classic::detail::currentPalette(), ownTheme->palette);
             paletteSwapped = true;
         }
+
+        fontOverride() = { widget.fontName, widget.fontStyle };
+        paintBackdrop (g);
 
         const auto& p = theme::pal();
 
@@ -1616,8 +1684,8 @@ private:
         if (slider != nullptr)
         {
             slider->setColour (juce::Slider::rotarySliderFillColourId, c);
-            slider->setColour (juce::Slider::thumbColourId, c);
-            slider->setColour (juce::Slider::trackColourId, c.withAlpha (0.55f));
+            slider->setColour (juce::Slider::thumbColourId, widget.thumbColour != 0 ? juce::Colour (widget.thumbColour) : c);
+            slider->setColour (juce::Slider::trackColourId, widget.trackColour != 0 ? juce::Colour (widget.trackColour) : c.withAlpha (0.55f));
         }
 
         if (auto* sw = dynamic_cast<SwitchButton*> (button.get()))
@@ -1660,6 +1728,66 @@ private:
             choice->textColour = textColour();
             choice->state = lookState();
             choice->repaint();
+        }
+    }
+
+    // The number format, unit, reachable part of the range and response curve a control was given.
+    void applyValueDisplay (juce::Slider& s, juce::RangedAudioParameter& p)
+    {
+        const auto range = p.getNormalisableRange();
+        const bool limited = widget.rangeLow > 0 || widget.rangeHigh < 100 || widget.valueCurve != 0;
+
+        if (limited)
+        {
+            const double lo = (double) range.convertFrom0to1 ((float) widget.rangeLow / 100.0f);
+            const double hi = (double) range.convertFrom0to1 ((float) widget.rangeHigh / 100.0f);
+            const double skew = (double) range.skew * std::pow (2.0, -(double) widget.valueCurve / 50.0);
+            s.setNormalisableRange (juce::NormalisableRange<double> (juce::jmin (lo, hi), juce::jmax (lo, hi), (double) range.interval, skew));
+        }
+
+        const int format = widget.valueFormat;
+        const juce::String unit = widget.unit.isNotEmpty() ? widget.unit : format == 0 ? juce::String() : p.getLabel();
+
+        if (format != 0 || widget.unit.isNotEmpty())
+        {
+            const auto limits = s.getRange();
+
+            s.textFromValueFunction = [this, format, unit, limits, &p, range] (double v)
+            {
+                if (format == 0)   // the parameter's own text, with the unit swapped
+                {
+                    auto text = p.getText (range.convertTo0to1 ((float) v), 0);
+                    const auto own = p.getLabel();
+
+                    if (own.isNotEmpty() && text.endsWithIgnoreCase (own))
+                        text = text.dropLastCharacters (own.length()).trimEnd();
+
+                    return widget.unit.isNotEmpty() ? text + " " + widget.unit : text + (own.isNotEmpty() ? " " + own : juce::String());
+                }
+
+                juce::String text;
+
+                if (format == 1)      text = juce::String (juce::roundToInt (v));
+                else if (format == 5) text = juce::String (juce::roundToInt ((v - limits.getStart()) / juce::jmax (1.0e-9, limits.getLength()) * 100.0)) + "%";
+                else                  text = juce::String (v, format - 1);
+
+                return format == 5 || unit.isEmpty() ? text : text + " " + unit;
+            };
+
+            s.valueFromTextFunction = [format, limits, &p, range] (const juce::String& text)
+            {
+                const double typed = text.retainCharacters ("0123456789.-+eE").getDoubleValue();
+
+                if (format == 5)
+                    return limits.getStart() + typed / 100.0 * limits.getLength();
+
+                if (format == 0)
+                    return (double) range.convertFrom0to1 (p.getValueForText (text));
+
+                return typed;
+            };
+
+            s.updateText();
         }
     }
 
@@ -1716,6 +1844,10 @@ private:
                     slider->setEnabled (false);
 
                 makeStepped (*slider, widget.steps, widget.stepNames);
+
+                if (param != nullptr && widget.steps < 2)
+                    applyValueDisplay (*slider, *param);
+
                 break;
             }
 
@@ -1952,7 +2084,7 @@ private:
     UltrapatcherProcessor& proc;
     theme::ControlTheme* ownTheme = nullptr;
     juce::LookAndFeel* lookAndFeelInUse = nullptr;
-    bool paletteSwapped = false;
+    bool paletteSwapped = false, wasShown = true;
     PanelWidget widget;
     bool editing = false, held = false;
 
@@ -1987,6 +2119,14 @@ public:
         setWantsKeyboardFocus (true);
         startTimerHz (30);
         refresh();
+    }
+
+    void toggleSelect (int id)
+    {
+        if (selection.erase (id) == 0)
+            selection.insert (id);
+
+        changed();
     }
 
     std::function<void()> onSelectionChanged;
@@ -2048,7 +2188,7 @@ public:
             if (w != view->getWidget())
                 view->update (w);
 
-            view->setVisible (visible);
+            view->setVisible (visible && view->shouldShow());
         }
     }
 
@@ -2193,7 +2333,12 @@ public:
 
     void deleteSelection()
     {
-        const auto doomed = getSelection();
+        auto doomed = getSelection();
+        doomed.erase (std::remove_if (doomed.begin(), doomed.end(), [this] (int id)
+                      {
+                          auto* v = findView (id);
+                          return v != nullptr && v->getWidget().locked;   // unlock first
+                      }), doomed.end());
 
         if (doomed.empty())
             return;
@@ -2426,6 +2571,97 @@ public:
         changed();
     }
 
+    // Group, lock, hide and the look clipboard apply to the selection.
+    void editSelected (const juce::String& what, const std::function<void (PanelWidget&)>& edit)
+    {
+        if (selection.empty())
+            return;
+
+        proc.rememberPanel (what);
+
+        for (const auto& w : proc.getPanel().widgets)
+            if (isSelected (w.id))
+            {
+                auto copy = w;
+                edit (copy);
+
+                if (copy != w)
+                    proc.updateWidget (copy);
+            }
+
+        refresh();
+        changed();
+    }
+
+    void groupSelection()
+    {
+        int next = 1;
+
+        for (const auto& w : proc.getPanel().widgets)
+            next = juce::jmax (next, w.group + 1);
+
+        editSelected ("group", [next] (PanelWidget& w) { w.group = next; });
+    }
+
+    void ungroupSelection() { editSelected ("ungroup", [] (PanelWidget& w) { w.group = 0; }); }
+
+    bool selectionHas (const std::function<bool (const PanelWidget&)>& test) const
+    {
+        for (const auto& w : proc.getPanel().widgets)
+            if (isSelected (w.id) && test (w))
+                return true;
+
+        return false;
+    }
+
+    static std::optional<PanelWidget>& styleClipboard() { static std::optional<PanelWidget> c; return c; }
+
+    void copyStyle()
+    {
+        for (const auto& w : proc.getPanel().widgets)
+            if (isSelected (w.id))
+            {
+                styleClipboard() = w;
+                return;
+            }
+    }
+
+    void pasteStyle()
+    {
+        if (! styleClipboard().has_value())
+            return;
+
+        const auto from = *styleClipboard();
+        editSelected ("paste style", [from] (PanelWidget& w) { w.copyLookFrom (from); });
+    }
+
+    juce::PopupMenu layerMenu()
+    {
+        juce::PopupMenu menu;
+        juce::Component::SafePointer<PanelContent> safe (this);
+        const bool any = ! selection.empty();
+        const bool grouped = selectionHas ([] (const PanelWidget& w) { return w.group != 0; });
+        const bool anyLocked = selectionHas ([] (const PanelWidget& w) { return w.locked; });
+        const bool anyHidden = selectionHas ([] (const PanelWidget& w) { return w.hidden; });
+
+        menu.addItem ("Group  (Ctrl+G)", selection.size() > 1, false, [safe] { if (safe != nullptr) safe->groupSelection(); });
+        menu.addItem ("Ungroup  (Ctrl+Shift+G)", grouped, false, [safe] { if (safe != nullptr) safe->ungroupSelection(); });
+        menu.addItem (anyLocked ? "Unlock" : "Lock", any, false, [safe, anyLocked]
+        {
+            if (safe != nullptr)
+                safe->editSelected ("lock", [anyLocked] (PanelWidget& w) { w.locked = ! anyLocked; });
+        });
+        menu.addItem (anyHidden ? "Show" : "Hide", any, false, [safe, anyHidden]
+        {
+            if (safe != nullptr)
+                safe->editSelected ("hide", [anyHidden] (PanelWidget& w) { w.hidden = ! anyHidden; });
+        });
+        menu.addSeparator();
+        menu.addItem ("Copy style", any, false, [safe] { if (safe != nullptr) safe->copyStyle(); });
+        menu.addItem ("Paste style", any && styleClipboard().has_value(), false, [safe] { if (safe != nullptr) safe->pasteStyle(); });
+        return menu;
+    }
+
     juce::PopupMenu arrangeMenu()
     {
         juce::PopupMenu menu;
@@ -2508,6 +2744,7 @@ public:
         add ("Delete", any, &PanelContent::deleteSelection);
         menu.addSeparator();
         menu.addSubMenu ("Arrange", arrangeMenu(), any);
+        menu.addSubMenu ("Group, lock and style", layerMenu(), any);
         menu.showMenuAsync (juce::PopupMenu::Options());
     }
 
@@ -2878,6 +3115,14 @@ public:
         if (command && letter == 'V') { paste(); return true; }
         if (command && letter == 'Y') { proc.redoPanel(); return true; }
 
+        if (command && letter == 'G')
+        {
+            if (key.getModifiers().isShiftDown()) ungroupSelection();
+            else                                  groupSelection();
+
+            return true;
+        }
+
         if (command && letter == 'Z')
         {
             if (key.getModifiers().isShiftDown()) proc.redoPanel();
@@ -3014,6 +3259,10 @@ private:
 
     void applyBounds (int id, juce::Rectangle<int> b)
     {
+        if (auto* locked = findView (id))
+            if (locked->getWidget().locked)
+                return;
+
         proc.setWidgetBounds (id, b);
 
         if (auto* v = findView (id))
@@ -3028,8 +3277,27 @@ private:
         repaint();
     }
 
+    // Picking one member of a group picks them all.
+    void expandGroups()
+    {
+        std::set<int> groups;
+
+        for (int id : selection)
+            if (auto* v = findView (id))
+                if (v->getWidget().group != 0)
+                    groups.insert (v->getWidget().group);
+
+        if (groups.empty())
+            return;
+
+        for (auto& v : views)
+            if (groups.count (v->getWidget().group) != 0)
+                selection.insert (v->getWidget().id);
+    }
+
     void changed()
     {
+        expandGroups();
         repaint();
 
         if (onSelectionChanged)
@@ -3156,6 +3424,17 @@ public:
         iconButton.onClick = [this] { chooseIcon(); };
         ticksButton.onClick = [this] { chooseSteps(); };
         linksButton.onClick = [this] { showLinks(); };
+        lookDetailsButton.onClick = [this]
+        {
+            juce::Component::SafePointer<PanelInspector> safe (this);
+            Overlay::show (*this, std::make_unique<LookDetails> (proc.getDataFolder(),
+                [safe] { return safe != nullptr ? safe->current : PanelWidget(); },
+                [safe] (const juce::String& what, const std::function<void (PanelWidget&)>& edit)
+                {
+                    if (safe != nullptr)
+                        safe->change (what, edit);
+                }), "Look, value and layer details");
+        };
 
         audioBox.addItemList ({ "Output", "Input (dry)" }, 1);
         audioBox.onChange = [this] { change ("vizInput", [this] (PanelWidget& w) { w.vizInput = audioBox.getSelectedId() == 2; }); };
@@ -3447,6 +3726,7 @@ public:
             lookRoundRow.setVisible (single && opts.rounded);
             lookThickRow.setVisible (single && opts.thickness);
             themeRow.setVisible (single);
+            lookDetailsRow.setVisible (! panelMode);
         }
 
         speedRow.setVisible (viz);
@@ -3559,7 +3839,7 @@ private:
     std::vector<Row*> rows()
     {
         return { &captionRow, &labelRow, &iconRow, &sourceRow, &source2Row, &styleRow, &modeRow, &holdRow, &audioRow, &speedRow,
-                 &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &guiRow, &momentaryRow, &lookTicksRow, &lookGlowRow, &lookRoundRow, &lookThickRow, &themeRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
+                 &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &guiRow, &momentaryRow, &lookTicksRow, &lookGlowRow, &lookRoundRow, &lookThickRow, &themeRow, &lookDetailsRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
                  &valueRow, &linksRow, &positionRow, &sizeRow, &hideLabelsRow, &macroLooksRow, &backgroundRow, &backgroundPictureRow,
                  &backgroundFitRow };
     }
@@ -3647,7 +3927,7 @@ private:
             apply (w);
 
             // an interactive control can only be bound to a knob, never a modulator
-            if (widgetIsInteractive (w.type) && w.slot >= UltrapatcherProcessor::kPoolSize)
+            if (widgetIsInteractive (w.type) && w.slot >= UltrapatcherProcessor::kPoolSize && ! UltrapatcherProcessor::isModParamSlot (w.slot))
                 w.slot = -1;
 
             if (w != original)
@@ -3733,7 +4013,7 @@ private:
     juce::ToggleButton valueToggle { "Show value" }, labelToggle { "Show the text" },
                        hideLabelsToggle { "Hide every control's text" };
     juce::TextButton macroLooksButton { "Macro looks..." };
-    juce::TextButton iconButton, ticksButton, linksButton;
+    juce::TextButton iconButton, ticksButton, linksButton, lookDetailsButton { "Fonts, border, value format..." };
     juce::ComboBox audioBox, speedBox, smoothingBox, rangeBox, octavesBox, lowBox, linkBox, modeBox;
     juce::ToggleButton holdToggle { "Peak hold and clip mark" };
     juce::ToggleButton keyBarToggle { "Show Hold buttons" };
@@ -3764,7 +4044,7 @@ private:
         linkRow { "Plays through", { &linkBox } }, keyBarRow { "Hold", { &keyBarToggle } },
         guiRow { "Plugin", { &guiBox_ } },
         momentaryRow { "Action", { &momentaryOpt } }, lookTicksRow { "Scale", { &ticksOpt } }, lookGlowRow { "Glow", { &glowOpt } },
-        lookRoundRow { "Corners", { &roundedOpt } }, lookThickRow { "Line weight", { &thickBox } }, themeRow { "Theme", { &themeBox } },
+        lookRoundRow { "Corners", { &roundedOpt } }, lookThickRow { "Line weight", { &thickBox } }, themeRow { "Theme", { &themeBox } }, lookDetailsRow { "More", { &lookDetailsButton } },
         hideLabelsRow { "Labels", { &hideLabelsToggle } },
         macroLooksRow { "Macros", { &macroLooksButton } };
 };
@@ -3781,10 +4061,180 @@ void updateMacroControl (juce::Component& c, const PanelWidget& w)
         view->update (w);
 }
 
+//==============================================================================
+// The layers list at the side of the panel while designing: top of the stack first, with an eye and a lock for each.
+class LayersBar : public juce::Component, private juce::ListBoxModel
+{
+public:
+    LayersBar (UltrapatcherProcessor& p, PanelContent& c) : proc (p), content (c)
+    {
+        list.setModel (this);
+        list.setRowHeight (24);
+        addAndMakeVisible (list);
+
+        for (auto* b : { &raiseButton, &lowerButton })
+            addAndMakeVisible (b);
+
+        raiseButton.setTooltip ("Bring the selected control one step forward");
+        lowerButton.setTooltip ("Send the selected control one step back");
+        raiseButton.onClick = [this] { move (1); };
+        lowerButton.onClick = [this] { move (-1); };
+        refresh();
+    }
+
+    void refresh()
+    {
+        rows.clear();
+        const auto layout = proc.getPanel();
+
+        for (auto it = layout.widgets.rbegin(); it != layout.widgets.rend(); ++it)
+            rows.push_back (*it);
+
+        list.updateContent();
+        list.repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        theme::panel (g, getLocalBounds());
+        g.setColour (theme::pal().text);
+        g.setFont (classic::font (true));
+        g.drawText ("Layers", getLocalBounds().removeFromTop (24).reduced (8, 0), juce::Justification::centredLeft);
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (4);
+        area.removeFromTop (22);
+        auto bottom = area.removeFromBottom (24);
+        raiseButton.setBounds (bottom.removeFromLeft (bottom.getWidth() / 2).reduced (1));
+        lowerButton.setBounds (bottom.reduced (1));
+        area.removeFromBottom (4);
+        list.setBounds (area);
+    }
+
+private:
+    int getNumRows() override { return (int) rows.size(); }
+
+    static juce::Rectangle<int> eyeArea (int width)  { return { width - 50, 3, 22, 18 }; }
+    static juce::Rectangle<int> lockArea (int width) { return { width - 26, 3, 22, 18 }; }
+
+    void paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool) override
+    {
+        if (! juce::isPositiveAndBelow (row, (int) rows.size()))
+            return;
+
+        const auto& w = rows[(size_t) row];
+        const bool selected = content.isSelected (w.id);
+        const auto& pal = theme::pal();
+
+        if (selected)
+        {
+            g.setColour (pal.selection);
+            g.fillRect (0, 0, width, height);
+        }
+
+        g.setColour (selected ? theme::readableOn (pal.selection, pal.window) : pal.text);
+        g.setFont (juce::FontOptions (12.5f));
+        juce::String label = w.name.isNotEmpty() ? w.name : widgetTypeLabel (w.type) + (w.caption.isNotEmpty() ? ": " + w.caption : juce::String());
+
+        if (w.group != 0)
+            label = "[" + juce::String (w.group) + "] " + label;
+
+        g.setOpacity (w.hidden ? 0.45f : 1.0f);
+        g.drawText (label, 6, 0, width - 60, height, juce::Justification::centredLeft, true);
+
+        const auto ink = selected ? theme::readableOn (pal.selection, pal.window) : pal.text;
+        const auto eye = eyeArea (width).toFloat();
+        g.setColour (ink.withAlpha (w.hidden ? 0.35f : 0.9f));
+        g.drawEllipse (eye.reduced (2.0f, 4.0f), 1.3f);
+
+        if (! w.hidden)
+            g.fillEllipse (eye.withSizeKeepingCentre (6.0f, 6.0f));
+        else
+            g.drawLine (eye.getX() + 3.0f, eye.getBottom() - 3.0f, eye.getRight() - 3.0f, eye.getY() + 3.0f, 1.3f);
+
+        const auto lock = lockArea (width).toFloat();
+        g.setColour (ink.withAlpha (w.locked ? 0.95f : 0.3f));
+        g.drawRect (lock.withSizeKeepingCentre (10.0f, 7.0f).translated (0.0f, 3.0f), 1.5f);
+
+        juce::Path shackle;
+        shackle.addArc (lock.getCentreX() - 3.5f, lock.getCentreY() - 6.0f, 7.0f, 8.0f, juce::MathConstants<float>::pi,
+                        juce::MathConstants<float>::twoPi, true);
+        g.strokePath (shackle, juce::PathStrokeType (1.5f));
+    }
+
+    void listBoxItemClicked (int row, const juce::MouseEvent& e) override
+    {
+        if (! juce::isPositiveAndBelow (row, (int) rows.size()))
+            return;
+
+        const auto w = rows[(size_t) row];
+        const int width = list.getRowPosition (row, true).getWidth();
+
+        if (eyeArea (width).contains (e.getPosition()) || lockArea (width).contains (e.getPosition()))
+        {
+            auto copy = w;
+            const bool eye = eyeArea (width).contains (e.getPosition());
+
+            if (eye) copy.hidden = ! copy.hidden;
+            else     copy.locked = ! copy.locked;
+
+            proc.rememberPanel (eye ? "hide" : "lock");
+            proc.updateWidget (copy);
+            content.refresh();
+            refresh();
+            return;
+        }
+
+        if (e.mods.isShiftDown() || e.mods.isCommandDown() || e.mods.isCtrlDown())
+            content.toggleSelect (w.id);
+        else
+            content.selectOnly (w.id);
+
+        list.repaint();
+    }
+
+    void move (int steps)
+    {
+        const auto sel = content.getSelection();
+
+        if (sel.empty())
+            return;
+
+        proc.rememberPanel ("order");
+
+        // the topmost first when moving up, so they keep their order among themselves
+        std::vector<std::pair<int, int>> order;   // position in the stack, id
+        const auto layout = proc.getPanel();
+
+        for (int i = 0; i < (int) layout.widgets.size(); ++i)
+            if (content.isSelected (layout.widgets[(size_t) i].id))
+                order.emplace_back (i, layout.widgets[(size_t) i].id);
+
+        if (steps > 0)
+            std::reverse (order.begin(), order.end());
+
+        for (auto& o : order)
+            proc.moveWidgetBy (o.second, steps);
+
+        content.refresh();
+        refresh();
+    }
+
+    UltrapatcherProcessor& proc;
+    PanelContent& content;
+    std::vector<PanelWidget> rows;
+    juce::ListBox list;
+    juce::TextButton raiseButton { "Forward" }, lowerButton { "Back" };
+};
+
 PanelView::PanelView (UltrapatcherProcessor& p) : proc (p)
 {
     content = std::make_unique<PanelContent> (proc);
     inspector = std::make_unique<PanelInspector> (proc, *content);
+    layers = std::make_unique<LayersBar> (proc, *content);
+    addChildComponent (*layers);
 
     addAndMakeVisible (*content);
     inspectorView.setViewedComponent (inspector.get(), false);
@@ -3827,6 +4277,7 @@ PanelView::PanelView (UltrapatcherProcessor& p) : proc (p)
     content->onSelectionChanged = [this]
     {
         inspector->refresh();
+        layers->refresh();
         updateUndoButtons();   // dragging and nudging send no change message
     };
     inspector->onHeightChanged = [this] { layoutInspector(); };
@@ -3886,6 +4337,7 @@ void PanelView::setEditing (bool shouldEdit)
     editing = shouldEdit;
     content->setEditing (editing);
     inspectorView.setVisible (editing);
+    layers->setVisible (editing);
 
     for (auto* b : { &addButton, &undoButton, &redoButton, &arrangeButton, &snapButton, &gridButton })
         b->setVisible (editing);
@@ -3917,6 +4369,7 @@ void PanelView::refresh()
 {
     content->refresh();
     inspector->refresh();
+    layers->refresh();
     updateUndoButtons();
     layoutContent();
 }
@@ -3959,6 +4412,8 @@ void PanelView::resized()
         inspectorView.setBounds (area.removeFromRight (252));
         area.removeFromRight (8);
         layoutInspector();
+        layers->setBounds (area.removeFromLeft (190));
+        area.removeFromLeft (8);
     }
 
     contentArea = area;
