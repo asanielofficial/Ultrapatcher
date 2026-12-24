@@ -149,6 +149,10 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### Unlimited macros and modulators (0.19)
+
+Eight macros and eight modulators are shown by default. A small **+** pinned at the far right of each strip adds another, and the strip scrolls sideways once it is wider than the window. Macros and modulators past the first eight get a small **x** to remove them; if one is in use, you are told how many mappings, panel controls and links it has, and removing it clears them (Undo brings it back). Up to 1024 macros and 256 modulators are available. The first 128 macros are exposed to the host for automation; the rest work everywhere inside the plugin but are not host parameters. Unused modulators (type Off) cost nothing, and a Follower can follow any macro. Presets from older versions load unchanged.
+
 ### More modulator options (0.18)
 
 - **New settings:** depth, offset, smoothing, invert, and retrigger (restart the cycle when the host starts playing). Square has an adjustable pulse width and Steps an adjustable step count.

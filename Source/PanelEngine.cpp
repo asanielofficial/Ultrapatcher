@@ -191,18 +191,18 @@ bool UltrapatcherProcessor::panelUsesKnob (int slot) const
 
 float UltrapatcherProcessor::getSourceValue (int slot) const
 {
-    if (juce::isPositiveAndBelow (slot, kPoolSize))
+    if (isMacroSlot (slot))
         return pool[(size_t) slot]->get();
 
-    if (juce::isPositiveAndBelow (slot - kPoolSize, kMods))
-        return mods[(size_t) (slot - kPoolSize)]->output.load();
+    if (isModSlot (slot) && modIndexOf (slot) < modCount.load())
+        return mods[(size_t) modIndexOf (slot)]->output.load();
 
     return 0.0f;
 }
 
 int UltrapatcherProcessor::findFreeKnobSlot() const
 {
-    for (int i = 0; i < kPoolSize; ++i)
+    for (int i = 0; i < kMaxMacros; ++i)
     {
         const auto& k = knobs[(size_t) i];
 
@@ -224,7 +224,7 @@ int UltrapatcherProcessor::bindParamToNewWidget (NodeUid uid, int paramIndex, ju
 
     if (slot < 0)
     {
-        setError ("All 128 macros are in use");
+        setError ("All " + juce::String (kMaxMacros) + " macros are in use");
         return 0;
     }
 
@@ -262,13 +262,13 @@ bool UltrapatcherProcessor::bindParamToWidget (int widgetId, NodeUid uid, int pa
 
         int slot = w.slot;
 
-        if (slot < 0 || slot >= kPoolSize)
+        if (! isMacroSlot (slot))
         {
             slot = findFreeKnobSlot();
 
             if (slot < 0)
             {
-                setError ("All 128 macros are in use");
+                setError ("All " + juce::String (kMaxMacros) + " macros are in use");
                 return false;
             }
         }

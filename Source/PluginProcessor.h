@@ -82,16 +82,47 @@ class UltrapatcherProcessor : public juce::AudioProcessor,
                               private juce::Timer
 {
 public:
-    static constexpr int kPoolSize = 128;
-    static constexpr int kKnobs = 8;
-    static constexpr int kMods = 8;
-    static constexpr int kTotalSlots = kPoolSize + kMods;   // knobs first, then modulators
-    static constexpr int modSlot (int modulator) { return kPoolSize + modulator; }
+    // Macros: the first kPoolSize are parameters the host can automate; the rest work everywhere inside the
+    // plugin but are not shown to the host. Modulators likewise start at kMods and can be added up to kMaxMods.
+    static constexpr int kPoolSize = 128;     // macros the host can automate
+    static constexpr int kMaxMacros = 1024;   // every macro, host-automatable or not
+    static constexpr int kKnobs = 8;          // macros shown to begin with
+    static constexpr int kMods = 8;           // modulators shown to begin with
+    static constexpr int kMaxMods = 256;
+    static constexpr int kTotalSlots = kMaxMacros + kMaxMods;   // macros first, then modulators
+    static constexpr int modSlot (int modulator) { return kMaxMacros + modulator; }
+    static constexpr bool isMacroSlot (int slot) { return slot >= 0 && slot < kMaxMacros; }
+    static constexpr bool isModSlot (int slot) { return slot >= kMaxMacros && slot < kTotalSlots; }
+    static constexpr int modIndexOf (int slot) { return slot - kMaxMacros; }
 
-    // A panel control can also be bound to one parameter of a modulator (rate, shape, ...): slots from 1000 up.
-    static constexpr int kModParamBase = 1000, kModParamsEach = 16;
+    // A panel control can also be bound to one parameter of a modulator (rate, shape, ...).
+    static constexpr int kModParamBase = kTotalSlots, kModParamsEach = 16;
     static constexpr int modParamSlot (int modulator, int param) { return kModParamBase + modulator * kModParamsEach + param; }
     static constexpr bool isModParamSlot (int slot) { return slot >= kModParamBase; }
+    static constexpr int modOfParamSlot (int slot) { return (slot - kModParamBase) / kModParamsEach; }
+    static constexpr int paramOfParamSlot (int slot) { return (slot - kModParamBase) % kModParamsEach; }
+
+    // Slots in saved files keep the numbering of the first versions (macros 0-127, modulators 128-135, their
+    // parameters from 1000) and put the newer ones above it, so old files open unchanged.
+    static int slotToStored (int slot)
+    {
+        if (isMacroSlot (slot))   return slot < kPoolSize ? slot : 10000 + (slot - kPoolSize);
+        if (isModSlot (slot))     { const int m = modIndexOf (slot); return m < 8 ? 128 + m : 30000 + (m - 8); }
+        if (isModParamSlot (slot)) { const int m = modOfParamSlot (slot), p = paramOfParamSlot (slot); return m < 8 ? 1000 + m * kModParamsEach + p : 50000 + (m - 8) * kModParamsEach + p; }
+        return slot;
+    }
+
+    static int slotFromStored (int stored)
+    {
+        if (stored < 0)        return stored;
+        if (stored < kPoolSize) return stored;
+        if (stored < 136)      return modSlot (stored - 128);
+        if (stored >= 1000 && stored < 1000 + 8 * kModParamsEach) return modParamSlot ((stored - 1000) / kModParamsEach, (stored - 1000) % kModParamsEach);
+        if (stored >= 10000 && stored < 10000 + (kMaxMacros - kPoolSize)) return kPoolSize + (stored - 10000);
+        if (stored >= 30000 && stored < 30000 + (kMaxMods - 8)) return modSlot (8 + (stored - 30000));
+        if (stored >= 50000 && stored < 50000 + (kMaxMods - 8) * kModParamsEach) { const int o = stored - 50000; return modParamSlot (8 + o / kModParamsEach, o % kModParamsEach); }
+        return -1;
+    }
 
     UltrapatcherProcessor();
     ~UltrapatcherProcessor() override;
@@ -197,6 +228,17 @@ public:
 
     // Modulators (message thread, except output).
     ModulatorProcessor* getModulator (int index) const;
+    int getNumModulators() const { return modCount.load(); }   // created so far, shown or not
+
+    // The strips at the top show the first eight macros and modulators plus any that were added with the + button.
+    std::vector<int> getShownMacros() const;       // macro slots
+    std::vector<int> getShownModulators() const;   // modulator indices
+    int addMacro();            // shows the next free macro; returns its slot, or -1
+    int addModulator();        // shows the next free modulator; returns its index, or -1
+    struct SlotUse { int mappings = 0, widgets = 0, links = 0; bool any() const { return mappings + widgets + links > 0; } };
+    SlotUse getSlotUse (int slot) const;
+    void removeMacro (int slot);          // slots from 8 up: clears everything that used it, then hides it
+    void removeModulator (int index);     // indices from 8 up
 
     // Every source mapped to one parameter, for the parameter browser's rings.
     struct ParamMapping { int slot = 0; int targetIndex = 0; float rangeMin = 0.0f, rangeMax = 1.0f; float curve = 0.0f; };
@@ -392,6 +434,8 @@ private:
         std::vector<SavedChain> chains;
         int nextChainId = 1;
         std::vector<std::pair<int, juce::MemoryBlock>> mods;   // modulator index and state
+        int modCount = kMods;                                  // modulators saved (shown or not)
+        std::vector<int> shownMacros, shownMods;               // those past the first eight that the strips show
         juce::String presetName, presetPath;
         bool modified = false;
         PanelLayout panel;
@@ -543,10 +587,15 @@ private:
     int nextChainId = 1;
     int activeChainId = 0;
 
-    std::array<PoolParameter*, kPoolSize> pool {};
+    std::array<juce::AudioParameterFloat*, kMaxMacros> pool {};            // the first kPoolSize are PoolParameters the host sees
+    std::vector<std::unique_ptr<juce::AudioParameterFloat>> extraMacros;   // the rest are owned here and stay inside the plugin
     std::array<KnobMeta, kTotalSlots> knobs;
     std::array<SlotState, kTotalSlots> slots;
-    std::array<std::unique_ptr<ModulatorProcessor>, kMods> mods;
+    std::array<std::unique_ptr<ModulatorProcessor>, kMaxMods> mods;
+    std::atomic<int> modCount { kMods };                                  // created, always contiguous from 0
+    std::array<std::atomic<bool>, kMaxMods> modShown;                     // the first kMods are always shown
+    std::array<std::atomic<bool>, kMaxMacros> macroShown;
+    PoolParameter* hostMacro (int slot) const;   // null for macros the host does not see
     juce::SpinLock mappingLock;
 
     double currentSampleRate = 44100.0;   // as last prepared, whatever the host reports

@@ -11,7 +11,7 @@ class MacroLookEditor : public juce::Component
 public:
     MacroLookEditor (UltrapatcherProcessor& p, int firstSlot, bool pickMacro) : proc (p), slot (firstSlot)
     {
-        for (int i = 0; i < UltrapatcherProcessor::kKnobs; ++i)
+        for (int i : proc.getShownMacros())
             macroBox.addItem (proc.getSourceName (i).isNotEmpty() ? "Macro " + juce::String (i + 1) + ": " + proc.getSourceName (i)
                                                                   : "Macro " + juce::String (i + 1), i + 1);
 

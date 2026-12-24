@@ -24,7 +24,12 @@ namespace
 
 juce::RangedAudioParameter* UltrapatcherProcessor::getPoolParameter (int slot) const
 {
-    return juce::isPositiveAndBelow (slot, kPoolSize) ? pool[(size_t) slot] : nullptr;
+    return isMacroSlot (slot) ? pool[(size_t) slot] : nullptr;
+}
+
+PoolParameter* UltrapatcherProcessor::hostMacro (int slot) const
+{
+    return slot >= 0 && slot < kPoolSize ? static_cast<PoolParameter*> (pool[(size_t) slot]) : nullptr;
 }
 
 juce::RangedAudioParameter* UltrapatcherProcessor::getPanelParameter (int slot) const
@@ -32,7 +37,7 @@ juce::RangedAudioParameter* UltrapatcherProcessor::getPanelParameter (int slot) 
     if (! isModParamSlot (slot))
         return getPoolParameter (slot);
 
-    const int m = (slot - kModParamBase) / kModParamsEach, p = (slot - kModParamBase) % kModParamsEach;
+    const int m = modOfParamSlot (slot), p = paramOfParamSlot (slot);
 
     if (auto* mod = getModulator (m))
         if (juce::isPositiveAndBelow (p, mod->getParameters().size()))
@@ -47,14 +52,14 @@ juce::String UltrapatcherProcessor::getPanelParameterName (int slot) const
         return getSourceName (slot);
 
     if (auto* p = getPanelParameter (slot))
-        return "Mod " + juce::String ((slot - kModParamBase) / kModParamsEach + 1) + " " + p->getName (40);
+        return "Mod " + juce::String (modOfParamSlot (slot) + 1) + " " + p->getName (40);
 
     return {};
 }
 
 ModulatorProcessor* UltrapatcherProcessor::getModulator (int index) const
 {
-    return juce::isPositiveAndBelow (index, kMods) ? mods[(size_t) index].get() : nullptr;
+    return juce::isPositiveAndBelow (index, modCount.load()) ? mods[(size_t) index].get() : nullptr;
 }
 
 std::vector<MapTarget> UltrapatcherProcessor::getSlotTargets (int slot) const
@@ -64,7 +69,7 @@ std::vector<MapTarget> UltrapatcherProcessor::getSlotTargets (int slot) const
 
 juce::String UltrapatcherProcessor::getSlotDisplayName (int slot) const
 {
-    if (! juce::isPositiveAndBelow (slot, kPoolSize))
+    if (! isMacroSlot (slot))
         return {};
 
     const auto& k = knobs[(size_t) slot];
@@ -80,15 +85,15 @@ juce::String UltrapatcherProcessor::getSlotDisplayName (int slot) const
 
 juce::String UltrapatcherProcessor::getSourceName (int slot) const
 {
-    if (slot < kPoolSize)
+    if (isMacroSlot (slot))
     {
         const auto name = getSlotDisplayName (slot);
         return name.isNotEmpty() ? name : "Macro " + juce::String (slot + 1);
     }
 
-    const int m = slot - kPoolSize;
+    const int m = modIndexOf (slot);
 
-    if (! juce::isPositiveAndBelow (m, kMods))
+    if (! isModSlot (slot) || m >= modCount.load())
         return {};
 
     if (mods[(size_t) m]->customName.isNotEmpty())
@@ -100,20 +105,22 @@ juce::String UltrapatcherProcessor::getSourceName (int slot) const
 
 void UltrapatcherProcessor::refreshSlotName (int slot)
 {
-    if (! juce::isPositiveAndBelow (slot, kPoolSize))
+    auto* host = hostMacro (slot);
+
+    if (host == nullptr)   // macros past the host's list have no name there to keep up to date
         return;
 
     const auto& k = knobs[(size_t) slot];
 
-    pool[(size_t) slot]->setMappedName (k.customName.isNotEmpty() ? k.customName
-                                        : k.targets.empty()       ? juce::String()
-                                                                  : k.targets.front().paramName);
+    host->setMappedName (k.customName.isNotEmpty() ? k.customName
+                         : k.targets.empty()       ? juce::String()
+                                                   : k.targets.front().paramName);
     updateHostDisplay (ChangeDetails().withParameterInfoChanged (true));
 }
 
 void UltrapatcherProcessor::setSlotCustomName (int slot, const juce::String& name)
 {
-    if (! juce::isPositiveAndBelow (slot, kPoolSize))
+    if (! isMacroSlot (slot))
         return;
 
     markDirty();
@@ -124,17 +131,17 @@ void UltrapatcherProcessor::setSlotCustomName (int slot, const juce::String& nam
 
 int UltrapatcherProcessor::getSlotSteps (int slot) const
 {
-    return juce::isPositiveAndBelow (slot, kPoolSize) ? knobs[(size_t) slot].steps : 0;
+    return isMacroSlot (slot) ? knobs[(size_t) slot].steps : 0;
 }
 
 juce::String UltrapatcherProcessor::getSlotStepNames (int slot) const
 {
-    return juce::isPositiveAndBelow (slot, kPoolSize) ? knobs[(size_t) slot].stepNames : juce::String();
+    return isMacroSlot (slot) ? knobs[(size_t) slot].stepNames : juce::String();
 }
 
 void UltrapatcherProcessor::setSlotSteps (int slot, int steps, const juce::String& names)
 {
-    if (! juce::isPositiveAndBelow (slot, kPoolSize))
+    if (! isMacroSlot (slot))
         return;
 
     markDirty();
@@ -153,12 +160,12 @@ void UltrapatcherProcessor::setSlotSteps (int slot, int steps, const juce::Strin
 
 IconSpec UltrapatcherProcessor::getSlotIcon (int slot) const
 {
-    return juce::isPositiveAndBelow (slot, kPoolSize) ? knobs[(size_t) slot].icon : IconSpec();
+    return isMacroSlot (slot) ? knobs[(size_t) slot].icon : IconSpec();
 }
 
 void UltrapatcherProcessor::setSlotIcon (int slot, const IconSpec& icon)
 {
-    if (! juce::isPositiveAndBelow (slot, kPoolSize))
+    if (! isMacroSlot (slot))
         return;
 
     markDirty();
@@ -168,12 +175,12 @@ void UltrapatcherProcessor::setSlotIcon (int slot, const IconSpec& icon)
 
 MacroLook UltrapatcherProcessor::getSlotLook (int slot) const
 {
-    return juce::isPositiveAndBelow (slot, kPoolSize) ? knobs[(size_t) slot].look : MacroLook();
+    return isMacroSlot (slot) ? knobs[(size_t) slot].look : MacroLook();
 }
 
 void UltrapatcherProcessor::setSlotLook (int slot, const MacroLook& look)
 {
-    if (! juce::isPositiveAndBelow (slot, kPoolSize) || knobs[(size_t) slot].look == look)
+    if (! isMacroSlot (slot) || knobs[(size_t) slot].look == look)
         return;
 
     markDirty();
@@ -200,7 +207,7 @@ void UltrapatcherProcessor::rebuildSlot (int slot)
         }
     }
 
-    const bool twoWay = slot < kPoolSize && k.targets.size() == 1 && live.size() == 1
+    const bool twoWay = isMacroSlot (slot) && k.targets.size() == 1 && live.size() == 1
                      && juce::approximatelyEqual (k.targets.front().rangeMin, 0.0f)
                      && juce::approximatelyEqual (k.targets.front().rangeMax, 1.0f);
 
@@ -235,7 +242,7 @@ bool UltrapatcherProcessor::addTarget (int slot, NodeUid uid, int paramIndex)
             return false;
 
     auto* param = params[paramIndex];
-    const bool isKnob = slot < kPoolSize;
+    const bool isKnob = isMacroSlot (slot);
     const bool first = k.targets.empty();
 
     // The first target sets a knob to the parameter's current value, so mapping
@@ -320,9 +327,9 @@ void UltrapatcherProcessor::setTargetCurve (int slot, int targetIndex, float cur
 
 juce::Colour UltrapatcherProcessor::getSourceColour (int slot) const
 {
-    const int m = slot - kPoolSize;
+    const int m = modIndexOf (slot);
 
-    if (juce::isPositiveAndBelow (m, kMods) && mods[(size_t) m]->customColour != 0)
+    if (isModSlot (slot) && m < modCount.load() && mods[(size_t) m]->customColour != 0)
         return juce::Colour (mods[(size_t) m]->customColour);
 
     return sourceColour (slot);
@@ -358,12 +365,15 @@ int UltrapatcherProcessor::duplicateModulator (int index)
 
     int to = -1;
 
-    for (int i = 0; i < kMods && to < 0; ++i)
-        if (i != index && mods[(size_t) i]->type->getIndex() == ModulatorProcessor::off
+    for (int i = 0; i < modCount.load() && to < 0; ++i)
+        if (i != index && modShown[(size_t) i] && mods[(size_t) i]->type->getIndex() == ModulatorProcessor::off
             && knobs[(size_t) modSlot (i)].targets.empty())
             to = i;
 
     if (to < 0)
+        to = addModulator();
+
+    if (to < 0 || to == index)
         return -1;
 
     markDirty();
@@ -417,12 +427,9 @@ void UltrapatcherProcessor::swapModulators (int a, int b)
         if (w.type == WidgetType::modulator)
             changed.slot = swapIndex (w.slot);
         else if (isModParamSlot (w.slot))
-        {
-            const int m = (w.slot - kModParamBase) / kModParamsEach, p = (w.slot - kModParamBase) % kModParamsEach;
-            changed.slot = modParamSlot (swapIndex (m), p);
-        }
-        else if (w.slot >= modSlot (0) && w.slot < modSlot (kMods))
-            changed.slot = modSlot (swapIndex (w.slot - kPoolSize));
+            changed.slot = modParamSlot (swapIndex (modOfParamSlot (w.slot)), paramOfParamSlot (w.slot));
+        else if (isModSlot (w.slot))
+            changed.slot = modSlot (swapIndex (modIndexOf (w.slot)));
 
         if (changed.slot != w.slot)
             updateWidget (changed);
@@ -525,14 +532,16 @@ void UltrapatcherProcessor::advanceModulators (const juce::AudioBuffer<float>& b
 {
     bool anyOn = false;
 
-    for (auto& m : mods)
-        anyOn = anyOn || m->type->getIndex() != ModulatorProcessor::off;
+    const int count = modCount.load();
+
+    for (int i = 0; i < count; ++i)
+        anyOn = anyOn || mods[(size_t) i]->type->getIndex() != ModulatorProcessor::off;
 
     if (! anyOn)
     {
         // the last modulator may just have been switched off: leave its output at zero
-        for (auto& m : mods)
-            m->output.store (0.0f);
+        for (int i = 0; i < count; ++i)
+            mods[(size_t) i]->output.store (0.0f);
 
         return;
     }
@@ -557,10 +566,12 @@ void UltrapatcherProcessor::advanceModulators (const juce::AudioBuffer<float>& b
     for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
         level = juce::jmax (level, buffer.getMagnitude (ch, 0, buffer.getNumSamples()));
 
-    for (auto& m : mods)
+    for (int i = 0; i < count; ++i)
     {
+        auto& m = mods[(size_t) i];
+
         if (m->type->getIndex() == ModulatorProcessor::follower)
-            m->followValue.store (pool[(size_t) juce::jlimit (0, kPoolSize - 1, m->follow->get() - 1)]->get());
+            m->followValue.store (pool[(size_t) juce::jlimit (0, kMaxMacros - 1, m->follow->get() - 1)]->get());
 
         m->advance (buffer.getNumSamples(), currentSampleRate, bpm, ppq, level);
     }
@@ -568,8 +579,8 @@ void UltrapatcherProcessor::advanceModulators (const juce::AudioBuffer<float>& b
 
 void UltrapatcherProcessor::resetModulators()
 {
-    for (auto& m : mods)
-        m->resetToDefaults();
+    for (int i = 0; i < modCount.load(); ++i)
+        mods[(size_t) i]->resetToDefaults();
 }
 
 void UltrapatcherProcessor::applyPoolToHosted()
@@ -586,8 +597,8 @@ void UltrapatcherProcessor::applyPoolToHosted()
         if (s.targets.empty())
             continue;
 
-        const float value = i < (size_t) kPoolSize ? pool[i]->get()
-                                                   : mods[i - (size_t) kPoolSize]->output.load();
+        const float value = i < (size_t) kMaxMacros ? pool[i]->get()
+                                                    : mods[i - (size_t) kMaxMacros]->output.load();
 
         if (std::abs (value - s.lastPoolApplied) <= kEpsilon)
             continue;
@@ -624,7 +635,7 @@ void UltrapatcherProcessor::timerCallback()
     {
         const juce::SpinLock::ScopedLockType sl (mappingLock);
 
-        for (size_t i = 0; i < (size_t) kPoolSize; ++i)
+        for (size_t i = 0; i < (size_t) kMaxMacros; ++i)
         {
             auto& s = slots[i];
 
@@ -654,4 +665,160 @@ void UltrapatcherProcessor::timerCallback()
         p->setValueNotifyingHost (u.second);
         p->endChangeGesture();
     }
+}
+
+
+//==============================================================================
+// The + and x on the macro and modulator strips.
+
+std::vector<int> UltrapatcherProcessor::getShownMacros() const
+{
+    std::vector<int> out;
+
+    for (int i = 0; i < kMaxMacros; ++i)
+        if (macroShown[(size_t) i].load())
+            out.push_back (i);
+
+    return out;
+}
+
+std::vector<int> UltrapatcherProcessor::getShownModulators() const
+{
+    std::vector<int> out;
+
+    for (int i = 0; i < modCount.load(); ++i)
+        if (modShown[(size_t) i].load())
+            out.push_back (i);
+
+    return out;
+}
+
+int UltrapatcherProcessor::addMacro()
+{
+    for (int i = kKnobs; i < kMaxMacros; ++i)
+    {
+        const auto& k = knobs[(size_t) i];
+
+        if (macroShown[(size_t) i].load() || ! k.targets.empty() || k.customName.isNotEmpty() || k.steps != 0
+            || k.icon.isSet() || panelUsesKnob (i))
+            continue;
+
+        macroShown[(size_t) i] = true;
+        markDirty();
+        sendChangeMessage();
+        return i;
+    }
+
+    setError ("All " + juce::String (kMaxMacros) + " macros are in use");
+    return -1;
+}
+
+int UltrapatcherProcessor::addModulator()
+{
+    int index = -1;
+
+    for (int i = kMods; i < modCount.load() && index < 0; ++i)
+        if (! modShown[(size_t) i].load())
+            index = i;
+
+    if (index < 0)
+    {
+        index = modCount.load();
+
+        if (index >= kMaxMods)
+        {
+            setError ("All " + juce::String (kMaxMods) + " modulators are in use");
+            return -1;
+        }
+
+        mods[(size_t) index] = std::make_unique<ModulatorProcessor>();
+        mods[(size_t) index]->addListener (paramWatcher.get());
+        modCount = index + 1;
+    }
+
+    modShown[(size_t) index] = true;
+    markDirty();
+    sendChangeMessage();
+    return index;
+}
+
+UltrapatcherProcessor::SlotUse UltrapatcherProcessor::getSlotUse (int slot) const
+{
+    SlotUse use;
+
+    if (isMacroSlot (slot) || isModSlot (slot))
+        use.mappings = (int) knobs[(size_t) slot].targets.size();
+
+    const auto usesSlot = [slot] (int bound)
+    {
+        if (bound == slot)
+            return true;
+
+        // a control bound to one of a modulator's own parameters counts as using that modulator
+        return isModSlot (slot) && isModParamSlot (bound) && modOfParamSlot (bound) == modIndexOf (slot);
+    };
+
+    for (const auto& w : panel.widgets)
+        if (usesSlot (w.slot) || usesSlot (w.slot2))
+            ++use.widgets;
+
+    for (const auto& l : panel.links)
+        if (l.property == LinkProperty::source && l.value.getIntValue() == slot)
+            ++use.links;
+
+    return use;
+}
+
+void UltrapatcherProcessor::removeMacro (int slot)
+{
+    if (slot < kKnobs || ! isMacroSlot (slot))
+        return;
+
+    for (auto& w : panel.widgets)
+    {
+        if (w.slot == slot)  w.slot = -1;
+        if (w.slot2 == slot) w.slot2 = -1;
+    }
+
+    panel.links.erase (std::remove_if (panel.links.begin(), panel.links.end(),
+                                       [slot] (const PanelLink& l) { return l.property == LinkProperty::source && l.value.getIntValue() == slot; }),
+                       panel.links.end());
+
+    auto& k = knobs[(size_t) slot];
+    k.steps = 0;
+    k.stepNames.clear();
+    k.icon = {};
+    k.look = {};
+    clearSlot (slot);   // mappings and name
+
+    static_cast<juce::RangedAudioParameter*> (pool[(size_t) slot])->setValueNotifyingHost (static_cast<juce::RangedAudioParameter*> (pool[(size_t) slot])->getDefaultValue());
+    macroShown[(size_t) slot] = false;
+    markDirty();
+    sendChangeMessage();
+}
+
+void UltrapatcherProcessor::removeModulator (int index)
+{
+    if (index < kMods || index >= modCount.load())
+        return;
+
+    const int slot = modSlot (index);
+
+    for (auto& w : panel.widgets)
+    {
+        const auto mine = [&] (int bound) { return bound == slot || (isModParamSlot (bound) && modOfParamSlot (bound) == index); };
+
+        if (mine (w.slot))  w.slot = -1;
+        if (mine (w.slot2)) w.slot2 = -1;
+    }
+
+    panel.links.erase (std::remove_if (panel.links.begin(), panel.links.end(),
+                                       [slot] (const PanelLink& l) { return l.property == LinkProperty::source && l.value.getIntValue() == slot; }),
+                       panel.links.end());
+
+    clearSlot (slot);
+    mods[(size_t) index]->resetToDefaults();
+    modShown[(size_t) index] = false;
+    markDirty();
+    sendChangeMessage();
 }

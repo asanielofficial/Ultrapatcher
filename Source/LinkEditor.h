@@ -288,8 +288,10 @@ private:
                     break;
 
                 case LinkProperty::source:
-                    for (int k = 0; k < UltrapatcherProcessor::kPoolSize; ++k)
-                        valueBox.addItem ("Macro " + juce::String (k + 1) + ": " + owner.proc.getSourceName (k), k + 1);
+                    for (int k = 0; k < UltrapatcherProcessor::kMaxMacros; ++k)
+                        if (k < UltrapatcherProcessor::kPoolSize || k == link.value.getIntValue()
+                            || owner.proc.getSlotUse (k).any() || owner.proc.getSourceName (k) != "Macro " + juce::String (k + 1))
+                            valueBox.addItem ("Macro " + juce::String (k + 1) + ": " + owner.proc.getSourceName (k), k + 1);
 
                     valueBox.setSelectedId (link.value.getIntValue() + 1, juce::dontSendNotification);
                     valueBox.onChange = [this] { setValue (juce::String (valueBox.getSelectedId() - 1)); };

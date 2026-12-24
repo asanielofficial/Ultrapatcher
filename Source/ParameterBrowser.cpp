@@ -207,12 +207,12 @@ private:
         juce::PopupMenu knobMenu, modMenu;
         const auto menuColour = getLookAndFeel().findColour (juce::PopupMenu::backgroundColourId);
 
-        for (int k = 0; k < UltrapatcherProcessor::kKnobs; ++k)
+        for (int k : proc.getShownMacros())
             knobMenu.addColouredItem (100 + k, proc.getSourceName (k), theme::readableOn (proc.getSourceColour (k), menuColour, 4.5f),
                                       true, isMappedFrom (k));
 
-        for (int m = 0; m < UltrapatcherProcessor::kMods; ++m)
-            modMenu.addColouredItem (200 + m, proc.getSourceName (UltrapatcherProcessor::modSlot (m)),
+        for (int m : proc.getShownModulators())
+            modMenu.addColouredItem (2000 + m, proc.getSourceName (UltrapatcherProcessor::modSlot (m)),
                                      theme::readableOn (proc.getSourceColour (UltrapatcherProcessor::modSlot (m)), menuColour, 4.5f), true,
                                      isMappedFrom (UltrapatcherProcessor::modSlot (m)));
 
@@ -243,7 +243,7 @@ private:
             }
             else
             {
-                const int slot = result >= 200 ? UltrapatcherProcessor::modSlot (result - 200) : result - 100;
+                const int slot = result >= 2000 ? UltrapatcherProcessor::modSlot (result - 2000) : result - 100;
 
                 // picking a source that is already mapped removes it
                 bool removed = false;
@@ -497,7 +497,7 @@ void ParameterBrowser::populateNodes()
         items.emplace_back ((int) n.uid + 10, label);
     }
 
-    for (int m = 0; m < UltrapatcherProcessor::kMods; ++m)
+    for (int m : proc.getShownModulators())
         items.emplace_back ((int) (kModUidBase + (NodeUid) m) + 10, "Modulator " + juce::String (m + 1));
 
     for (const auto& [id, label] : items)

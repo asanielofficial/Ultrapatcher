@@ -183,11 +183,17 @@ UltrapatcherProcessor::UltrapatcherProcessor()
     nodeWatcher = std::make_unique<Watcher> (*this, true);
     paramWatcher = std::make_unique<Watcher> (*this, false);
 
-    for (auto& m : mods)
+    for (int i = 0; i < kMods; ++i)
     {
-        m = std::make_unique<ModulatorProcessor>();
-        m->addListener (paramWatcher.get());
+        mods[(size_t) i] = std::make_unique<ModulatorProcessor>();
+        mods[(size_t) i]->addListener (paramWatcher.get());
     }
+
+    for (int i = 0; i < kMaxMods; ++i)
+        modShown[(size_t) i] = i < kMods;
+
+    for (int i = 0; i < kMaxMacros; ++i)
+        macroShown[(size_t) i] = i < kKnobs;
 
     // The graph needs a channel configuration before connections are legal.
     graph.setPlayConfigDetails (2, 2, 44100.0, 512);
@@ -202,6 +208,16 @@ UltrapatcherProcessor::UltrapatcherProcessor()
     {
         pool[(size_t) i] = new PoolParameter (i);
         addParameter (pool[(size_t) i]); // the AudioProcessor owns it
+    }
+
+    // Macros past the host's list: the same kind of parameter, kept inside the plugin. Panel controls bind to them
+    // like any other, and the mapping code reads them every block.
+    for (int i = kPoolSize; i < kMaxMacros; ++i)
+    {
+        extraMacros.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID ("macro" + juce::String (i + 1), 1),
+                                                                            "Macro " + juce::String (i + 1),
+                                                                            juce::NormalisableRange<float> (0.0f, 1.0f), 0.0f));
+        pool[(size_t) i] = extraMacros.back().get();
     }
 
     createDefaultCords();

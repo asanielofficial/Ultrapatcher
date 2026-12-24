@@ -16,6 +16,7 @@ public:
     ~ModulatorPanel() override;
 
     void refresh();
+    void removeRequested (int modulatorIndex);
     void paint (juce::Graphics&) override;
     void resized() override;
     void visibilityChanged() override;
@@ -25,6 +26,9 @@ public:
 
 private:
     class Cell;
+
+    std::unique_ptr<class StripHost> strip;
+    std::vector<int> shownIndices;
     void timerCallback() override;
 
     UltrapatcherProcessor& proc;

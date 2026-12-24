@@ -22,6 +22,9 @@ public:
 private:
     class KnobCell;
 
+    std::unique_ptr<class StripHost> strip;
+    std::vector<int> shownSlots;
+
     UltrapatcherProcessor& proc;
     juce::OwnedArray<KnobCell> cells;
 

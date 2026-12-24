@@ -137,8 +137,23 @@ inline bool handleModulatorMenu (UltrapatcherProcessor& proc, int index, int res
                                                         anchor.getScreenBounds(), nullptr);
             return true;
         case 3: proc.duplicateModulator (index); return true;
-        case 4: proc.swapModulators (index, index - 1); return true;
-        case 5: proc.swapModulators (index, index + 1); return true;
+        case 4:
+        case 5:
+        {
+            // the neighbour on the strip, skipping any that were removed
+            const auto shown = proc.getShownModulators();
+            const auto at = std::find (shown.begin(), shown.end(), index);
+
+            if (at == shown.end())
+                return true;
+
+            if (result - base == 4 && at != shown.begin())
+                proc.swapModulators (index, *(at - 1));
+            else if (result - base == 5 && at + 1 != shown.end())
+                proc.swapModulators (index, *(at + 1));
+
+            return true;
+        }
         default: break;
     }
 

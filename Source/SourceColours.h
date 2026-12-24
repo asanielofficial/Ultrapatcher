@@ -14,8 +14,8 @@ inline juce::Colour sourceColour (int slot)
                                            juce::Colour (0xff8ecae6), juce::Colour (0xffc77dff), juce::Colour (0xffff9f68),
                                            juce::Colour (0xff6fe3e1), juce::Colour (0xffb8c0a8) };
 
-    return slot < UltrapatcherProcessor::kPoolSize ? knobs[slot % 8]
-                                                   : mods[(slot - UltrapatcherProcessor::kPoolSize) % 8];
+    return UltrapatcherProcessor::isModSlot (slot) ? mods[UltrapatcherProcessor::modIndexOf (slot) % 8]
+                                                   : knobs[juce::jmax (0, slot) % 8];
 }
 
 // The drag description a source puts on a drag, and how to read it back.

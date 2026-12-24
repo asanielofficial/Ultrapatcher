@@ -731,7 +731,7 @@ public:
     }
 
 private:
-    float value (int slot) const { return slot >= 0 && slot < UltrapatcherProcessor::kPoolSize ? proc.getSourceValue (slot) : 0.5f; }
+    float value (int slot) const { return UltrapatcherProcessor::isMacroSlot (slot) ? proc.getSourceValue (slot) : 0.5f; }
 
     // The handle is about 8% of the pad, whatever size the pad is.
     float thumbSize() const { return juce::jlimit (5.0f, 40.0f, (float) juce::jmin (getWidth(), getHeight()) * 0.04f); }
@@ -984,11 +984,11 @@ public:
             return juce::Colour (widget.colour);
 
         if (widget.type == WidgetType::modulator)
-            return widget.slot >= 0 ? proc.getSourceColour (UltrapatcherProcessor::modSlot (widget.slot % UltrapatcherProcessor::kMods)) : theme::pal().wave;
+            return widget.slot >= 0 ? proc.getSourceColour (UltrapatcherProcessor::modSlot (juce::jlimit (0, UltrapatcherProcessor::kMaxMods - 1, widget.slot))) : theme::pal().wave;
 
         return widget.slot >= 0 && ! UltrapatcherProcessor::isModParamSlot (widget.slot) ? proc.getSourceColour (widget.slot)
              : UltrapatcherProcessor::isModParamSlot (widget.slot)
-                 ? proc.getSourceColour (UltrapatcherProcessor::modSlot (((widget.slot - UltrapatcherProcessor::kModParamBase) / UltrapatcherProcessor::kModParamsEach) % UltrapatcherProcessor::kMods))
+                 ? proc.getSourceColour (UltrapatcherProcessor::modSlot (juce::jlimit (0, UltrapatcherProcessor::kMaxMods - 1, UltrapatcherProcessor::modOfParamSlot (widget.slot))))
                  : theme::pal().wave;
     }
 
@@ -3559,6 +3559,10 @@ public:
         const bool single = mode == Mode::single, panelMode = mode == Mode::panel;
         const auto type = current.type;
 
+        const auto shownMacros = proc.getShownMacros(), shownMods = proc.getShownModulators();
+        const auto isShownMacro = [&] (int slot) { return std::find (shownMacros.begin(), shownMacros.end(), slot) != shownMacros.end(); };
+        const auto isShownMod = [&] (int index) { return std::find (shownMods.begin(), shownMods.end(), index) != shownMods.end(); };
+
         // sources: knobs by name, and modulators for a control that only watches
         source.clear (juce::dontSendNotification);
         source2.clear (juce::dontSendNotification);
@@ -3570,26 +3574,34 @@ public:
             source.clear (juce::dontSendNotification);
             source.addItem ("(none)", 1);
 
-            for (int m = 0; m < UltrapatcherProcessor::kMods; ++m)
-                source.addItem ("Modulator " + juce::String (m + 1) + ": " + proc.getSourceName (UltrapatcherProcessor::modSlot (m)), 2 + m);
+            for (int m = 0; m < proc.getNumModulators(); ++m)
+                if (m < UltrapatcherProcessor::kMods || m == current.slot || isShownMod (m))
+                    source.addItem ("Modulator " + juce::String (m + 1) + ": " + proc.getSourceName (UltrapatcherProcessor::modSlot (m)), 2 + m);
         }
         else
         {
-            for (int i = 0; i < UltrapatcherProcessor::kPoolSize; ++i)
+            for (int i = 0; i < UltrapatcherProcessor::kMaxMacros; ++i)
             {
+                if (i >= UltrapatcherProcessor::kPoolSize && ! isShownMacro (i) && i != current.slot && i != current.slot2)
+                    continue;
+
                 const auto name = "Macro " + juce::String (i + 1) + ": " + proc.getSourceName (i);
                 source.addItem (name, 2 + i);
                 source2.addItem (name, 2 + i);
             }
 
             if (single && widgetOnlyWatches (type))
-                for (int m = 0; m < UltrapatcherProcessor::kMods; ++m)
-                    source.addItem (proc.getSourceName (UltrapatcherProcessor::modSlot (m)), 2 + UltrapatcherProcessor::modSlot (m));
+                for (int m = 0; m < proc.getNumModulators(); ++m)
+                    if (m < UltrapatcherProcessor::kMods || isShownMod (m) || UltrapatcherProcessor::modSlot (m) == current.slot)
+                        source.addItem (proc.getSourceName (UltrapatcherProcessor::modSlot (m)), 2 + UltrapatcherProcessor::modSlot (m));
 
             // an interactive control may instead be bound to one setting of a modulator: rate, shape, division ...
             if (single && widgetIsInteractive (type) && type != WidgetType::xy)
-                for (int m = 0; m < UltrapatcherProcessor::kMods; ++m)
+                for (int m = 0; m < proc.getNumModulators(); ++m)
                 {
+                    if (m >= UltrapatcherProcessor::kMods && ! isShownMod (m) && UltrapatcherProcessor::modOfParamSlot (current.slot) != m)
+                        continue;
+
                     juce::PopupMenu sub;
 
                     if (auto* mod = proc.getModulator (m))
@@ -3927,7 +3939,7 @@ private:
             apply (w);
 
             // an interactive control can only be bound to a knob, never a modulator
-            if (widgetIsInteractive (w.type) && w.slot >= UltrapatcherProcessor::kPoolSize && ! UltrapatcherProcessor::isModParamSlot (w.slot))
+            if (widgetIsInteractive (w.type) && w.slot >= UltrapatcherProcessor::kMaxMacros && ! UltrapatcherProcessor::isModParamSlot (w.slot))
                 w.slot = -1;
 
             if (w != original)

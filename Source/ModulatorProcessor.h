@@ -52,7 +52,7 @@ public:
             juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return juce::String (v, 0) + " ms"; })));
         addParameter (invert = new juce::AudioParameterBool ({ "invert", 1 }, "Invert", false));
         addParameter (retrigger = new juce::AudioParameterBool ({ "retrigger", 1 }, "Retrigger", false));
-        addParameter (follow = new juce::AudioParameterInt ({ "follow", 1 }, "Follow macro", 1, 128, 1));
+        addParameter (follow = new juce::AudioParameterInt ({ "follow", 1 }, "Follow macro", 1, 1024, 1));
         addParameter (steps = new juce::AudioParameterInt ({ "steps", 1 }, "Steps", 2, 16, 4));
         addParameter (width = new juce::AudioParameterFloat ({ "width", 1 }, "Pulse width", juce::NormalisableRange<float> (0.05f, 0.95f), 0.5f));
 

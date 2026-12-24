@@ -1,6 +1,7 @@
 #include "ModulatorPanel.h"
 #include "MappingEditor.h"
 #include "ModulatorCurve.h"
+#include "StripHost.h"
 
 //==============================================================================
 class ModulatorPanel::Cell : public juce::Component
@@ -31,6 +32,14 @@ public:
                 c->setMouseCursor (juce::MouseCursor::NormalCursor);
 
         menuButton.onClick = [this] { showMenu(); };
+
+        if (modIndex >= UltrapatcherProcessor::kMods)
+        {
+            removeButton.setButtonText ("x");
+            removeButton.setTooltip ("Remove this modulator");
+            removeButton.onClick = [this] { owner.removeRequested (modIndex); };
+            addAndMakeVisible (removeButton);
+        }
 
         typeBox.addItemList (mod.type->choices, 1);
         shapeBox.addItemList (mod.shape->choices, 1);
@@ -205,6 +214,10 @@ private:
 
         auto head1 = area.removeFromTop (20);
         menuButton.setBounds (head1.removeFromRight (24));
+
+        if (removeButton.getParentComponent() != nullptr)
+            removeButton.setBounds (head1.removeFromRight (20).reduced (1));
+
         title.setBounds (head1);
         area.removeFromTop (2);
 
@@ -281,6 +294,7 @@ private:
 
     juce::Label title;
     juce::TextButton menuButton { "..." };
+    juce::TextButton removeButton;
     juce::ComboBox typeBox, shapeBox, divisionBox;
     juce::Slider rateSlider, attackSlider, releaseSlider, depthSlider, offsetSlider, smoothSlider, followSlider, stepsSlider, widthSlider;
     juce::TextButton syncButton { "Sync" }, invertButton { "Inv" }, retriggerButton { "Retrig" };
@@ -297,10 +311,19 @@ private:
 };
 
 //==============================================================================
-ModulatorPanel::ModulatorPanel (UltrapatcherProcessor& p) : proc (p)
+ModulatorPanel::ModulatorPanel (UltrapatcherProcessor& p) : strip (std::make_unique<StripHost> (112)), proc (p)
 {
-    for (int i = 0; i < UltrapatcherProcessor::kMods; ++i)
-        addAndMakeVisible (cells.add (new Cell (*this, proc, i)));
+    addAndMakeVisible (*strip);
+    strip->onAdd = [this]
+    {
+        if (proc.addModulator() >= 0)
+        {
+            refresh();
+            strip->scrollToEnd();
+        }
+    };
+
+    refresh();
 }
 
 ModulatorPanel::~ModulatorPanel()
@@ -308,8 +331,27 @@ ModulatorPanel::~ModulatorPanel()
     stopTimer();
 }
 
+void ModulatorPanel::removeRequested (int index)
+{
+    confirmRemoveSource (proc, UltrapatcherProcessor::modSlot (index), "this modulator",
+                         [this, index] { proc.removeModulator (index); refresh(); });
+}
+
 void ModulatorPanel::refresh()
 {
+    const auto shown = proc.getShownModulators();
+
+    if (shown != shownIndices)
+    {
+        shownIndices = shown;
+        cells.clear();
+
+        for (int index : shownIndices)
+            strip->content.addAndMakeVisible (cells.add (new Cell (*this, proc, index)));
+
+        resized();
+    }
+
     for (auto* c : cells)
         c->refresh();
 }
@@ -321,11 +363,14 @@ void ModulatorPanel::paint (juce::Graphics& g)
 
 void ModulatorPanel::resized()
 {
-    auto area = getLocalBounds().reduced (4);
-    const int w = area.getWidth() / juce::jmax (1, cells.size());
+    strip->setBounds (getLocalBounds());
+
+    std::vector<juce::Component*> list;
 
     for (auto* c : cells)
-        c->setBounds (area.removeFromLeft (w));
+        list.push_back (c);
+
+    strip->layoutCells (list);
 }
 
 // The scopes only need to run while the panel is on screen.

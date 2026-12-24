@@ -3,6 +3,7 @@
 #include "Dialogs.h"
 #include "PanelView.h"
 #include "MacroLookEditor.h"
+#include "StripHost.h"
 
 //==============================================================================
 class SurfacePanel::KnobCell : public juce::Component
@@ -13,6 +14,14 @@ public:
     {
         addAndMakeVisible (nameLabel);
         addAndMakeVisible (mappingsButton);
+
+        if (slot >= UltrapatcherProcessor::kKnobs)
+        {
+            removeButton.setButtonText ("x");
+            removeButton.setTooltip ("Remove this macro");
+            removeButton.onClick = [this] { if (onRemove) onRemove (slot); };
+            addAndMakeVisible (removeButton);
+        }
 
         setMouseCursor (juce::MouseCursor::DraggingHandCursor);
         nameLabel.setMouseCursor (juce::MouseCursor::DraggingHandCursor);
@@ -84,6 +93,7 @@ public:
     {
         auto area = getLocalBounds().reduced (6, 6);
         area.removeFromTop (4);
+        removeButton.setBounds (getLocalBounds().reduced (6).removeFromTop (16).removeFromRight (16));
         mappingsButton.setBounds (area.removeFromBottom (22));
         area.removeFromBottom (4);
         auto nameRow = area.removeFromBottom (20);
@@ -167,7 +177,7 @@ private:
     // Copies this macro's name, targets and ranges, steps, icon and look into the first macro with nothing mapped.
     void duplicateToEmpty()
     {
-        for (int other = 0; other < UltrapatcherProcessor::kKnobs; ++other)
+        for (int other : proc.getShownMacros())
         {
             if (other == slot || ! proc.getSlotTargets (other).empty() || proc.getSlotDisplayName (other).isNotEmpty()
                 || ! (proc.getSlotLook (other) == MacroLook()))
@@ -186,7 +196,7 @@ private:
             return;
         }
 
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "No empty macro", "All eight macros are in use.");
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "No empty macro", "Every macro on the strip is in use. Add another with the + button.");
     }
 
     void editSteps()
@@ -269,19 +279,52 @@ private:
     std::unique_ptr<juce::Component> control;
     juce::Label nameLabel;
     juce::TextButton mappingsButton { "Not mapped" };
+    juce::TextButton removeButton;
+
+public:
+    std::function<void (int)> onRemove;
 };
 
 //==============================================================================
-SurfacePanel::SurfacePanel (UltrapatcherProcessor& p) : proc (p)
+SurfacePanel::SurfacePanel (UltrapatcherProcessor& p) : strip (std::make_unique<StripHost> (120)), proc (p)
 {
-    for (int i = 0; i < UltrapatcherProcessor::kKnobs; ++i)
-        addAndMakeVisible (cells.add (new KnobCell (proc, i)));
+    addAndMakeVisible (*strip);
+    strip->onAdd = [this]
+    {
+        if (proc.addMacro() >= 0)
+        {
+            refresh();
+            strip->scrollToEnd();
+        }
+    };
+
+    refresh();
 }
 
 SurfacePanel::~SurfacePanel() = default;
 
 void SurfacePanel::refresh()
 {
+    const auto shown = proc.getShownMacros();
+
+    if (shown != shownSlots)
+    {
+        shownSlots = shown;
+        cells.clear();
+
+        for (int slot : shownSlots)
+        {
+            auto* c = cells.add (new KnobCell (proc, slot));
+            strip->content.addAndMakeVisible (c);
+            c->onRemove = [this] (int s)
+            {
+                confirmRemoveSource (proc, s, "this macro", [this, s] { proc.removeMacro (s); refresh(); });
+            };
+        }
+
+        resized();
+    }
+
     for (auto* c : cells)
         c->refresh();
 }
@@ -293,9 +336,12 @@ void SurfacePanel::paint (juce::Graphics& g)
 
 void SurfacePanel::resized()
 {
-    auto area = getLocalBounds().reduced (4);
-    const int w = area.getWidth() / juce::jmax (1, cells.size());
+    strip->setBounds (getLocalBounds());
+
+    std::vector<juce::Component*> list;
 
     for (auto* c : cells)
-        c->setBounds (area.removeFromLeft (w));
+        list.push_back (c);
+
+    strip->layoutCells (list);
 }

@@ -66,7 +66,7 @@ bool UltrapatcherProcessor::midiOutOf (NodeUid uid) const
 
 juce::AudioProcessor* UltrapatcherProcessor::getNodeProcessor (NodeUid uid) const
 {
-    if (uid >= kModUidBase && uid < kModUidBase + (NodeUid) kMods)
+    if (uid >= kModUidBase && uid < kModUidBase + (NodeUid) modCount.load())
         return mods[(size_t) (uid - kModUidBase)].get();
 
     auto* n = findNode (uid);
@@ -78,7 +78,7 @@ juce::String UltrapatcherProcessor::getNodeName (NodeUid uid) const
     if (uid == kInputUid)  return "Input";
     if (uid == kOutputUid) return "Output";
 
-    if (uid >= kModUidBase && uid < kModUidBase + (NodeUid) kMods)
+    if (uid >= kModUidBase && uid < kModUidBase + (NodeUid) modCount.load())
         return "Modulator " + juce::String ((int) (uid - kModUidBase) + 1);
 
     auto* n = findNode (uid);
@@ -960,7 +960,44 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
     if (presetTheme != nullptr)
         xml.addChildElement (new juce::XmlElement (*presetTheme));
 
-    panelToXml (panel, xml);
+    {
+        // saved files keep the numbering of the first versions for slots (see slotToStored)
+        auto stored = panel;
+
+        for (auto& w : stored.widgets)
+        {
+            w.slot = slotToStored (w.slot);
+            w.slot2 = slotToStored (w.slot2);
+        }
+
+        for (auto& l : stored.links)
+            if (l.property == LinkProperty::source)
+                l.value = juce::String (slotToStored (l.value.getIntValue()));
+
+        panelToXml (stored, xml);
+    }
+
+    {
+        juce::StringArray macrosShown, modsShown;
+
+        for (int slot : getShownMacros())
+            if (slot >= kKnobs)
+                macrosShown.add (juce::String (slot));
+
+        for (int index : getShownModulators())
+            if (index >= kMods)
+                modsShown.add (juce::String (index));
+
+        if (macrosShown.size() > 0)
+            xml.setAttribute ("shownMacros", macrosShown.joinIntoString (","));
+
+        if (modCount.load() > kMods)
+            xml.setAttribute ("modCount", modCount.load());
+
+        if (modsShown.size() > 0)
+            xml.setAttribute ("shownMods", modsShown.joinIntoString (","));
+    }
+
     xml.setAttribute ("mode", mode == RackMode::rack ? "rack" : "patcher");
     xml.setAttribute ("nextUid", (int) nextUid);
 
@@ -1047,11 +1084,11 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
 
         // a knob the panel uses keeps its value too, even with nothing mapped
         if (k.targets.empty() && k.orphans.empty() && k.customName.isEmpty() && k.steps == 0 && ! k.icon.isSet() && k.look.isDefault()
-            && ! (slot < kPoolSize && panelUsesKnob (slot)))
+            && ! (isMacroSlot (slot) && panelUsesKnob (slot)))
             continue;
 
         auto* e = surface->createNewChildElement ("KNOB");
-        e->setAttribute ("slot", slot);
+        e->setAttribute ("slot", slotToStored (slot));
         e->setAttribute ("name", k.customName);
 
         if (k.steps > 0)
@@ -1063,7 +1100,7 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
         k.icon.toXml (*e);
         k.look.toXml (*e);
 
-        if (slot < kPoolSize)
+        if (isMacroSlot (slot))
             e->setAttribute ("value", (double) pool[(size_t) slot]->get());
 
         auto allTargets = k.targets;
@@ -1085,7 +1122,7 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
 
     auto* modsXml = xml.createNewChildElement ("MODULATORS");
 
-    for (int i = 0; i < kMods; ++i)
+    for (int i = 0; i < modCount.load(); ++i)
     {
         juce::MemoryBlock state;
         mods[(size_t) i]->getStateInformation (state);
@@ -1105,6 +1142,26 @@ UltrapatcherProcessor::SavedPatch UltrapatcherProcessor::parsePatch (const juce:
     p.presetPath = xml.getStringAttribute ("presetPath");
     p.modified = xml.getBoolAttribute ("modified", false);
     p.panel = panelFromXml (xml.getChildByName ("PANEL"));
+
+    for (auto& w : p.panel.widgets)
+    {
+        w.slot = slotFromStored (w.slot);
+        w.slot2 = slotFromStored (w.slot2);
+    }
+
+    for (auto& l : p.panel.links)
+        if (l.property == LinkProperty::source)
+            l.value = juce::String (slotFromStored (l.value.getIntValue()));
+
+    p.modCount = juce::jlimit (kMods, kMaxMods, xml.getIntAttribute ("modCount", kMods));
+
+    for (const auto& t : juce::StringArray::fromTokens (xml.getStringAttribute ("shownMacros"), ",", {}))
+        if (t.isNotEmpty() && juce::isPositiveAndBelow (t.getIntValue(), kMaxMacros))
+            p.shownMacros.push_back (t.getIntValue());
+
+    for (const auto& t : juce::StringArray::fromTokens (xml.getStringAttribute ("shownMods"), ",", {}))
+        if (t.isNotEmpty() && juce::isPositiveAndBelow (t.getIntValue(), kMaxMods))
+            p.shownMods.push_back (t.getIntValue());
     p.panelView = xml.getStringAttribute ("view") == "panel";
     p.scroll = { xml.getIntAttribute ("scrollX", 0), xml.getIntAttribute ("scrollY", 0) };
 
@@ -1192,7 +1249,7 @@ UltrapatcherProcessor::SavedPatch UltrapatcherProcessor::parsePatch (const juce:
             for (auto* e : surface->getChildWithTagNameIterator ("KNOB"))
             {
                 SavedKnob k;
-                k.slot = e->getIntAttribute ("slot", -1);
+                k.slot = slotFromStored (e->getIntAttribute ("slot", -1));
                 k.name = e->getStringAttribute ("name");
                 k.value = (float) e->getDoubleAttribute ("value", -1.0);
                 k.steps = juce::jlimit (0, 128, e->getIntAttribute ("steps", 0));
@@ -1300,7 +1357,13 @@ void UltrapatcherProcessor::clearMappings()
         knobs[(size_t) i] = {};
 
     for (int i = 0; i < kPoolSize; ++i)
-        pool[(size_t) i]->setMappedName ({});
+        hostMacro (i)->setMappedName ({});
+
+    for (int i = 0; i < kMaxMacros; ++i)
+        macroShown[(size_t) i] = i < kKnobs;
+
+    for (int i = 0; i < kMaxMods; ++i)
+        modShown[(size_t) i] = i < kMods;
 
     resetModulators();
 
@@ -1451,8 +1514,23 @@ void UltrapatcherProcessor::applyWiring (SavedPatch& patch)
             addCordInternal (c);
     }
 
+    while (modCount.load() < patch.modCount)
+    {
+        const int n = modCount.load();
+        mods[(size_t) n] = std::make_unique<ModulatorProcessor>();
+        mods[(size_t) n]->addListener (paramWatcher.get());
+        modCount = n + 1;
+    }
+
+    for (int slot : patch.shownMacros)
+        macroShown[(size_t) slot] = true;
+
+    for (int index : patch.shownMods)
+        if (index < modCount.load())
+            modShown[(size_t) index] = true;
+
     for (const auto& [index, state] : patch.mods)
-        if (juce::isPositiveAndBelow (index, kMods) && state.getSize() > 0)
+        if (juce::isPositiveAndBelow (index, modCount.load()) && state.getSize() > 0)
             mods[(size_t) index]->setStateInformation (state.getData(), (int) state.getSize());
 
     // Mappings: match by uid, then by parameter name, then by index.
@@ -1503,7 +1581,7 @@ void UltrapatcherProcessor::applyWiring (SavedPatch& patch)
 
         // Put macro-style knobs back where they were. A lone identity mapping is two-way,
         // so its knob already follows the plugin's restored value.
-        if (k.slot < kPoolSize && k.value >= 0.0f)
+        if (isMacroSlot (k.slot) && k.value >= 0.0f)
         {
             bool twoWay = false;
 

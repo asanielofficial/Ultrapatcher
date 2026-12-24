@@ -136,8 +136,8 @@ void UltrapatcherProcessor::pollModulators()
 {
     std::vector<float> values;
 
-    for (auto& m : mods)
-        for (auto* p : m->getParameters())
+    for (int i = 0; i < modCount.load(); ++i)
+        for (auto* p : mods[(size_t) i]->getParameters())
             values.push_back (p->getValue());
 
     if (values == lastModValues)
