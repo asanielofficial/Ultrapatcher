@@ -291,6 +291,8 @@ public:
     bool panelUsesKnob (int slot) const;
     void setPanelSize (int width, int height);
     void setPanelBackground (juce::uint32 colour, const juce::String& image, int fit);
+    void setPanelGradient (juce::uint32 colour2, int direction);
+    void setGroupName (int group, const juce::String& name);
 
     // Undo and redo: one history for the whole preset (patch, rack, mappings,
     // modulators and the panel). Edits are noticed through markDirty and settle into

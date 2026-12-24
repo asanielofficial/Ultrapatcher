@@ -67,6 +67,12 @@ struct PanelWidget
     bool locked = false;               // can't be moved, resized or deleted by accident
     bool hidden = false;               // not shown (still listed under layers)
     int group = 0;                     // controls with the same non-zero group are picked and moved together
+    juce::uint32 layerColour = 0;      // a colour tag in the layers list
+
+    // Conditional visibility: show or hide this control depending on a macro or modulator.
+    int condMode = 0;                  // 0 always shown, 1 only while the source is above the level, 2 only while below, 3 while on (above 50%), 4 while off
+    int condSlot = -1;                 // the source
+    int condLevel = 50;                // percent, for modes 1 and 2
 
     // visualizer (its kind is the style)
     bool vizInput = false;   // watch the dry input rather than the output
@@ -105,7 +111,8 @@ struct PanelWidget
             && bgColour == o.bgColour && borderColour == o.borderColour && borderWidth == o.borderWidth && shadow == o.shadow
             && opacity == o.opacity && trackColour == o.trackColour && thumbColour == o.thumbColour
             && valueFormat == o.valueFormat && unit == o.unit && rangeLow == o.rangeLow && rangeHigh == o.rangeHigh && valueCurve == o.valueCurve
-            && name == o.name && locked == o.locked && hidden == o.hidden && group == o.group;
+            && name == o.name && locked == o.locked && hidden == o.hidden && group == o.group
+            && layerColour == o.layerColour && condMode == o.condMode && condSlot == o.condSlot && condLevel == o.condLevel;
     }
 
     // The fields that make up a control's look, for copying a style from one control to another and for style presets.
@@ -207,6 +214,9 @@ struct PanelLayout
     std::vector<PanelWidget> widgets;   // back to front
 
     juce::uint32 background = 0;        // ARGB; 0 follows the theme
+    juce::uint32 background2 = 0;       // the other end of a gradient; 0 for a plain fill
+    int gradientDirection = 0;          // 0 top to bottom, 1 left to right, 2 diagonal, 3 radial
+    std::vector<std::pair<int, juce::String>> groupNames;   // what the layers list calls each group
     juce::String backgroundImage;       // a PNG as base64
     int backgroundFit = 0;              // see pictureFitNames
     bool hideLabels = false;            // every control's caption at once
@@ -568,6 +578,20 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
     e->setAttribute ("background", juce::String ((juce::int64) panel.background));
     e->setAttribute ("backgroundFit", panel.backgroundFit);
 
+    if (panel.background2 != 0)
+    {
+        e->setAttribute ("background2", juce::String ((juce::int64) panel.background2));
+        e->setAttribute ("gradientDirection", panel.gradientDirection);
+    }
+
+    for (const auto& [id, name] : panel.groupNames)
+        if (name.isNotEmpty())
+        {
+            auto* g = e->createNewChildElement ("GROUP");
+            g->setAttribute ("id", id);
+            g->setAttribute ("name", name);
+        }
+
     if (panel.backgroundImage.isNotEmpty())
         e->setAttribute ("backgroundImage", panel.backgroundImage);
 
@@ -614,6 +638,13 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         if (w.locked)                  we->setAttribute ("locked", true);
         if (w.hidden)                  we->setAttribute ("hidden", true);
         if (w.group)                   we->setAttribute ("group", w.group);
+        if (w.layerColour)             we->setAttribute ("layerColour", juce::String ((juce::int64) w.layerColour));
+        if (w.condMode)
+        {
+            we->setAttribute ("condMode", w.condMode);
+            we->setAttribute ("condSlot", w.condSlot);
+            we->setAttribute ("condLevel", w.condLevel);
+        }
 
         we->setAttribute ("sv", kStyleVersion);
         if (w.type == WidgetType::button) { we->setAttribute ("btn", 2); if (w.momentary) we->setAttribute ("momentary", true); }
@@ -692,6 +723,11 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
     panel.background = (juce::uint32) e->getStringAttribute ("background", "0").getLargeIntValue();
     panel.backgroundFit = juce::jlimit (0, 3, e->getIntAttribute ("backgroundFit", 0));
     panel.backgroundImage = e->getStringAttribute ("backgroundImage");
+    panel.background2 = (juce::uint32) e->getStringAttribute ("background2", "0").getLargeIntValue();
+    panel.gradientDirection = juce::jlimit (0, 3, e->getIntAttribute ("gradientDirection", 0));
+
+    for (auto* g : e->getChildWithTagNameIterator ("GROUP"))
+        panel.groupNames.emplace_back (g->getIntAttribute ("id"), g->getStringAttribute ("name"));
 
     for (auto* we : e->getChildWithTagNameIterator ("WIDGET"))
     {
@@ -752,6 +788,10 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.locked = we->getBoolAttribute ("locked", false);
         w.hidden = we->getBoolAttribute ("hidden", false);
         w.group = we->getIntAttribute ("group", 0);
+        w.layerColour = (juce::uint32) we->getStringAttribute ("layerColour", "0").getLargeIntValue();
+        w.condMode = juce::jlimit (0, 4, we->getIntAttribute ("condMode", 0));
+        w.condSlot = we->getIntAttribute ("condSlot", -1);
+        w.condLevel = juce::jlimit (0, 100, we->getIntAttribute ("condLevel", 50));
         w.guiAspect = (float) we->getDoubleAttribute ("guiAspect", 0.0);
         w.icon = IconSpec::fromXml (*we);
 

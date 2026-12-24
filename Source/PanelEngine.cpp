@@ -162,6 +162,26 @@ void UltrapatcherProcessor::setPanelBackground (juce::uint32 colour, const juce:
     sendChangeMessage();
 }
 
+void UltrapatcherProcessor::setPanelGradient (juce::uint32 colour2, int direction)
+{
+    panel.background2 = colour2;
+    panel.gradientDirection = juce::jlimit (0, 3, direction);
+    markDirty();
+    sendChangeMessage();
+}
+
+void UltrapatcherProcessor::setGroupName (int group, const juce::String& name)
+{
+    auto& names = panel.groupNames;
+    names.erase (std::remove_if (names.begin(), names.end(), [group] (const auto& n) { return n.first == group; }), names.end());
+
+    if (name.isNotEmpty())
+        names.emplace_back (group, name);
+
+    markDirty();
+    sendChangeMessage();
+}
+
 void UltrapatcherProcessor::setPanelHideLabels (bool shouldHide)
 {
     panel.hideLabels = shouldHide;

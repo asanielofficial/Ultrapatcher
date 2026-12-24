@@ -41,13 +41,21 @@ private:
     void layoutInspector();
     void showGridMenu();
     void updateUndoButtons();
+    void zoomBy (float factor, juce::Point<float> screenAnchor);
+    void zoomTo (float newZoom);
+    void clampPan();
+
+    float zoom = 1.0f;                 // 1 fits the whole panel in the window
+    juce::Point<float> pan;            // in panel-window pixels
+    juce::Component stage;             // clips the zoomed panel to its own area
 
     UltrapatcherProcessor& proc;
     bool editing = false;
     juce::Rectangle<int> contentArea;
 
     juce::TextButton editButton { "Edit" }, addButton { "Add control" }, undoButton { "Undo" }, redoButton { "Redo" },
-                     arrangeButton { "Arrange" }, snapButton { "Snap" }, gridButton { "Grid" };
+                     arrangeButton { "Arrange" }, snapButton { "Snap" }, gridButton { "Grid" },
+                     zoomButton { "Fit" };
     juce::Label hint;
     std::unique_ptr<PanelContent> content;
     std::unique_ptr<PanelInspector> inspector;

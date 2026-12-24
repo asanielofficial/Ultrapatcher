@@ -904,8 +904,8 @@ public:
     // Opacity, and what a hidden control does: gone in the finished panel, faint while designing.
     void applyFade()
     {
-        setAlpha ((float) widget.opacity / 100.0f * (widget.hidden && editing ? 0.35f : 1.0f));
-        const bool show = ! widget.hidden || editing;
+        setAlpha ((float) widget.opacity / 100.0f * ((widget.hidden || condHidden) && editing ? 0.35f : 1.0f));
+        const bool show = (! widget.hidden && ! condHidden) || editing;
 
         if (show != wasShown)
         {
@@ -914,10 +914,39 @@ public:
         }
     }
 
-    bool shouldShow() const { return ! widget.hidden || editing; }
+    bool shouldShow() const { return (! widget.hidden && ! condHidden) || editing; }
+
+    // Conditional visibility follows a macro or modulator while the panel is in use.
+    void updateCondition()
+    {
+        bool hide = false;
+
+        if (widget.condMode != 0 && widget.condSlot >= 0)
+        {
+            const float v = proc.getSourceValue (widget.condSlot);
+            const float level = (float) widget.condLevel / 100.0f;
+
+            switch (widget.condMode)
+            {
+                case 1: hide = ! (v > level); break;
+                case 2: hide = ! (v < level); break;
+                case 3: hide = ! (v > 0.5f); break;
+                case 4: hide = ! (v <= 0.5f); break;
+                default: break;
+            }
+        }
+
+        if (hide != condHidden)
+        {
+            condHidden = hide;
+            applyFade();
+        }
+    }
 
     void tick()
     {
+        updateCondition();
+
         if (widgetOnlyWatches (widget.type))
             repaint();
 
@@ -2084,7 +2113,7 @@ private:
     UltrapatcherProcessor& proc;
     theme::ControlTheme* ownTheme = nullptr;
     juce::LookAndFeel* lookAndFeelInUse = nullptr;
-    bool paletteSwapped = false, wasShown = true;
+    bool paletteSwapped = false, wasShown = true, condHidden = false;
     PanelWidget widget;
     bool editing = false, held = false;
 
@@ -2130,6 +2159,10 @@ public:
     }
 
     std::function<void()> onSelectionChanged;
+    std::function<void (juce::Point<float> screenDelta)> onPan;                  // middle-button drag
+    std::function<void (float factor, juce::Point<float> screenPos)> onZoom;     // Ctrl/Cmd + wheel
+    std::function<void (juce::Point<float> screenDelta)> onScroll;               // plain wheel
+    std::function<void (int)> onZoomKey;                                          // -1 out, 0 fit, 1 in
     bool snap = true, showGrid = true;
     int grid = 8;
 
@@ -2225,6 +2258,8 @@ public:
         views = std::move (ordered);   // anything left in the old list is destroyed here
 
         background = layout.background;
+        background2 = layout.background2;
+        gradientDirection = layout.gradientDirection;
         backgroundFit = layout.backgroundFit;
 
         if (layout.backgroundImage != backgroundData)
@@ -2305,6 +2340,17 @@ public:
 
         if (id != 0)
             selection.insert (id);
+
+        changed();
+    }
+
+    void selectIds (const std::vector<int>& ids)
+    {
+        selection.clear();
+
+        for (int id : ids)
+            if (findView (id) != nullptr)
+                selection.insert (id);
 
         changed();
     }
@@ -2406,9 +2452,12 @@ public:
         deleteSelection();
     }
 
-    void paste()
+    void paste() { pasteXml (juce::SystemClipboard::getTextFromClipboard(), std::nullopt); }
+
+    // Pastes panel XML; with a position the group lands with its top left there.
+    void pasteXml (const juce::String& text, std::optional<juce::Point<int>> at)
     {
-        const auto xml = juce::parseXML (juce::SystemClipboard::getTextFromClipboard());
+        const auto xml = juce::parseXML (text);
 
         if (xml == nullptr || ! xml->hasTagName ("UltrapatcherPanel"))
             return;
@@ -2426,9 +2475,24 @@ public:
         };
 
         int offset = 0;
+        juce::Point<int> shift;
 
-        while (offset < 160 && taken (pasted.widgets.front().bounds.getPosition().translated (offset, offset)))
-            offset += 16;
+        if (at.has_value())
+        {
+            auto topLeft = pasted.widgets.front().bounds.getPosition();
+
+            for (const auto& w : pasted.widgets)
+                topLeft = { juce::jmin (topLeft.x, w.bounds.getX()), juce::jmin (topLeft.y, w.bounds.getY()) };
+
+            shift = *at - topLeft;
+        }
+        else
+        {
+            while (offset < 160 && taken (pasted.widgets.front().bounds.getPosition().translated (offset, offset)))
+                offset += 16;
+
+            shift = { offset, offset };
+        }
 
         selection.clear();
         proc.rememberPanel();
@@ -2438,7 +2502,7 @@ public:
         for (auto w : pasted.widgets)
         {
             const int old = w.id;
-            w.bounds = w.bounds.translated (offset, offset);
+            w.bounds = w.bounds.translated (shift.x, shift.y);
             copies[old] = proc.addWidget (w);
             selection.insert (copies[old]);
         }
@@ -2644,6 +2708,12 @@ public:
         const bool anyLocked = selectionHas ([] (const PanelWidget& w) { return w.locked; });
         const bool anyHidden = selectionHas ([] (const PanelWidget& w) { return w.hidden; });
 
+        menu.addItem ("Reset style to default", any, false, [safe]
+        {
+            if (safe != nullptr)
+                safe->editSelected ("reset style", [] (PanelWidget& w) { PanelWidget def; def.type = w.type; w.copyLookFrom (def); w.style = 0; });
+        });
+        menu.addSeparator();
         menu.addItem ("Group  (Ctrl+G)", selection.size() > 1, false, [safe] { if (safe != nullptr) safe->groupSelection(); });
         menu.addItem ("Ungroup  (Ctrl+Shift+G)", grouped, false, [safe] { if (safe != nullptr) safe->ungroupSelection(); });
         menu.addItem (anyLocked ? "Unlock" : "Lock", any, false, [safe, anyLocked]
@@ -2721,7 +2791,60 @@ public:
                     safe->addWidgetOfType (type, position);
             });
 
+        menu.addSeparator();
+        menu.addSubMenu ("Components", componentsMenu (position));
         return menu;
+    }
+
+    // Reusable pieces: a selection saved under a name, dropped into any panel later.
+    juce::File componentsFolder() const { return proc.getDataFolder().getChildFile ("components"); }
+
+    juce::PopupMenu componentsMenu (juce::Point<int> position)
+    {
+        juce::PopupMenu menu, remove;
+        juce::Component::SafePointer<PanelContent> safe (this);
+        const auto files = componentsFolder().findChildFiles (juce::File::findFiles, false, "*.xml");
+
+        for (const auto& f : files)
+        {
+            menu.addItem (f.getFileNameWithoutExtension(), [safe, f, position]
+            {
+                if (safe != nullptr)
+                    safe->pasteXml (f.loadFileAsString(), position);
+            });
+            remove.addItem (f.getFileNameWithoutExtension(), [f] { f.deleteFile(); });
+        }
+
+        if (files.isEmpty())
+            menu.addItem ("(none saved yet)", false, false, nullptr);
+
+        menu.addSeparator();
+        menu.addItem ("Save the selection as a component...", ! selection.empty(), false, [safe] { if (safe != nullptr) safe->saveComponent(); });
+        menu.addSubMenu ("Delete a component", remove, ! files.isEmpty());
+        return menu;
+    }
+
+    void saveComponent()
+    {
+        auto* w = new juce::AlertWindow ("Save as component", "Name this group of controls", juce::MessageBoxIconType::NoIcon);
+        w->addTextEditor ("name", {}, "Name");
+        w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<PanelContent> safe (this);
+
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int r)
+        {
+            const auto name = juce::File::createLegalFileName (w->getTextEditorContents ("name").trim());
+            delete w;
+
+            if (r == 1 && safe != nullptr && name.isNotEmpty())
+            {
+                safe->copySelection();
+                const auto folder = safe->componentsFolder();
+                folder.createDirectory();
+                folder.getChildFile (name + ".xml").replaceWithText (juce::SystemClipboard::getTextFromClipboard());
+            }
+        }), false);
     }
 
     void showContextMenu (juce::Point<int> position)
@@ -2752,8 +2875,22 @@ public:
     {
         const auto& p = theme::pal();
         const auto behind = background != 0 ? juce::Colour (background) : p.face;
-        g.setColour (behind);
-        g.fillRect (getLocalBounds());
+        if (background2 != 0)
+        {
+            const auto b = getLocalBounds().toFloat();
+            const auto c1 = behind, c2 = juce::Colour (background2);
+            juce::ColourGradient grad = gradientDirection == 1 ? juce::ColourGradient (c1, b.getX(), 0.0f, c2, b.getRight(), 0.0f, false)
+                                      : gradientDirection == 2 ? juce::ColourGradient (c1, b.getX(), b.getY(), c2, b.getRight(), b.getBottom(), false)
+                                      : gradientDirection == 3 ? juce::ColourGradient (c1, b.getCentreX(), b.getCentreY(), c2, b.getX(), b.getY(), true)
+                                                               : juce::ColourGradient (c1, 0.0f, b.getY(), c2, 0.0f, b.getBottom(), false);
+            g.setGradientFill (grad);
+            g.fillRect (getLocalBounds());
+        }
+        else
+        {
+            g.setColour (behind);
+            g.fillRect (getLocalBounds());
+        }
 
         if (backgroundPicture.isValid())
             drawPicture (g, backgroundPicture, getLocalBounds(), backgroundFit);
@@ -2825,9 +2962,30 @@ public:
     }
 
     //==========================================================================
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        if (! editing)
+            return;
+
+        if (e.mods.isCommandDown() || e.mods.isCtrlDown())
+        {
+            if (onZoom)
+                onZoom (std::exp (w.deltaY * 0.8f), e.getScreenPosition().toFloat());
+        }
+        else if (onScroll)
+        {
+            onScroll ({ (e.mods.isShiftDown() ? w.deltaY : w.deltaX) * 160.0f, (e.mods.isShiftDown() ? 0.0f : w.deltaY) * 160.0f });
+        }
+    }
+
     void mouseDown (const juce::MouseEvent& e) override
     {
         if (! editing)
+            return;
+
+        panFrom = e.getScreenPosition().toFloat();
+
+        if (e.mods.isMiddleButtonDown())
             return;
 
         if (isShowing())
@@ -2916,6 +3074,17 @@ public:
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (editing && e.mods.isMiddleButtonDown())
+        {
+            const auto now = e.getScreenPosition().toFloat();
+
+            if (onPan)
+                onPan (now - panFrom);
+
+            panFrom = now;
+            return;
+        }
+
         if (! editing)
             return;
 
@@ -3108,6 +3277,9 @@ public:
 
         const auto letter = juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) key.getKeyCode());
 
+        if (command && (key.getTextCharacter() == '=' || key.getTextCharacter() == '+')) { if (onZoomKey) onZoomKey (1); return true; }
+        if (command && key.getTextCharacter() == '-') { if (onZoomKey) onZoomKey (-1); return true; }
+        if (command && key.getTextCharacter() == '0') { if (onZoomKey) onZoomKey (0); return true; }
         if (command && letter == 'A') { selectAll(); return true; }
         if (command && letter == 'D') { duplicateSelection(); return true; }
         if (command && letter == 'C') { copySelection(); return true; }
@@ -3320,6 +3492,7 @@ private:
     int designW = 900, designH = 520;
     bool editing = false;
 
+    juce::Point<float> panFrom;
     Mode mode = Mode::none;
     int active = 0;
     std::map<int, juce::Rectangle<int>> startBounds;
@@ -3333,7 +3506,8 @@ private:
     int dropTarget = 0;
     bool dropActive = false;
 
-    juce::uint32 background = 0;
+    juce::uint32 background = 0, background2 = 0;
+    int gradientDirection = 0;
     int backgroundFit = 0;
     juce::String backgroundData;
     juce::Image backgroundPicture;
@@ -3424,6 +3598,20 @@ public:
         iconButton.onClick = [this] { chooseIcon(); };
         ticksButton.onClick = [this] { chooseSteps(); };
         linksButton.onClick = [this] { showLinks(); };
+        gradientDirBox.addItemList ({ "Top to bottom", "Left to right", "Diagonal", "Radial" }, 1);
+        gradientDirBox.onChange = [this]
+        {
+            proc.rememberPanel ("gradient");
+            proc.setPanelGradient (proc.getPanel().background2, gradientDirBox.getSelectedId() - 1);
+            content.refresh();
+        };
+        swatches::setUp (gradientBox, "None", [this] (juce::uint32 argb)
+        {
+            proc.rememberPanel ("gradient");
+            proc.setPanelGradient (argb, gradientDirBox.getSelectedId() > 0 ? gradientDirBox.getSelectedId() - 1 : 0);
+            content.refresh();
+        });
+        visibilityButton.onClick = [this] { showVisibilityMenu(); };
         lookDetailsButton.onClick = [this]
         {
             juce::Component::SafePointer<PanelInspector> safe (this);
@@ -3625,6 +3813,8 @@ public:
             wEdit.setText (juce::String (layout.width), false);
             hEdit.setText (juce::String (layout.height), false);
             swatches::show (backgroundBox, layout.background);
+            swatches::show (gradientBox, layout.background2);
+            gradientDirBox.setSelectedId (layout.gradientDirection + 1, juce::dontSendNotification);
             hideLabelsToggle.setToggleState (layout.hideLabels, juce::dontSendNotification);
             linksButton.setButtonText ("All links (" + juce::String ((int) layout.links.size()) + ")...");
             backgroundFitBox.setSelectedId (layout.backgroundFit + 1, juce::dontSendNotification);
@@ -3635,6 +3825,13 @@ public:
             title.setText (single ? widgetTypeLabel (type) : juce::String ((int) selection.size()) + " controls selected",
                            juce::dontSendNotification);
             caption.setText (current.caption, false);
+
+            {
+                static const char* modes[] = { "Always shown", "While above level", "While below level", "While on", "While off" };
+                visibilityButton.setButtonText (current.condMode == 0 ? juce::String (modes[0])
+                                                : juce::String (modes[current.condMode]) + (current.condMode <= 2 ? " " + juce::String (current.condLevel) + "%" : juce::String())
+                                                    + ": " + proc.getSourceName (current.condSlot));
+            }
 
             if (items.getText() != current.items)
                 items.setText (current.items, false);
@@ -3762,6 +3959,8 @@ public:
         backgroundRow.setVisible (panelMode);
         backgroundPictureRow.setVisible (panelMode);
         backgroundFitRow.setVisible (panelMode);
+        gradientRow.setVisible (panelMode);
+        visibilityRow.setVisible (single);
 
         for (auto* b : { &duplicateButton, &deleteButton, &frontButton, &backButton })
             b->setVisible (! panelMode);
@@ -3853,7 +4052,43 @@ private:
         return { &captionRow, &labelRow, &iconRow, &sourceRow, &source2Row, &styleRow, &modeRow, &holdRow, &audioRow, &speedRow,
                  &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &guiRow, &momentaryRow, &lookTicksRow, &lookGlowRow, &lookRoundRow, &lookThickRow, &themeRow, &lookDetailsRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
                  &valueRow, &linksRow, &positionRow, &sizeRow, &hideLabelsRow, &macroLooksRow, &backgroundRow, &backgroundPictureRow,
-                 &backgroundFitRow };
+                 &backgroundFitRow, &gradientRow, &visibilityRow };
+    }
+
+    void showVisibilityMenu()
+    {
+        juce::PopupMenu menu;
+        juce::Component::SafePointer<PanelInspector> safe (this);
+        const auto set = [safe] (std::function<void (PanelWidget&)> f)
+        {
+            if (safe != nullptr)
+                safe->change ("visibility", f);
+        };
+        static const char* modes[] = { "Always shown", "While the source is above a level", "While the source is below a level", "While the source is on", "While the source is off" };
+
+        for (int m = 0; m < 5; ++m)
+            menu.addItem (modes[m], true, current.condMode == m, [set, m] { set ([m] (PanelWidget& w) { w.condMode = m; }); });
+
+        juce::PopupMenu src;
+
+        for (int slot : proc.getShownMacros())
+            src.addItem (proc.getSourceName (slot), true, current.condSlot == slot, [set, slot] { set ([slot] (PanelWidget& w) { w.condSlot = slot; if (w.condMode == 0) w.condMode = 3; }); });
+
+        for (int m : proc.getShownModulators())
+        {
+            const int slot = UltrapatcherProcessor::modSlot (m);
+            src.addItem (proc.getSourceName (slot), true, current.condSlot == slot, [set, slot] { set ([slot] (PanelWidget& w) { w.condSlot = slot; if (w.condMode == 0) w.condMode = 3; }); });
+        }
+
+        juce::PopupMenu level;
+
+        for (int pct = 10; pct <= 90; pct += 10)
+            level.addItem (juce::String (pct) + "%", true, current.condLevel == pct, [set, pct] { set ([pct] (PanelWidget& w) { w.condLevel = pct; }); });
+
+        menu.addSeparator();
+        menu.addSubMenu ("Source", src);
+        menu.addSubMenu ("Level", level);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&visibilityButton));
     }
 
     // One control, wherever the selection has gone since a dialog was opened.
@@ -4025,6 +4260,8 @@ private:
     juce::ToggleButton valueToggle { "Show value" }, labelToggle { "Show the text" },
                        hideLabelsToggle { "Hide every control's text" };
     juce::TextButton macroLooksButton { "Macro looks..." };
+    juce::ComboBox gradientBox, gradientDirBox;
+    juce::TextButton visibilityButton { "Always shown" };
     juce::TextButton iconButton, ticksButton, linksButton, lookDetailsButton { "Fonts, border, value format..." };
     juce::ComboBox audioBox, speedBox, smoothingBox, rangeBox, octavesBox, lowBox, linkBox, modeBox;
     juce::ToggleButton holdToggle { "Peak hold and clip mark" };
@@ -4057,6 +4294,8 @@ private:
         guiRow { "Plugin", { &guiBox_ } },
         momentaryRow { "Action", { &momentaryOpt } }, lookTicksRow { "Scale", { &ticksOpt } }, lookGlowRow { "Glow", { &glowOpt } },
         lookRoundRow { "Corners", { &roundedOpt } }, lookThickRow { "Line weight", { &thickBox } }, themeRow { "Theme", { &themeBox } }, lookDetailsRow { "More", { &lookDetailsButton } },
+        gradientRow { "Gradient to", { &gradientBox, &gradientDirBox } },
+        visibilityRow { "Show when", { &visibilityButton } },
         hideLabelsRow { "Labels", { &hideLabelsToggle } },
         macroLooksRow { "Macros", { &macroLooksButton } };
 };
@@ -4074,33 +4313,89 @@ void updateMacroControl (juce::Component& c, const PanelWidget& w)
 }
 
 //==============================================================================
-// The layers list at the side of the panel while designing: top of the stack first, with an eye and a lock for each.
-class LayersBar : public juce::Component, private juce::ListBoxModel
+// The layers list at the side of the panel while designing: top of the stack first, as a tree with the groups
+// folded under their own rows. Search narrows it, a double click renames, rows can be dragged to reorder them
+// or into a group, and the right-click menu has the bulk actions.
+class LayersBar : public juce::Component,
+                  public juce::DragAndDropTarget,
+                  private juce::ListBoxModel
 {
 public:
     LayersBar (UltrapatcherProcessor& p, PanelContent& c) : proc (p), content (c)
     {
         list.setModel (this);
         list.setRowHeight (24);
+        list.setMultipleSelectionEnabled (false);
         addAndMakeVisible (list);
 
-        for (auto* b : { &raiseButton, &lowerButton })
+        search.setTextToShowWhenEmpty ("Search layers...", theme::muted());
+        search.onTextChange = [this] { refresh(); };
+        addAndMakeVisible (search);
+
+        for (auto* b : { &raiseButton, &lowerButton, &groupButton })
             addAndMakeVisible (b);
 
         raiseButton.setTooltip ("Bring the selected control one step forward");
         lowerButton.setTooltip ("Send the selected control one step back");
+        groupButton.setTooltip ("Group the selected controls (Ctrl+G), or ungroup them if they already are one");
         raiseButton.onClick = [this] { move (1); };
         lowerButton.onClick = [this] { move (-1); };
+        groupButton.onClick = [this]
+        {
+            const auto sel = content.getSelection();
+            const bool allGrouped = ! sel.empty() && std::all_of (sel.begin(), sel.end(), [this] (int id) { return widgetById (id).group != 0; });
+
+            if (allGrouped) content.ungroupSelection();
+            else            content.groupSelection();
+
+            content.refresh();
+            refresh();
+        };
+
+        rename.setMultiLine (false);
+        rename.onReturnKey = [this] { commitRename(); };
+        rename.onEscapeKey = [this] { rename.setVisible (false); };
+        rename.onFocusLost = [this] { commitRename(); };
+        addChildComponent (rename);
+
         refresh();
     }
 
     void refresh()
     {
+        layout = proc.getPanel();
         rows.clear();
-        const auto layout = proc.getPanel();
+        const auto query = search.getText().trim().toLowerCase();
+        std::set<int> placedGroups;
+
+        const auto matches = [&] (const PanelWidget& w)
+        {
+            return query.isEmpty() || labelFor (w).toLowerCase().contains (query)
+                   || widgetTypeLabel (w.type).toLowerCase().contains (query)
+                   || (w.slot >= 0 && proc.getSourceName (w.slot).toLowerCase().contains (query));
+        };
 
         for (auto it = layout.widgets.rbegin(); it != layout.widgets.rend(); ++it)
-            rows.push_back (*it);
+        {
+            const auto& w = *it;
+
+            if (w.group != 0 && query.isEmpty())
+            {
+                if (placedGroups.insert (w.group).second)
+                {
+                    rows.push_back ({ true, w.group, 0 });
+
+                    if (! collapsed.count (w.group))
+                        for (auto m = layout.widgets.rbegin(); m != layout.widgets.rend(); ++m)
+                            if (m->group == w.group)
+                                rows.push_back ({ false, w.group, m->id });
+                }
+            }
+            else if (w.group == 0 && matches (w))
+                rows.push_back ({ false, 0, w.id });
+            else if (w.group != 0 && matches (w))
+                rows.push_back ({ false, w.group, w.id });
+        }
 
         list.updateContent();
         list.repaint();
@@ -4111,63 +4406,154 @@ public:
         theme::panel (g, getLocalBounds());
         g.setColour (theme::pal().text);
         g.setFont (classic::font (true));
-        g.drawText ("Layers", getLocalBounds().removeFromTop (24).reduced (8, 0), juce::Justification::centredLeft);
+        g.drawText ("Layers (" + juce::String ((int) layout.widgets.size()) + ")", getLocalBounds().removeFromTop (24).reduced (8, 0), juce::Justification::centredLeft);
     }
 
     void resized() override
     {
         auto area = getLocalBounds().reduced (4);
         area.removeFromTop (22);
+        search.setBounds (area.removeFromTop (22));
+        area.removeFromTop (3);
         auto bottom = area.removeFromBottom (24);
-        raiseButton.setBounds (bottom.removeFromLeft (bottom.getWidth() / 2).reduced (1));
-        lowerButton.setBounds (bottom.reduced (1));
+        raiseButton.setBounds (bottom.removeFromLeft (bottom.getWidth() / 3).reduced (1));
+        lowerButton.setBounds (bottom.removeFromLeft (bottom.getWidth() / 2).reduced (1));
+        groupButton.setBounds (bottom.reduced (1));
         area.removeFromBottom (4);
         list.setBounds (area);
     }
 
+    // drag and drop of rows
+    bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith ("layer:"); }
+
+    void itemDragMove (const SourceDetails& d) override
+    {
+        const auto local = list.getLocalPoint (this, d.localPosition);
+        dropRow = juce::jlimit (-1, (int) rows.size() - 1, list.getRowContainingPosition (local.x, local.y));
+        list.repaint();
+    }
+
+    void itemDragExit (const SourceDetails&) override { dropRow = -1; list.repaint(); }
+
+    void itemDropped (const SourceDetails& d) override
+    {
+        const int target = dropRow;
+        dropRow = -1;
+        list.repaint();
+
+        if (! juce::isPositiveAndBelow (target, (int) rows.size()))
+            return;
+
+        auto moving = content.getSelection();
+        const int dragged = d.description.toString().fromFirstOccurrenceOf ("layer:", false, false).getIntValue();
+
+        if (std::find (moving.begin(), moving.end(), dragged) == moving.end())
+            moving = { dragged };
+
+        const auto& t = rows[(size_t) target];
+        int targetGroup = t.group;
+        int anchor = t.isGroup ? 0 : t.id;
+
+        if (t.isGroup)
+        {
+            // onto a group's row: join it, on top of its members
+            for (auto it = layout.widgets.rbegin(); it != layout.widgets.rend(); ++it)
+                if (it->group == t.group) { anchor = it->id; break; }
+        }
+
+        if (std::find (moving.begin(), moving.end(), anchor) != moving.end())
+            return;
+
+        proc.rememberPanel ("reorder layers");
+
+        // the ones being moved keep their order among themselves
+        std::vector<int> ordered;
+
+        for (const auto& w : layout.widgets)
+            if (std::find (moving.begin(), moving.end(), w.id) != moving.end())
+                ordered.push_back (w.id);
+
+        for (int id : ordered)
+        {
+            auto w = widgetById (id);
+            const auto now = proc.getPanel();
+            const auto indexOf = [&now] (int wid)
+            {
+                return (int) (std::find_if (now.widgets.begin(), now.widgets.end(), [wid] (const PanelWidget& x) { return x.id == wid; }) - now.widgets.begin());
+            };
+            const int from = indexOf (id), at = indexOf (anchor);
+            proc.moveWidgetBy (id, from < at ? at - from : at + 1 - from);
+
+            if (w.group != targetGroup)
+            {
+                w.group = targetGroup;
+                proc.updateWidget (w);
+            }
+
+            anchor = id;   // the next one goes on top of this one
+        }
+
+        content.refresh();
+        refresh();
+    }
+
 private:
+    struct Row { bool isGroup; int group; int id; };
+
     int getNumRows() override { return (int) rows.size(); }
 
     static juce::Rectangle<int> eyeArea (int width)  { return { width - 50, 3, 22, 18 }; }
     static juce::Rectangle<int> lockArea (int width) { return { width - 26, 3, 22, 18 }; }
+    static juce::Rectangle<int> arrowArea() { return { 2, 3, 16, 18 }; }
 
-    void paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool) override
+    PanelWidget widgetById (int id) const
     {
-        if (! juce::isPositiveAndBelow (row, (int) rows.size()))
-            return;
+        for (const auto& w : layout.widgets)
+            if (w.id == id)
+                return w;
 
-        const auto& w = rows[(size_t) row];
-        const bool selected = content.isSelected (w.id);
-        const auto& pal = theme::pal();
+        return {};
+    }
 
-        if (selected)
-        {
-            g.setColour (pal.selection);
-            g.fillRect (0, 0, width, height);
-        }
+    juce::String labelFor (const PanelWidget& w) const
+    {
+        return w.name.isNotEmpty() ? w.name : widgetTypeLabel (w.type) + (w.caption.isNotEmpty() ? ": " + w.caption : juce::String());
+    }
 
-        g.setColour (selected ? theme::readableOn (pal.selection, pal.window) : pal.text);
-        g.setFont (juce::FontOptions (12.5f));
-        juce::String label = w.name.isNotEmpty() ? w.name : widgetTypeLabel (w.type) + (w.caption.isNotEmpty() ? ": " + w.caption : juce::String());
+    juce::String groupName (int group) const
+    {
+        for (const auto& [id, name] : layout.groupNames)
+            if (id == group)
+                return name;
 
-        if (w.group != 0)
-            label = "[" + juce::String (w.group) + "] " + label;
+        return "Group " + juce::String (group);
+    }
 
-        g.setOpacity (w.hidden ? 0.45f : 1.0f);
-        g.drawText (label, 6, 0, width - 60, height, juce::Justification::centredLeft, true);
+    std::vector<int> membersOf (int group) const
+    {
+        std::vector<int> ids;
 
-        const auto ink = selected ? theme::readableOn (pal.selection, pal.window) : pal.text;
-        const auto eye = eyeArea (width).toFloat();
-        g.setColour (ink.withAlpha (w.hidden ? 0.35f : 0.9f));
+        for (const auto& w : layout.widgets)
+            if (w.group == group)
+                ids.push_back (w.id);
+
+        return ids;
+    }
+
+    void paintEye (juce::Graphics& g, juce::Rectangle<float> eye, bool hidden, juce::Colour ink)
+    {
+        g.setColour (ink.withAlpha (hidden ? 0.35f : 0.9f));
         g.drawEllipse (eye.reduced (2.0f, 4.0f), 1.3f);
 
-        if (! w.hidden)
+        if (! hidden)
             g.fillEllipse (eye.withSizeKeepingCentre (6.0f, 6.0f));
         else
             g.drawLine (eye.getX() + 3.0f, eye.getBottom() - 3.0f, eye.getRight() - 3.0f, eye.getY() + 3.0f, 1.3f);
+    }
 
-        const auto lock = lockArea (width).toFloat();
-        g.setColour (ink.withAlpha (w.locked ? 0.95f : 0.3f));
+    void paintLock (juce::Graphics& g, juce::Rectangle<float> lock, bool locked, juce::Colour ink)
+    {
+        g.setColour (ink.withAlpha (locked ? 0.95f : 0.3f));
         g.drawRect (lock.withSizeKeepingCentre (10.0f, 7.0f).translated (0.0f, 3.0f), 1.5f);
 
         juce::Path shackle;
@@ -4176,35 +4562,353 @@ private:
         g.strokePath (shackle, juce::PathStrokeType (1.5f));
     }
 
+    void paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool) override
+    {
+        if (! juce::isPositiveAndBelow (row, (int) rows.size()))
+            return;
+
+        const auto& r = rows[(size_t) row];
+        const auto& pal = theme::pal();
+
+        if (r.isGroup)
+        {
+            const auto members = membersOf (r.group);
+            const bool allSel = ! members.empty() && std::all_of (members.begin(), members.end(), [this] (int id) { return content.isSelected (id); });
+            const bool allHidden = std::all_of (members.begin(), members.end(), [this] (int id) { return widgetById (id).hidden; });
+            const bool allLocked = std::all_of (members.begin(), members.end(), [this] (int id) { return widgetById (id).locked; });
+            const auto ink = allSel ? theme::readableOn (pal.selection, pal.window) : pal.text;
+
+            g.setColour (allSel ? pal.selection : pal.text.withAlpha (0.08f));
+            g.fillRect (0, 0, width, height);
+            g.setColour (ink);
+
+            juce::Path arrow;
+            const auto a = arrowArea().toFloat();
+
+            if (collapsed.count (r.group))
+                arrow.addTriangle (a.getX() + 5, a.getY() + 3, a.getX() + 5, a.getBottom() - 3, a.getRight() - 3, a.getCentreY());
+            else
+                arrow.addTriangle (a.getX() + 3, a.getY() + 5, a.getRight() - 3, a.getY() + 5, a.getCentreX(), a.getBottom() - 3);
+
+            g.fillPath (arrow);
+            g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+            g.drawText (groupName (r.group) + "  (" + juce::String ((int) members.size()) + ")", 22, 0, width - 80, height, juce::Justification::centredLeft, true);
+            paintEye (g, eyeArea (width).toFloat(), allHidden, ink);
+            paintLock (g, lockArea (width).toFloat(), allLocked, ink);
+        }
+        else
+        {
+            const auto w = widgetById (r.id);
+            const bool selected = content.isSelected (w.id);
+            const int indent = r.group != 0 ? 16 : 0;
+
+            if (selected)
+            {
+                g.setColour (pal.selection);
+                g.fillRect (0, 0, width, height);
+            }
+
+            const auto ink = selected ? theme::readableOn (pal.selection, pal.window) : pal.text;
+
+            // a small badge in the control's colour with its initial, then the name
+            const auto badge = juce::Rectangle<int> (6 + indent, 5, 14, 14);
+            g.setColour (w.layerColour != 0 ? juce::Colour (w.layerColour) : (w.colour != 0 ? juce::Colour (w.colour) : pal.text.withAlpha (0.35f)));
+            g.fillRoundedRectangle (badge.toFloat(), 3.0f);
+            g.setColour (theme::readableOn (w.layerColour != 0 ? juce::Colour (w.layerColour) : pal.window, pal.window));
+            g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+            g.drawText (widgetTypeLabel (w.type).substring (0, 1), badge, juce::Justification::centred);
+
+            g.setColour (ink.withAlpha (w.hidden ? 0.45f : 1.0f));
+            g.setFont (juce::FontOptions (12.5f));
+            g.drawText (labelFor (w), 25 + indent, 0, width - 80 - indent, height, juce::Justification::centredLeft, true);
+            paintEye (g, eyeArea (width).toFloat(), w.hidden, ink);
+            paintLock (g, lockArea (width).toFloat(), w.locked, ink);
+
+            if (w.condMode != 0)
+            {
+                g.setColour (ink.withAlpha (0.8f));
+                g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+                g.drawText ("if", width - 66, 0, 14, height, juce::Justification::centred);
+            }
+        }
+
+        if (row == dropRow)
+        {
+            g.setColour (juce::Colour (0xff46c37b));
+            g.drawRect (0, 0, width, height, 2);
+        }
+    }
+
+    juce::var getDragSourceDescription (const juce::SparseSet<int>& rowsSelected) override
+    {
+        const int row = rowsSelected.size() > 0 ? rowsSelected[0] : -1;
+
+        if (juce::isPositiveAndBelow (row, (int) rows.size()) && ! rows[(size_t) row].isGroup)
+            return "layer:" + juce::String (rows[(size_t) row].id);
+
+        return {};
+    }
+
     void listBoxItemClicked (int row, const juce::MouseEvent& e) override
     {
         if (! juce::isPositiveAndBelow (row, (int) rows.size()))
             return;
 
-        const auto w = rows[(size_t) row];
+        const auto r = rows[(size_t) row];
         const int width = list.getRowPosition (row, true).getWidth();
+        const auto pos = e.getPosition();
 
-        if (eyeArea (width).contains (e.getPosition()) || lockArea (width).contains (e.getPosition()))
+        if (e.mods.isPopupMenu())
         {
-            auto copy = w;
-            const bool eye = eyeArea (width).contains (e.getPosition());
+            if (! r.isGroup && ! content.isSelected (r.id))
+                content.selectOnly (r.id);
+            else if (r.isGroup)
+                selectGroup (r.group);
 
-            if (eye) copy.hidden = ! copy.hidden;
-            else     copy.locked = ! copy.locked;
+            showMenu (r);
+            return;
+        }
+
+        if (eyeArea (width).contains (pos) || lockArea (width).contains (pos))
+        {
+            const bool eye = eyeArea (width).contains (pos);
+            const auto ids = r.isGroup ? membersOf (r.group) : std::vector<int> { r.id };
+            bool anyOn = false;
+
+            for (int id : ids)
+                anyOn = anyOn || (eye ? ! widgetById (id).hidden : ! widgetById (id).locked);
 
             proc.rememberPanel (eye ? "hide" : "lock");
-            proc.updateWidget (copy);
+
+            for (int id : ids)
+            {
+                auto w = widgetById (id);
+                (eye ? w.hidden : w.locked) = anyOn;   // all on if any are on... flips the lot the same way
+                proc.updateWidget (w);
+            }
+
             content.refresh();
             refresh();
             return;
         }
 
-        if (e.mods.isShiftDown() || e.mods.isCommandDown() || e.mods.isCtrlDown())
-            content.toggleSelect (w.id);
-        else
-            content.selectOnly (w.id);
+        if (r.isGroup)
+        {
+            if (arrowArea().contains (pos))
+            {
+                if (! collapsed.erase (r.group))
+                    collapsed.insert (r.group);
 
+                refresh();
+            }
+            else
+            {
+                selectGroup (r.group);
+            }
+
+            return;
+        }
+
+        if (e.mods.isShiftDown() && lastClicked != 0)
+        {
+            // a range between the last click and this one
+            int a = -1, b = row;
+
+            for (int i = 0; i < (int) rows.size(); ++i)
+                if (! rows[(size_t) i].isGroup && rows[(size_t) i].id == lastClicked)
+                    a = i;
+
+            if (a >= 0)
+            {
+                std::vector<int> ids;
+
+                for (int i = juce::jmin (a, b); i <= juce::jmax (a, b); ++i)
+                    if (! rows[(size_t) i].isGroup)
+                        ids.push_back (rows[(size_t) i].id);
+
+                content.selectIds (ids);
+                list.repaint();
+                return;
+            }
+        }
+
+        if (e.mods.isCommandDown() || e.mods.isCtrlDown())
+            content.toggleSelect (r.id);
+        else
+            content.selectOnly (r.id);
+
+        lastClicked = r.id;
         list.repaint();
+    }
+
+    void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override
+    {
+        if (! juce::isPositiveAndBelow (row, (int) rows.size()))
+            return;
+
+        startRename (rows[(size_t) row]);
+    }
+
+    void selectGroup (int group)
+    {
+        content.selectIds (membersOf (group));
+        list.repaint();
+    }
+
+    void startRename (const Row& r)
+    {
+        renaming = r;
+        const auto bounds = list.getRowPosition ((int) (std::find_if (rows.begin(), rows.end(), [&r] (const Row& x) { return x.isGroup == r.isGroup && x.group == r.group && x.id == r.id; }) - rows.begin()), true);
+        rename.setBounds (list.getBounds().getX() + bounds.getX() + 22, list.getBounds().getY() + bounds.getY() + 1, bounds.getWidth() - 80, bounds.getHeight() - 2);
+        rename.setText (r.isGroup ? groupName (r.group) : widgetById (r.id).name, false);
+        rename.setVisible (true);
+        rename.toFront (false);
+        rename.grabKeyboardFocus();
+        rename.selectAll();
+    }
+
+    void commitRename()
+    {
+        if (! rename.isVisible())
+            return;
+
+        rename.setVisible (false);
+        const auto text = rename.getText().trim();
+
+        if (renaming.isGroup)
+        {
+            proc.rememberPanel ("rename group");
+            proc.setGroupName (renaming.group, text);
+        }
+        else if (renaming.id != 0)
+        {
+            auto w = widgetById (renaming.id);
+
+            if (w.name != text)
+            {
+                proc.rememberPanel ("rename");
+                w.name = text;
+                proc.updateWidget (w);
+            }
+        }
+
+        renaming = {};
+        content.refresh();
+        refresh();
+    }
+
+    void showMenu (const Row& r)
+    {
+        juce::PopupMenu menu;
+        juce::Component::SafePointer<LayersBar> safe (this);
+        const auto sel = content.getSelection();
+        const bool any = ! sel.empty();
+        const auto run = [safe] (std::function<void (LayersBar&)> f) { return [safe, f] { if (safe != nullptr) { f (*safe); safe->content.refresh(); safe->refresh(); } }; };
+
+        menu.addItem ("Rename...  (double-click)", true, false, [safe, r] { if (safe != nullptr) safe->startRename (r); });
+        menu.addSeparator();
+        menu.addItem ("Group  (Ctrl+G)", sel.size() > 1, false, run ([] (LayersBar& b) { b.content.groupSelection(); }));
+        menu.addItem ("Ungroup  (Ctrl+Shift+G)", any, false, run ([] (LayersBar& b) { b.content.ungroupSelection(); }));
+        menu.addItem ("Duplicate", any, false, run ([] (LayersBar& b) { b.content.duplicateSelection(); }));
+        menu.addItem ("Delete", any, false, run ([] (LayersBar& b) { b.content.deleteSelection(); }));
+        menu.addSeparator();
+        menu.addItem ("Bring to front", any, false, run ([] (LayersBar& b) { b.content.reorderSelection (true); }));
+        menu.addItem ("Send to back", any, false, run ([] (LayersBar& b) { b.content.reorderSelection (false); }));
+        menu.addSeparator();
+
+        menu.addItem ("Select all of this type", ! r.isGroup, false, run ([r] (LayersBar& b)
+        {
+            const auto type = b.widgetById (r.id).type;
+            std::vector<int> ids;
+
+            for (const auto& w : b.layout.widgets)
+                if (w.type == type)
+                    ids.push_back (w.id);
+
+            b.content.selectIds (ids);
+        }));
+
+        menu.addItem ("Select everything inside the group", r.group != 0, false, run ([r] (LayersBar& b) { b.content.selectIds (b.membersOf (r.group)); }));
+        menu.addItem ("Hide others (solo)", any, false, run ([] (LayersBar& b)
+        {
+            b.proc.rememberPanel ("solo");
+
+            for (auto w : b.layout.widgets)
+            {
+                const bool keep = b.content.isSelected (w.id);
+
+                if (w.hidden == keep)
+                {
+                    w.hidden = ! keep;
+                    b.proc.updateWidget (w);
+                }
+            }
+        }));
+        menu.addItem ("Show all", true, false, run ([] (LayersBar& b)
+        {
+            b.proc.rememberPanel ("show all");
+
+            for (auto w : b.layout.widgets)
+                if (w.hidden)
+                {
+                    w.hidden = false;
+                    b.proc.updateWidget (w);
+                }
+        }));
+        menu.addItem ("Unlock all", true, false, run ([] (LayersBar& b)
+        {
+            b.proc.rememberPanel ("unlock all");
+
+            for (auto w : b.layout.widgets)
+                if (w.locked)
+                {
+                    w.locked = false;
+                    b.proc.updateWidget (w);
+                }
+        }));
+        menu.addSeparator();
+
+        juce::PopupMenu colours;
+        const std::pair<const char*, juce::uint32> tags[] = { { "None", 0 }, { "Red", 0xffd9534f }, { "Orange", 0xfff0ad4e }, { "Yellow", 0xffe8d44d },
+                                                              { "Green", 0xff46c37b }, { "Blue", 0xff4a90d9 }, { "Purple", 0xff9b6fd1 }, { "Grey", 0xff8a8f98 } };
+
+        for (const auto& [name, argb] : tags)
+        {
+            juce::PopupMenu::Item item (name);
+            item.setColour (argb != 0 ? juce::Colour (argb) : theme::pal().text);
+            item.setAction (run ([argb] (LayersBar& b)
+                                 {
+                                     b.proc.rememberPanel ("colour tag");
+
+                                     for (int id : b.content.getSelection())
+                                     {
+                                         auto w = b.widgetById (id);
+                                         w.layerColour = argb;
+                                         b.proc.updateWidget (w);
+                                     }
+                                 }));
+            colours.addItem (item);
+        }
+
+        menu.addSubMenu ("Colour tag", colours, any);
+
+        juce::PopupMenu opacity;
+
+        for (int pct : { 100, 75, 50, 25 })
+            opacity.addItem (juce::String (pct) + "%", run ([pct] (LayersBar& b)
+            {
+                b.proc.rememberPanel ("opacity");
+
+                for (int id : b.content.getSelection())
+                {
+                    auto w = b.widgetById (id);
+                    w.opacity = pct;
+                    b.proc.updateWidget (w);
+                }
+            }));
+
+        menu.addSubMenu ("Opacity", opacity, any);
+        menu.showMenuAsync (juce::PopupMenu::Options());
     }
 
     void move (int steps)
@@ -4218,11 +4922,11 @@ private:
 
         // the topmost first when moving up, so they keep their order among themselves
         std::vector<std::pair<int, int>> order;   // position in the stack, id
-        const auto layout = proc.getPanel();
+        const auto now = proc.getPanel();
 
-        for (int i = 0; i < (int) layout.widgets.size(); ++i)
-            if (content.isSelected (layout.widgets[(size_t) i].id))
-                order.emplace_back (i, layout.widgets[(size_t) i].id);
+        for (int i = 0; i < (int) now.widgets.size(); ++i)
+            if (content.isSelected (now.widgets[(size_t) i].id))
+                order.emplace_back (i, now.widgets[(size_t) i].id);
 
         if (steps > 0)
             std::reverse (order.begin(), order.end());
@@ -4236,9 +4940,14 @@ private:
 
     UltrapatcherProcessor& proc;
     PanelContent& content;
-    std::vector<PanelWidget> rows;
+    PanelLayout layout;
+    std::vector<Row> rows;
+    std::set<int> collapsed;
+    int lastClicked = 0, dropRow = -1;
+    Row renaming { false, 0, 0 };
     juce::ListBox list;
-    juce::TextButton raiseButton { "Forward" }, lowerButton { "Back" };
+    juce::TextEditor search, rename;
+    juce::TextButton raiseButton { "Forward" }, lowerButton { "Back" }, groupButton { "Group" };
 };
 
 PanelView::PanelView (UltrapatcherProcessor& p) : proc (p)
@@ -4248,7 +4957,26 @@ PanelView::PanelView (UltrapatcherProcessor& p) : proc (p)
     layers = std::make_unique<LayersBar> (proc, *content);
     addChildComponent (*layers);
 
-    addAndMakeVisible (*content);
+    addAndMakeVisible (stage);
+    stage.addAndMakeVisible (*content);
+    stage.setInterceptsMouseClicks (false, true);
+    content->onPan = [this] (juce::Point<float> d) { pan += d; clampPan(); layoutContent(); };
+    content->onScroll = [this] (juce::Point<float> d) { pan += d; clampPan(); layoutContent(); };
+    content->onZoom = [this] (float f, juce::Point<float> at) { zoomBy (f, at); };
+    content->onZoomKey = [this] (int k) { if (k == 0) { zoom = 1.0f; pan = {}; layoutContent(); } else zoomBy (k > 0 ? 1.25f : 0.8f, stage.getScreenBounds().getCentre().toFloat()); };
+    zoomButton.setTooltip ("Zoom: click for the zoom menu. Ctrl+wheel zooms, the wheel and the middle button move the panel, Ctrl+0 fits it");
+    zoomButton.onClick = [this]
+    {
+        juce::PopupMenu menu;
+        juce::Component::SafePointer<PanelView> safe (this);
+        menu.addItem ("Fit to window  (Ctrl+0)", [safe] { if (safe != nullptr) { safe->zoom = 1.0f; safe->pan = {}; safe->layoutContent(); } });
+
+        for (float z : { 0.5f, 1.0f, 1.5f, 2.0f, 3.0f })
+            menu.addItem (juce::String ((int) (z * 100)) + "% of fit", [safe, z] { if (safe != nullptr) safe->zoomTo (z); });
+
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&zoomButton));
+    };
+
     inspectorView.setViewedComponent (inspector.get(), false);
     inspectorView.setScrollBarsShown (true, false);
     addChildComponent (inspectorView);
@@ -4256,7 +4984,7 @@ PanelView::PanelView (UltrapatcherProcessor& p) : proc (p)
     addAndMakeVisible (editButton);
     addAndMakeVisible (hint);
 
-    for (auto* b : { &addButton, &undoButton, &redoButton, &arrangeButton, &snapButton, &gridButton })
+    for (auto* b : { &addButton, &undoButton, &redoButton, &arrangeButton, &snapButton, &gridButton, &zoomButton })
         addChildComponent (b);
 
     editButton.setClickingTogglesState (false);
@@ -4351,8 +5079,14 @@ void PanelView::setEditing (bool shouldEdit)
     inspectorView.setVisible (editing);
     layers->setVisible (editing);
 
-    for (auto* b : { &addButton, &undoButton, &redoButton, &arrangeButton, &snapButton, &gridButton })
+    for (auto* b : { &addButton, &undoButton, &redoButton, &arrangeButton, &snapButton, &gridButton, &zoomButton })
         b->setVisible (editing);
+
+    if (! editing)
+    {
+        zoom = 1.0f;
+        pan = {};
+    }
 
     editButton.setToggleState (editing, juce::dontSendNotification);
     hint.setText (editing ? "Right-click for more. Drop a parameter to make a knob."
@@ -4413,6 +5147,7 @@ void PanelView::resized()
         place (arrangeButton, 72);
         place (snapButton, 52);
         place (gridButton, 52);
+        place (zoomButton, 60);
     }
 
     bar.removeFromLeft (6);
@@ -4443,19 +5178,57 @@ void PanelView::layoutInspector()
         inspector->setSize (width - inspectorView.getScrollBarThickness(), inspector->getPreferredHeight());
 }
 
-// The panel keeps its design size and is scaled to fit what room there is.
+// The panel keeps its design size and is scaled to fit what room there is; zoom and pan work from that fit.
 void PanelView::layoutContent()
+{
+    const int dw = content->getDesignWidth(), dh = content->getDesignHeight();
+    stage.setBounds (contentArea);
+
+    if (contentArea.isEmpty() || dw <= 0 || dh <= 0)
+        return;
+
+    const float fit = juce::jlimit (0.2f, 2.0f, juce::jmin ((float) contentArea.getWidth() / (float) dw,
+                                                             (float) contentArea.getHeight() / (float) dh));
+    const float scale = fit * zoom;
+    zoomButton.setButtonText (std::abs (zoom - 1.0f) < 0.005f ? juce::String ("Fit") : juce::String ((int) std::round (zoom * 100.0f)) + "%");
+
+    content->setBounds (0, 0, dw, dh);
+    content->setTransform (juce::AffineTransform::scale (scale)
+                               .translated (((float) contentArea.getWidth() - scale * (float) dw) * 0.5f + pan.x,
+                                            ((float) contentArea.getHeight() - scale * (float) dh) * 0.5f + pan.y));
+}
+
+void PanelView::clampPan()
 {
     const int dw = content->getDesignWidth(), dh = content->getDesignHeight();
 
     if (contentArea.isEmpty() || dw <= 0 || dh <= 0)
         return;
 
-    const float scale = juce::jlimit (0.2f, 2.0f, juce::jmin ((float) contentArea.getWidth() / (float) dw,
-                                                               (float) contentArea.getHeight() / (float) dh));
+    const float fit = juce::jlimit (0.2f, 2.0f, juce::jmin ((float) contentArea.getWidth() / (float) dw,
+                                                             (float) contentArea.getHeight() / (float) dh));
+    const float scale = fit * zoom;
 
-    content->setBounds (0, 0, dw, dh);
-    content->setTransform (juce::AffineTransform::scale (scale)
-                               .translated ((float) contentArea.getX() + ((float) contentArea.getWidth() - scale * (float) dw) * 0.5f,
-                                            (float) contentArea.getY() + ((float) contentArea.getHeight() - scale * (float) dh) * 0.5f));
+    // some of the panel always stays in view
+    const float limitX = ((float) contentArea.getWidth() + scale * (float) dw) * 0.5f - 40.0f;
+    const float limitY = ((float) contentArea.getHeight() + scale * (float) dh) * 0.5f - 40.0f;
+    pan.x = juce::jlimit (-limitX, limitX, pan.x);
+    pan.y = juce::jlimit (-limitY, limitY, pan.y);
+}
+
+void PanelView::zoomTo (float newZoom)
+{
+    zoomBy (newZoom / zoom, stage.getScreenBounds().getCentre().toFloat());
+}
+
+// Zooming keeps the point under the pointer where it is.
+void PanelView::zoomBy (float factor, juce::Point<float> screenAnchor)
+{
+    const float next = juce::jlimit (0.25f, 8.0f, zoom * factor);
+    const float applied = next / zoom;
+    const auto anchor = screenAnchor - stage.getScreenBounds().getCentre().toFloat();
+    pan = anchor + (pan - anchor) * applied;
+    zoom = next;
+    clampPan();
+    layoutContent();
 }

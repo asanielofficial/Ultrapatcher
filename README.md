@@ -149,6 +149,15 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### Panel editor and layers (0.20)
+
+- **Layers** is now a tree: groups fold their controls underneath, with a search box, double-click to rename a layer or group, Shift-click for a range and Ctrl-click to add. Drag a row to reorder it, or onto a group row to move it into that group. Each row has an eye and a lock (on a group they act on all of its controls), a badge in the control's colour or its colour tag, and an "if" mark when it has a visibility rule. Right-click for group, duplicate, delete, front/back, select all of one type, hide others (solo), show or unlock all, colour tags and opacity.
+- **Zoom and pan** the design canvas: Ctrl/Cmd + wheel zooms around the pointer, the wheel or the middle mouse button moves the panel, Ctrl+0 fits it, Ctrl+/Ctrl- zoom, and the Fit button has a zoom menu.
+- **Show when**: a control can appear only while a macro or modulator is above or below a level, or on or off.
+- **Gradient backgrounds**: a second colour with a direction (top to bottom, left to right, diagonal, radial).
+- **Components**: Add control > Components saves the selected controls under a name and drops them into any panel later.
+- **Reset style to default** is in the right-click Group, lock and style menu.
+
 ### Unlimited macros and modulators (0.19)
 
 Eight macros and eight modulators are shown by default. A small **+** pinned at the far right of each strip adds another, and the strip scrolls sideways once it is wider than the window. Macros and modulators past the first eight get a small **x** to remove them; if one is in use, you are told how many mappings, panel controls and links it has, and removing it clears them (Undo brings it back). Up to 1024 macros and 256 modulators are available. The first 128 macros are exposed to the host for automation; the rest work everywhere inside the plugin but are not host parameters. Unused modulators (type Off) cost nothing, and a Follower can follow any macro. Presets from older versions load unchanged.
