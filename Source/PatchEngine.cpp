@@ -977,6 +977,8 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
         panelToXml (stored, xml);
     }
 
+    writeMidiMap (xml);
+
     {
         juce::StringArray macrosShown, modsShown;
 
@@ -1154,6 +1156,7 @@ UltrapatcherProcessor::SavedPatch UltrapatcherProcessor::parsePatch (const juce:
             l.value = juce::String (slotFromStored (l.value.getIntValue()));
 
     p.modCount = juce::jlimit (kMods, kMaxMods, xml.getIntAttribute ("modCount", kMods));
+    readMidiMap (xml, p.midi);
 
     for (const auto& t : juce::StringArray::fromTokens (xml.getStringAttribute ("shownMacros"), ",", {}))
         if (t.isNotEmpty() && juce::isPositiveAndBelow (t.getIntValue(), kMaxMacros))
@@ -1512,6 +1515,11 @@ void UltrapatcherProcessor::applyWiring (SavedPatch& patch)
     {
         for (const auto& c : patch.cords)
             addCordInternal (c);
+    }
+
+    {
+        const juce::SpinLock::ScopedLockType l (midiLock);
+        midiBindings = patch.midi;
     }
 
     while (modCount.load() < patch.modCount)

@@ -99,7 +99,7 @@ juce::String UltrapatcherProcessor::getSourceName (int slot) const
     if (mods[(size_t) m]->customName.isNotEmpty())
         return mods[(size_t) m]->customName;
 
-    static const char* typeNames[] = { "off", "LFO", "random", "envelope", "follower" };
+    static const char* typeNames[] = { "off", "LFO", "random", "envelope", "follower", "sequence", "ADSR" };
     return "Mod " + juce::String (m + 1) + " " + typeNames[mods[(size_t) m]->type->getIndex()];
 }
 
@@ -626,6 +626,12 @@ void UltrapatcherProcessor::timerCallback()
 {
     updateSoloSuppression();
     pollModulators();
+
+    if (midiLearned.exchange (false))
+    {
+        markDirty();
+        sendChangeMessage();
+    }
 
     if (historyPending && juce::Time::getMillisecondCounter() - historyTouched.load() > 450)
         settleHistory();

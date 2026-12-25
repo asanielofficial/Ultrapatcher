@@ -96,7 +96,7 @@ public:
     static constexpr int modIndexOf (int slot) { return slot - kMaxMacros; }
 
     // A panel control can also be bound to one parameter of a modulator (rate, shape, ...).
-    static constexpr int kModParamBase = kTotalSlots, kModParamsEach = 16;
+    static constexpr int kModParamBase = kTotalSlots, kModParamsEach = 24, kLegacyParams = 16;
     static constexpr int modParamSlot (int modulator, int param) { return kModParamBase + modulator * kModParamsEach + param; }
     static constexpr bool isModParamSlot (int slot) { return slot >= kModParamBase; }
     static constexpr int modOfParamSlot (int slot) { return (slot - kModParamBase) / kModParamsEach; }
@@ -108,7 +108,7 @@ public:
     {
         if (isMacroSlot (slot))   return slot < kPoolSize ? slot : 10000 + (slot - kPoolSize);
         if (isModSlot (slot))     { const int m = modIndexOf (slot); return m < 8 ? 128 + m : 30000 + (m - 8); }
-        if (isModParamSlot (slot)) { const int m = modOfParamSlot (slot), p = paramOfParamSlot (slot); return m < 8 ? 1000 + m * kModParamsEach + p : 50000 + (m - 8) * kModParamsEach + p; }
+        if (isModParamSlot (slot)) { const int m = modOfParamSlot (slot), p = paramOfParamSlot (slot); if (p >= kLegacyParams) return 100000 + m * 8 + (p - kLegacyParams); return m < 8 ? 1000 + m * kLegacyParams + p : 50000 + (m - 8) * kLegacyParams + p; }
         return slot;
     }
 
@@ -117,10 +117,11 @@ public:
         if (stored < 0)        return stored;
         if (stored < kPoolSize) return stored;
         if (stored < 136)      return modSlot (stored - 128);
-        if (stored >= 1000 && stored < 1000 + 8 * kModParamsEach) return modParamSlot ((stored - 1000) / kModParamsEach, (stored - 1000) % kModParamsEach);
+        if (stored >= 1000 && stored < 1000 + 8 * kLegacyParams) return modParamSlot ((stored - 1000) / kLegacyParams, (stored - 1000) % kLegacyParams);
+        if (stored >= 100000 && stored < 100000 + kMaxMods * 8) return modParamSlot ((stored - 100000) / 8, kLegacyParams + (stored - 100000) % 8);
         if (stored >= 10000 && stored < 10000 + (kMaxMacros - kPoolSize)) return kPoolSize + (stored - 10000);
         if (stored >= 30000 && stored < 30000 + (kMaxMods - 8)) return modSlot (8 + (stored - 30000));
-        if (stored >= 50000 && stored < 50000 + (kMaxMods - 8) * kModParamsEach) { const int o = stored - 50000; return modParamSlot (8 + o / kModParamsEach, o % kModParamsEach); }
+        if (stored >= 50000 && stored < 50000 + (kMaxMods - 8) * kLegacyParams) { const int o = stored - 50000; return modParamSlot (8 + o / kLegacyParams, o % kLegacyParams); }
         return -1;
     }
 
@@ -292,6 +293,27 @@ public:
     void setPanelSize (int width, int height);
     void setPanelBackground (juce::uint32 colour, const juce::String& image, int fit);
     void setPanelGradient (juce::uint32 colour2, int direction);
+
+    // MIDI learn: a controller message (CC or note) drives a macro. Mapped CCs are used up; notes also go on to the patch.
+    struct MidiBinding
+    {
+        int slot = 0;
+        int kind = 0;               // 0 CC, 1 note
+        int channel = 0;            // 0 any, else 1-16
+        int number = 0;
+        float low = 0.0f, high = 1.0f;
+        int mode = 0;               // 0 absolute, 1 relative (offset binary), 2 toggle, 3 momentary
+        bool invert = false;
+    };
+
+    std::vector<MidiBinding> getMidiBindings() const;
+    void setMidiBinding (const MidiBinding&);            // one binding per macro
+    void removeMidiBinding (int slot);
+    void startMidiLearn (int slot) { learnSlot = slot; sendChangeMessage(); }
+    void stopMidiLearn() { learnSlot = -1; sendChangeMessage(); }
+    int getMidiLearnSlot() const { return learnSlot.load(); }
+    juce::String describeMidi (const MidiBinding&) const;
+    juce::String getLastMidiText() const { const juce::SpinLock::ScopedLockType l (midiLock); return lastMidiText; }
     void setGroupName (int group, const juce::String& name);
 
     // Undo and redo: one history for the whole preset (patch, rack, mappings,
@@ -426,6 +448,7 @@ private:
                        int steps = 0; juce::String stepNames; IconSpec icon; MacroLook look; };   // value < 0: not saved
     struct SavedPatch
     {
+        std::vector<MidiBinding> midi;
         std::vector<SavedNode> nodes;
         std::vector<Cord> cords;
         std::vector<SavedKnob> knobs;
@@ -599,6 +622,16 @@ private:
     std::array<std::atomic<bool>, kMaxMacros> macroShown;
     PoolParameter* hostMacro (int slot) const;   // null for macros the host does not see
     juce::SpinLock mappingLock;
+
+    void learnMidi (juce::MidiBuffer&);
+    void writeMidiMap (juce::XmlElement&) const;
+    static void readMidiMap (const juce::XmlElement&, std::vector<MidiBinding>&);
+    mutable juce::SpinLock midiLock;
+    std::vector<MidiBinding> midiBindings;
+    std::atomic<int> learnSlot { -1 };
+    std::atomic<bool> midiLearned { false };
+    juce::String lastMidiText;
+    int heldNotes = 0;
 
     double currentSampleRate = 44100.0;   // as last prepared, whatever the host reports
 

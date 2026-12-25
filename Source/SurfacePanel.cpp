@@ -4,6 +4,7 @@
 #include "PanelView.h"
 #include "MacroLookEditor.h"
 #include "StripHost.h"
+#include "MidiLearnUi.h"
 
 //==============================================================================
 class SurfacePanel::KnobCell : public juce::Component
@@ -244,6 +245,8 @@ private:
         menu.addItem (1, "Edit mappings...", mapped);
         menu.addItem (2, "Clear mappings", mapped);
         menu.addItem (3, "Reset name");
+        menu.addSeparator();
+        addMidiMenuItems (menu, proc, slot, 20);
 
         juce::Component::SafePointer<KnobCell> safeThis (this);
 
@@ -261,6 +264,7 @@ private:
             else if (result == 3)  safeThis->proc.setSlotCustomName (safeThis->slot, {});
             else if (result == 4)  safeThis->editSteps();
             else if (result == 5)  safeThis->editIcon();
+            else if (result >= 20 && result <= 22) handleMidiMenu (safeThis->proc, safeThis->slot, result, 20, safeThis->mappingsButton.getScreenBounds());
             else if (result == 7)  safeThis->duplicateToEmpty();
             else if (result == 6)  Overlay::show (*safeThis, std::make_unique<MacroLookEditor> (safeThis->proc, safeThis->slot, false), "Macro look");
         });

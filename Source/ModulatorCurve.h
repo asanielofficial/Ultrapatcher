@@ -13,8 +13,30 @@ public:
         startTimerHz (30);
     }
 
+    bool sequencing() const { return mod.type->getIndex() == ModulatorProcessor::sequencer; }
+
     void paint (juce::Graphics& g) override
     {
+        if (sequencing())
+        {
+            auto sr = area();
+            g.fillAll (theme::pal().face);
+            theme::field (g, sr.toNearestInt().expanded (2));
+            const int n = juce::jlimit (2, ModulatorProcessor::kSeqSteps, mod.seqLength->get());
+            const float w = sr.getWidth() / (float) n;
+            const int playing = juce::jlimit (0, n - 1, (int) (mod.phaseOut.load() * (float) n));
+
+            for (int i = 0; i < n; ++i)
+            {
+                const float v = mod.seq[(size_t) i].load();
+                const auto bar = juce::Rectangle<float> (sr.getX() + w * (float) i + 1.0f, sr.getBottom() - v * sr.getHeight(), w - 2.0f, v * sr.getHeight());
+                g.setColour (colour.withAlpha (i == playing ? 1.0f : 0.65f));
+                g.fillRect (bar);
+            }
+
+            return;
+        }
+
         auto r = area();
         g.fillAll (theme::pal().face);
         theme::field (g, r.toNearestInt().expanded (2));
@@ -48,6 +70,15 @@ public:
 
     void mouseDoubleClick (const juce::MouseEvent&) override
     {
+        if (sequencing())
+        {
+            for (int i = 0; i < ModulatorProcessor::kSeqSteps; ++i)
+                mod.seq[(size_t) i].store (ModulatorProcessor::defaultStep (i));
+
+            repaint();
+            return;
+        }
+
         for (int i = 0; i < ModulatorProcessor::kCurvePoints; ++i)
             mod.curve[(size_t) i].store (ModulatorProcessor::defaultCurve (i));
 
@@ -65,6 +96,16 @@ private:
     void set (const juce::MouseEvent& e)
     {
         const auto r = area();
+
+        if (sequencing())
+        {
+            const int n = juce::jlimit (2, ModulatorProcessor::kSeqSteps, mod.seqLength->get());
+            const int i = juce::jlimit (0, n - 1, (int) ((e.position.x - r.getX()) / r.getWidth() * (float) n));
+            mod.seq[(size_t) i].store (juce::jlimit (0.0f, 1.0f, (r.getBottom() - e.position.y) / r.getHeight()));
+            repaint();
+            return;
+        }
+
         const int i = juce::jlimit (0, ModulatorProcessor::kCurvePoints - 1,
                                     juce::roundToInt ((e.position.x - r.getX()) / r.getWidth() * (float) ModulatorProcessor::kCurvePoints));
         mod.curve[(size_t) i].store (juce::jlimit (0.0f, 1.0f, (r.getBottom() - e.position.y) / r.getHeight()));
@@ -118,7 +159,7 @@ inline void addModulatorMenuItems (juce::PopupMenu& m, int base)
 {
     m.addItem (base + 0, "Rename...");
     m.addItem (base + 1, "Colour...");
-    m.addItem (base + 2, "Edit custom curve...");
+    m.addItem (base + 2, "Edit curve or steps...");
     m.addSeparator();
     m.addItem (base + 3, "Duplicate into the next free modulator");
     m.addItem (base + 4, "Move up (swap with the previous)");

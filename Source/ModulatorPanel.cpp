@@ -45,7 +45,7 @@ public:
         shapeBox.addItemList (mod.shape->choices, 1);
         divisionBox.addItemList (mod.division->choices, 1);
 
-        for (auto* s : { &rateSlider, &attackSlider, &releaseSlider, &depthSlider, &offsetSlider, &smoothSlider, &followSlider, &stepsSlider, &widthSlider })
+        for (auto* s : { &rateSlider, &attackSlider, &releaseSlider, &depthSlider, &offsetSlider, &smoothSlider, &followSlider, &stepsSlider, &widthSlider, &decaySlider, &sustainSlider, &seqLenSlider })
         {
             s->setSliderStyle (juce::Slider::LinearBar);
             s->setTextBoxIsEditable (true);
@@ -78,6 +78,16 @@ public:
         followAttachment   = std::make_unique<juce::SliderParameterAttachment> (*mod.follow, followSlider, nullptr);
         stepsAttachment    = std::make_unique<juce::SliderParameterAttachment> (*mod.steps, stepsSlider, nullptr);
         widthAttachment    = std::make_unique<juce::SliderParameterAttachment> (*mod.width, widthSlider, nullptr);
+        decayAttachment    = std::make_unique<juce::SliderParameterAttachment> (*mod.decay, decaySlider, nullptr);
+        sustainAttachment  = std::make_unique<juce::SliderParameterAttachment> (*mod.sustain, sustainSlider, nullptr);
+        seqLenAttachment   = std::make_unique<juce::SliderParameterAttachment> (*mod.seqLength, seqLenSlider, nullptr);
+        seqLenSlider.setTooltip ("How many steps the sequence has");
+        stepsButton.setTooltip ("Draw the level of each step");
+        stepsButton.onClick = [this]
+        {
+            juce::CallOutBox::launchAsynchronously (std::make_unique<CurveEditor> (mod, colour), stepsButton.getScreenBounds(), nullptr);
+        };
+        addChildComponent (stepsButton);
         invertAttachment   = std::make_unique<juce::ButtonParameterAttachment> (*mod.invert, invertButton, nullptr);
         retriggerAttachment = std::make_unique<juce::ButtonParameterAttachment> (*mod.retrigger, retriggerButton, nullptr);
 
@@ -188,6 +198,7 @@ private:
     {
         return { &title, &menuButton, &typeBox, &shapeBox, &divisionBox, &rateSlider, &attackSlider, &releaseSlider,
                  &depthSlider, &offsetSlider, &smoothSlider, &followSlider, &stepsSlider, &widthSlider,
+                 &decaySlider, &sustainSlider, &seqLenSlider, &stepsButton,
                  &syncButton, &invertButton, &retriggerButton };
     }
 
@@ -201,7 +212,8 @@ private:
 
         const int t = mod.type->getIndex();
         const bool lfo = t == ModulatorProcessor::lfo, rnd = t == ModulatorProcessor::random;
-        const bool periodic = lfo || rnd, env = t == ModulatorProcessor::envelope, fol = t == ModulatorProcessor::follower;
+        const bool seqr = t == ModulatorProcessor::sequencer, adsr = t == ModulatorProcessor::adsr;
+        const bool periodic = lfo || rnd || seqr, env = t == ModulatorProcessor::envelope, fol = t == ModulatorProcessor::follower;
         const bool synced = mod.sync->get();
         const int shape = mod.shape->getIndex();
 
@@ -229,7 +241,10 @@ private:
         if (lfo && shape == ModulatorProcessor::steppedShape) rows.push_back ({ &stepsSlider });
         if (lfo && shape == ModulatorProcessor::square)       rows.push_back ({ &widthSlider });
         if (periodic) rows.push_back ({ synced ? (juce::Component*) &divisionBox : (juce::Component*) &rateSlider });
-        if (env)      rows.push_back ({ &attackSlider }), rows.push_back ({ &releaseSlider });
+        if (env || adsr) rows.push_back ({ &attackSlider });
+        if (adsr)     rows.push_back ({ &decaySlider }), rows.push_back ({ &sustainSlider });
+        if (env || adsr) rows.push_back ({ &releaseSlider });
+        if (seqr)     rows.push_back ({ &seqLenSlider }), rows.push_back ({ &stepsButton });
         if (t != ModulatorProcessor::off)
         {
             rows.push_back ({ &depthSlider });
@@ -296,13 +311,16 @@ private:
     juce::TextButton menuButton { "..." };
     juce::TextButton removeButton;
     juce::ComboBox typeBox, shapeBox, divisionBox;
-    juce::Slider rateSlider, attackSlider, releaseSlider, depthSlider, offsetSlider, smoothSlider, followSlider, stepsSlider, widthSlider;
+    juce::Slider rateSlider, attackSlider, releaseSlider, depthSlider, offsetSlider, smoothSlider, followSlider, stepsSlider, widthSlider,
+                 decaySlider, sustainSlider, seqLenSlider;
+    juce::TextButton stepsButton { "Edit steps..." };
     juce::TextButton syncButton { "Sync" }, invertButton { "Inv" }, retriggerButton { "Retrig" };
     juce::Rectangle<int> scopeArea;
 
     std::unique_ptr<juce::ComboBoxParameterAttachment> typeAttachment, shapeAttachment, divisionAttachment;
     std::unique_ptr<juce::SliderParameterAttachment> rateAttachment, attackAttachment, releaseAttachment,
-                                                     depthAttachment, offsetAttachment, smoothAttachment, followAttachment, stepsAttachment, widthAttachment;
+                                                     depthAttachment, offsetAttachment, smoothAttachment, followAttachment, stepsAttachment, widthAttachment,
+                                                     decayAttachment, sustainAttachment, seqLenAttachment;
     std::unique_ptr<juce::ButtonParameterAttachment> syncAttachment, invertAttachment, retriggerAttachment;
     juce::ParameterAttachment typeWatcher, syncWatcher, shapeWatcher;
 

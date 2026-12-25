@@ -14,13 +14,13 @@
 class ModulatorProcessor : public juce::AudioProcessor
 {
 public:
-    enum Type { off = 0, lfo, random, envelope, follower };
+    enum Type { off = 0, lfo, random, envelope, follower, sequencer, adsr };
     enum Shape { sine = 0, triangle, sawUp, sawDown, square, smoothRandom, steppedShape, expUp, expDown, bounce, custom, numShapes };
 
     ModulatorProcessor() : AudioProcessor (BusesProperties())
     {
         addParameter (type = new juce::AudioParameterChoice ({ "type", 1 }, "Type",
-                                                             juce::StringArray { "Off", "LFO", "Random", "Envelope", "Follower" }, 0));
+                                                             juce::StringArray { "Off", "LFO", "Random", "Envelope", "Follower", "Step sequencer", "ADSR (MIDI gate)" }, 0));
         addParameter (shape = new juce::AudioParameterChoice ({ "shape", 1 }, "Shape",
                                                               juce::StringArray { "Sine", "Triangle", "Saw up", "Saw down", "Square", "Smooth random", "Steps", "Exp up", "Exp down", "Bounce", "Custom" }, 0));
 
@@ -56,9 +56,24 @@ public:
         addParameter (steps = new juce::AudioParameterInt ({ "steps", 1 }, "Steps", 2, 16, 4));
         addParameter (width = new juce::AudioParameterFloat ({ "width", 1 }, "Pulse width", juce::NormalisableRange<float> (0.05f, 0.95f), 0.5f));
 
+        addParameter (decay = new juce::AudioParameterFloat (
+            { "decay", 1 }, "Decay", juce::NormalisableRange<float> (1.0f, 2000.0f, 0.0f, 0.4f), 200.0f,
+            juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return juce::String (v, 0) + " ms"; })));
+        addParameter (sustain = new juce::AudioParameterFloat ({ "sustain", 1 }, "Sustain", juce::NormalisableRange<float> (0.0f, 1.0f), 0.7f));
+        addParameter (seqLength = new juce::AudioParameterInt ({ "seqlen", 1 }, "Sequence steps", 2, kSeqSteps, 8));
+
         for (int i = 0; i < kCurvePoints; ++i)
             curve[(size_t) i].store (defaultCurve (i));
+
+        for (int i = 0; i < kSeqSteps; ++i)
+            seq[(size_t) i].store (defaultStep (i));
     }
+
+    static constexpr int kSeqSteps = 32;
+    static float defaultStep (int i) { static const float pattern[] = { 1.0f, 0.3f, 0.6f, 0.3f, 0.85f, 0.3f, 0.5f, 0.2f }; return pattern[i & 7]; }
+
+    // MIDI notes currently held, counted by the owner before advance: the gate of the ADSR.
+    std::atomic<int> gateNotes { 0 };
 
     static constexpr int kCurvePoints = 16;
     static float defaultCurve (int i)   // a rounded hump, so Custom starts as something usable
@@ -113,6 +128,30 @@ public:
             return;
         }
 
+        if (t == adsr)
+        {
+            const bool gate = gateNotes.load() > 0;
+
+            if (gate && ! wasGate)       stage = 1;
+            else if (! gate && wasGate)  stage = 4;
+
+            wasGate = gate;
+            const float ms = (float) (seconds * 1000.0);
+
+            switch (stage)
+            {
+                case 1:  level += ms / juce::jmax (1.0f, attack->get());  if (level >= 1.0f) { level = 1.0f; stage = 2; }  break;
+                case 2:  level -= (1.0f - sustain->get()) * ms / juce::jmax (1.0f, decay->get());  if (level <= sustain->get()) { level = sustain->get(); stage = 3; }  break;
+                case 3:  level = sustain->get(); break;
+                case 4:  level -= ms / juce::jmax (1.0f, release->get());  if (level <= 0.0f) { level = 0.0f; stage = 0; }  break;
+                default: break;
+            }
+
+            phaseOut.store (level);
+            finish (level, seconds);
+            return;
+        }
+
         double p;
 
         if (sync->get())
@@ -150,6 +189,14 @@ public:
         if (t == random)
         {
             finish (held, seconds);
+            return;
+        }
+
+        if (t == sequencer)
+        {
+            const int n = juce::jlimit (2, kSeqSteps, seqLength->get());
+            const int i = juce::jlimit (0, n - 1, (int) (p * (double) n));
+            finish (seq[(size_t) i].load(), seconds);
             return;
         }
 
@@ -240,7 +287,8 @@ public:
 
     // The parameters in order, then the custom curve, name and colour. The first version held only the first
     // eight parameters (with shorter lists of types and shapes); those are converted on load.
-    static constexpr int kCurveMagic = 0x4d4f4443;
+    static constexpr int kCurveMagic = 0x4d4f4443;     // states from before the sequencer: the type list was shorter
+    static constexpr int kStateMagic = 0x4d4f4453;     // current
 
     void getStateInformation (juce::MemoryBlock& dest) override
     {
@@ -250,13 +298,16 @@ public:
         for (auto* p : getParameters())
             out.writeFloat (p->getValue());
 
-        out.writeInt (kCurveMagic);
+        out.writeInt (kStateMagic);
 
         for (auto& c : curve)
             out.writeFloat (c.load());
 
         out.writeString (customName);
         out.writeInt ((int) customColour);
+
+        for (auto& v : seq)
+            out.writeFloat (v.load());
     }
 
     void setStateInformation (const void* data, int size) override
@@ -264,30 +315,41 @@ public:
         juce::MemoryInputStream in (data, (size_t) size, false);
         const int count = in.readInt();
         const bool legacy = count <= 8;
+        std::vector<float> values;
 
         for (int i = 0; i < count && i < getParameters().size() && ! in.isExhausted(); ++i)
+            values.push_back (in.readFloat());
+
+        const int magic = in.isExhausted() ? 0 : in.readInt();
+        const bool oldTypes = magic != kStateMagic;   // type values were scaled for fewer choices
+
+        for (int i = 0; i < (int) values.size(); ++i)
         {
-            float v = in.readFloat();
+            float v = values[(size_t) i];
 
             if (legacy && i == 0)  v = (float) juce::roundToInt (v * 3.0f) / 4.0f;     // 4 types became 5
             if (legacy && i == 1)  v = (float) juce::roundToInt (v * 4.0f) / (float) (numShapes - 1);   // 5 shapes became 11
 
+            if (oldTypes && i == 0)
+                v = (float) juce::roundToInt (v * 4.0f) / (float) (type->choices.size() - 1);   // five types became seven
+
             getParameters()[i]->setValue (v);
         }
 
-        if (legacy)
-        {
-            for (int i = 8; i < getParameters().size(); ++i)
-                getParameters()[i]->setValue (getParameters()[i]->getDefaultValue());
-        }
+        for (int i = (int) values.size(); i < getParameters().size(); ++i)
+            getParameters()[i]->setValue (getParameters()[i]->getDefaultValue());
 
-        if (! in.isExhausted() && in.readInt() == kCurveMagic)
+        if (magic == kCurveMagic || magic == kStateMagic)
         {
             for (auto& c : curve)
                 c.store (in.readFloat());
 
             customName = in.readString();
             customColour = (juce::uint32) in.readInt();
+
+            if (magic == kStateMagic)
+                for (auto& v : seq)
+                    v.store (in.readFloat());
         }
     }
 
@@ -297,6 +359,9 @@ public:
             p->setValue (p->getDefaultValue());
 
         freePhase = lastPhase = 0.0;
+        stage = 0;
+        level = 0.0f;
+        wasGate = false;
         env = 0.0f;
         held = previousHeld = 0.0f;
         smoothed = raw = 0.0f;
@@ -304,6 +369,9 @@ public:
 
         for (int i = 0; i < kCurvePoints; ++i)
             curve[(size_t) i].store (defaultCurve (i));
+
+        for (int i = 0; i < kSeqSteps; ++i)
+            seq[(size_t) i].store (defaultStep (i));
 
         customName = {};
         customColour = 0;
@@ -325,7 +393,11 @@ public:
     juce::AudioParameterInt* follow = nullptr;
     juce::AudioParameterInt* steps = nullptr;
     juce::AudioParameterFloat* width = nullptr;
+    juce::AudioParameterFloat* decay = nullptr;
+    juce::AudioParameterFloat* sustain = nullptr;
+    juce::AudioParameterInt* seqLength = nullptr;
 
+    std::array<std::atomic<float>, kSeqSteps> seq;         // the Step sequencer's levels
     std::array<std::atomic<float>, kCurvePoints> curve;   // the Custom shape; edited from the UI
     std::atomic<float> followValue { 0.0f };               // set by the owner before advance: the macro a Follower watches
     juce::String customName;                               // message thread only
@@ -336,6 +408,9 @@ public:
 
 private:
     double freePhase = 0.0, lastPhase = 0.0, lastPpq = -1.0;
+    int stage = 0;
+    bool wasGate = false;
+    float level = 0.0f;
     float env = 0.0f, held = 0.0f, previousHeld = 0.0f, smoothed = 0.0f, raw = 0.0f;
     juce::Random rng;
 };

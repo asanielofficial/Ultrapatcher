@@ -270,6 +270,21 @@ void UltrapatcherProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
 {
     juce::ScopedNoDenormals noDenormals;
     panelKeys.processNextMidiBuffer (midi, 0, buffer.getNumSamples(), true);
+
+    // notes held count as the gate for ADSR modulators
+    for (const auto meta : midi)
+    {
+        const auto m = meta.getMessage();
+
+        if (m.isNoteOn())            ++heldNotes;
+        else if (m.isNoteOff())      heldNotes = juce::jmax (0, heldNotes - 1);
+        else if (m.isAllNotesOff() || m.isAllSoundOff()) heldNotes = 0;
+    }
+
+    for (int i = 0; i < modCount.load(); ++i)
+        mods[(size_t) i]->gateNotes.store (heldNotes);
+
+    learnMidi (midi);
     advanceModulators (buffer);
     applyPoolToHosted();
 

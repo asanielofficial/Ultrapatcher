@@ -24,6 +24,7 @@ target_sources(Ultrapatcher PRIVATE
     Source/PatchEngine.cpp
     Source/Bundle.cpp
     Source/Mapping.cpp
+    Source/MidiMap.cpp
     Source/RackEngine.cpp
     Source/BuiltIns.cpp
     Source/PanelEngine.cpp

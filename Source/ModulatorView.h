@@ -161,7 +161,7 @@ public:
 
         // with the Custom shape the picture itself is the editor
         if (auto* m = proc.getModulator (index))
-            if (m->type->getIndex() == ModulatorProcessor::lfo && m->shape->getIndex() == ModulatorProcessor::custom
+            if (((m->type->getIndex() == ModulatorProcessor::lfo && m->shape->getIndex() == ModulatorProcessor::custom) || m->type->getIndex() == ModulatorProcessor::sequencer)
                 && (style == waveform || style == filledWave || (isCard (style) && waveArea().contains (e.position))))
             {
                 editingCurve = true;
@@ -205,9 +205,20 @@ private:
             return;
 
         const auto r = (isCard (style) ? waveArea() : getLocalBounds().toFloat().reduced (7.0f));
+        const float level = juce::jlimit (0.0f, 1.0f, (r.getBottom() - e.position.y) / r.getHeight());
+
+        if (m->type->getIndex() == ModulatorProcessor::sequencer)
+        {
+            const int n = juce::jlimit (2, ModulatorProcessor::kSeqSteps, m->seqLength->get());
+            const int s = juce::jlimit (0, n - 1, (int) ((e.position.x - r.getX()) / r.getWidth() * (float) n));
+            m->seq[(size_t) s].store (level);
+            repaint();
+            return;
+        }
+
         const int i = juce::jlimit (0, ModulatorProcessor::kCurvePoints - 1,
                                     juce::roundToInt ((e.position.x - r.getX()) / r.getWidth() * (float) ModulatorProcessor::kCurvePoints));
-        m->curve[(size_t) i].store (juce::jlimit (0.0f, 1.0f, (r.getBottom() - e.position.y) / r.getHeight()));
+        m->curve[(size_t) i].store (level);
         repaint();
     }
 
@@ -266,6 +277,19 @@ private:
                 return x < a ? x / a : juce::jmax (0.0f, 1.0f - (x - a) / r);
             }
             case ModulatorProcessor::follower: return m.followValue.load();
+            case ModulatorProcessor::sequencer:
+            {
+                const int n = juce::jlimit (2, ModulatorProcessor::kSeqSteps, m.seqLength->get());
+                return m.seq[(size_t) juce::jlimit (0, n - 1, (int) (x * (float) n))].load();
+            }
+            case ModulatorProcessor::adsr:
+            {
+                const float a = 0.2f, d = 0.2f, rl = 0.25f, s = m.sustain->get();
+                if (x < a) return x / a;
+                if (x < a + d) return 1.0f - (1.0f - s) * (x - a) / d;
+                if (x < 1.0f - rl) return s;
+                return s * juce::jmax (0.0f, (1.0f - x) / rl);
+            }
             default: break;
         }
 
@@ -539,7 +563,9 @@ private:
                                { &attackSlider, &attackLabel, "Attack", m->attack }, { &releaseSlider, &releaseLabel, "Release", m->release },
                                { &depthSlider, &depthLabel, "Depth", m->depth }, { &offsetSlider, &offsetLabel, "Offset", m->offset },
                                { &smoothSlider, &smoothLabel, "Smooth", m->smooth }, { &followSlider, &followLabel, "Macro", m->follow },
-                               { &stepsSlider, &stepsLabel, "Steps", m->steps }, { &widthSlider, &widthLabel, "Width", m->width } };
+                               { &stepsSlider, &stepsLabel, "Steps", m->steps }, { &widthSlider, &widthLabel, "Width", m->width },
+                               { &decaySlider, &decayLabel, "Decay", m->decay }, { &sustainSlider, &sustainLabel, "Sustain", m->sustain },
+                               { &seqLenSlider, &seqLenLabel, "Steps", m->seqLength } };
 
         size_t i = 0;
 
@@ -573,7 +599,8 @@ private:
     std::vector<juce::Component*> allControls()
     {
         return { &typeBox, &shapeBox, &divisionBox, &rateSlider, &phaseSlider, &attackSlider, &releaseSlider, &depthSlider, &offsetSlider,
-                 &smoothSlider, &followSlider, &stepsSlider, &widthSlider,
+                 &smoothSlider, &followSlider, &stepsSlider, &widthSlider, &decaySlider, &sustainSlider, &seqLenSlider,
+                 &decayLabel, &sustainLabel, &seqLenLabel,
                  &rateLabel, &phaseLabel, &attackLabel, &releaseLabel, &depthLabel, &offsetLabel, &smoothLabel, &followLabel, &stepsLabel, &widthLabel,
                  &syncButton, &invertButton, &retrigButton };
     }
@@ -589,7 +616,9 @@ private:
             return;
 
         const int t = m->type->getIndex(), sh = m->shape->getIndex();
-        const bool isLfo = t == ModulatorProcessor::lfo, isRandom = t == ModulatorProcessor::random, periodic = isLfo || isRandom;
+        const bool isLfo = t == ModulatorProcessor::lfo, isRandom = t == ModulatorProcessor::random;
+        const bool isSeq = t == ModulatorProcessor::sequencer, isAdsr = t == ModulatorProcessor::adsr;
+        const bool periodic = isLfo || isRandom || isSeq;
         const bool isEnv = t == ModulatorProcessor::envelope, isFol = t == ModulatorProcessor::follower, synced = m->sync->get();
 
         for (auto* c : allControls())
@@ -608,7 +637,10 @@ private:
         if (isFol)   rows.push_back ({ { &followSlider, &followLabel } });
         if (periodic) rows.push_back (synced ? std::vector<Item> { { &syncButton, nullptr }, { &divisionBox, nullptr } }
                                              : std::vector<Item> { { &syncButton, nullptr }, { &rateSlider, &rateLabel } });
-        if (isEnv)   { rows.push_back ({ { &attackSlider, &attackLabel } }); rows.push_back ({ { &releaseSlider, &releaseLabel } }); }
+        if (isSeq)   rows.push_back ({ { &seqLenSlider, &seqLenLabel } });
+        if (isEnv || isAdsr) rows.push_back ({ { &attackSlider, &attackLabel } });
+        if (isAdsr)  { rows.push_back ({ { &decaySlider, &decayLabel } }); rows.push_back ({ { &sustainSlider, &sustainLabel } }); }
+        if (isEnv || isAdsr) rows.push_back ({ { &releaseSlider, &releaseLabel } });
         if (isLfo && sh == ModulatorProcessor::steppedShape) rows.push_back ({ { &stepsSlider, &stepsLabel } });
         if (isLfo && sh == ModulatorProcessor::square)       rows.push_back ({ { &widthSlider, &widthLabel } });
 
@@ -652,7 +684,7 @@ private:
 
         const auto txt = textColour;
 
-        for (auto* l : { &rateLabel, &phaseLabel, &attackLabel, &releaseLabel, &depthLabel, &offsetLabel, &smoothLabel, &followLabel, &stepsLabel, &widthLabel })
+        for (auto* l : { &rateLabel, &phaseLabel, &attackLabel, &releaseLabel, &depthLabel, &offsetLabel, &smoothLabel, &followLabel, &stepsLabel, &widthLabel, &decayLabel, &sustainLabel, &seqLenLabel })
         {
             l->setColour (juce::Label::textColourId, txt);
             l->setFont (juce::FontOptions (juce::jmin (textSize, 13.0f)));
@@ -673,10 +705,12 @@ private:
     std::deque<float> history;
 
     juce::ComboBox typeBox, shapeBox, divisionBox;
-    juce::Slider rateSlider, phaseSlider, attackSlider, releaseSlider, depthSlider, offsetSlider, smoothSlider, followSlider, stepsSlider, widthSlider;
-    juce::Label rateLabel, phaseLabel, attackLabel, releaseLabel, depthLabel, offsetLabel, smoothLabel, followLabel, stepsLabel, widthLabel;
+    juce::Slider rateSlider, phaseSlider, attackSlider, releaseSlider, depthSlider, offsetSlider, smoothSlider, followSlider, stepsSlider, widthSlider,
+                 decaySlider, sustainSlider, seqLenSlider;
+    juce::Label rateLabel, phaseLabel, attackLabel, releaseLabel, depthLabel, offsetLabel, smoothLabel, followLabel, stepsLabel, widthLabel,
+                decayLabel, sustainLabel, seqLenLabel;
     juce::ToggleButton syncButton, invertButton, retrigButton;
     std::unique_ptr<juce::ComboBoxParameterAttachment> typeAtt, shapeAtt, divisionAtt;
-    std::array<std::unique_ptr<juce::SliderParameterAttachment>, 10> sliderAtts;
+    std::array<std::unique_ptr<juce::SliderParameterAttachment>, 13> sliderAtts;
     std::unique_ptr<juce::ButtonParameterAttachment> syncAtt, invertAtt, retrigAtt;
 };
