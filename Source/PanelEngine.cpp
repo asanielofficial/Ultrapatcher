@@ -265,6 +265,14 @@ void UltrapatcherProcessor::setPanelGradient (juce::uint32 colour2, int directio
     sendChangeMessage();
 }
 
+void UltrapatcherProcessor::setPanelGuides (std::vector<int> x, std::vector<int> y)
+{
+    panel.guidesX = std::move (x);
+    panel.guidesY = std::move (y);
+    markDirty();
+    sendChangeMessage();
+}
+
 void UltrapatcherProcessor::setGroupName (int group, const juce::String& name)
 {
     auto& names = panel.groupNames;

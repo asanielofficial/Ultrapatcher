@@ -293,6 +293,7 @@ public:
     void setPanelSize (int width, int height);
     void setPanelBackground (juce::uint32 colour, const juce::String& image, int fit);
     void setPanelGradient (juce::uint32 colour2, int direction);
+    void setPanelGuides (std::vector<int> x, std::vector<int> y);
 
     // MIDI learn: a controller message (CC or note) drives a macro. Mapped CCs are used up; notes also go on to the patch.
     struct MidiBinding

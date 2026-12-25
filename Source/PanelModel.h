@@ -53,6 +53,7 @@ struct PanelWidget
     int borderWidth = 0;
     bool shadow = false;
     int opacity = 100;                 // percent
+    int rotation = 0;                  // degrees, -180..180, turning the whole control around its centre
     juce::uint32 trackColour = 0;      // sliders and knobs: the groove or ring
     juce::uint32 thumbColour = 0;      // sliders and knobs: the handle
 
@@ -111,7 +112,7 @@ struct PanelWidget
             && keyLink == o.keyLink && keyBar == o.keyBar && meterMode == o.meterMode && meterHold == o.meterHold
             && guiNode == o.guiNode && fontStyle == o.fontStyle && fontName == o.fontName && radius == o.radius
             && bgColour == o.bgColour && borderColour == o.borderColour && borderWidth == o.borderWidth && shadow == o.shadow
-            && opacity == o.opacity && trackColour == o.trackColour && thumbColour == o.thumbColour
+            && opacity == o.opacity && rotation == o.rotation && trackColour == o.trackColour && thumbColour == o.thumbColour
             && valueFormat == o.valueFormat && unit == o.unit && rangeLow == o.rangeLow && rangeHigh == o.rangeHigh && valueCurve == o.valueCurve
             && name == o.name && locked == o.locked && hidden == o.hidden && group == o.group
             && layerColour == o.layerColour && page == o.page && gotoPage == o.gotoPage && condMode == o.condMode && condSlot == o.condSlot && condLevel == o.condLevel;
@@ -226,6 +227,7 @@ struct PanelLayout
     int backgroundFit = 0;              // see pictureFitNames
     bool hideLabels = false;            // every control's caption at once
     std::vector<PanelLink> links;       // later ones win
+    std::vector<int> guidesX, guidesY;  // snapping guide lines (design pixels); drawn only while editing
 };
 
 inline juce::StringArray pictureFitNames() { return { "Fit", "Stretch", "Fill", "Tile" }; }
@@ -587,6 +589,12 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
     {
         e->setAttribute ("background2", juce::String ((juce::int64) panel.background2));
         e->setAttribute ("gradientDirection", panel.gradientDirection);
+
+        {
+            auto join = [] (const std::vector<int>& v) { juce::StringArray a; for (int n : v) a.add (juce::String (n)); return a.joinIntoString (","); };
+            if (! panel.guidesX.empty()) e->setAttribute ("guidesX", join (panel.guidesX));
+            if (! panel.guidesY.empty()) e->setAttribute ("guidesY", join (panel.guidesY));
+        }
     }
 
     for (const auto& pg : panel.pages)
@@ -641,6 +649,7 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         if (w.borderWidth)             we->setAttribute ("borderWidth", w.borderWidth);
         if (w.shadow)                  we->setAttribute ("shadow", true);
         if (w.opacity != 100)          we->setAttribute ("opacity", w.opacity);
+        if (w.rotation != 0)           we->setAttribute ("rotation", w.rotation);
         if (w.trackColour)             we->setAttribute ("track", juce::String ((juce::int64) w.trackColour));
         if (w.thumbColour)             we->setAttribute ("thumb", juce::String ((juce::int64) w.thumbColour));
         if (w.valueFormat)             we->setAttribute ("valueFormat", w.valueFormat);
@@ -742,6 +751,12 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
     panel.background2 = (juce::uint32) e->getStringAttribute ("background2", "0").getLargeIntValue();
     panel.gradientDirection = juce::jlimit (0, 3, e->getIntAttribute ("gradientDirection", 0));
 
+    {
+        auto split = [] (const juce::String& t) { std::vector<int> v; for (auto& a : juce::StringArray::fromTokens (t, ",", "")) if (a.isNotEmpty()) v.push_back (a.getIntValue()); return v; };
+        panel.guidesX = split (e->getStringAttribute ("guidesX"));
+        panel.guidesY = split (e->getStringAttribute ("guidesY"));
+    }
+
     for (auto* pe : e->getChildWithTagNameIterator ("PAGE"))
     {
         PanelLayout::PageInfo pg;
@@ -801,6 +816,7 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.borderWidth = juce::jlimit (0, 12, we->getIntAttribute ("borderWidth", 0));
         w.shadow = we->getBoolAttribute ("shadow", false);
         w.opacity = juce::jlimit (10, 100, we->getIntAttribute ("opacity", 100));
+        w.rotation = juce::jlimit (-180, 180, we->getIntAttribute ("rotation", 0));
         w.trackColour = (juce::uint32) we->getStringAttribute ("track", "0").getLargeIntValue();
         w.thumbColour = (juce::uint32) we->getStringAttribute ("thumb", "0").getLargeIntValue();
         w.valueFormat = juce::jlimit (0, 5, we->getIntAttribute ("valueFormat", 0));

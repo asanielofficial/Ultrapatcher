@@ -149,6 +149,15 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### What is new in 0.21
+
+- **MIDI learn.** Right-click a macro, choose *MIDI learn*, and move a controller or press a key. Each binding has a channel, a CC or note, a range, an invert switch and a mode (absolute, relative, toggle or momentary). Mapped CCs are used up; notes still pass through. Bindings are saved with the preset. There is no MIDI feedback to controllers yet.
+- **Step sequencer and ADSR modulators.** Two new modulator types. The sequencer has up to 32 steps that you draw as bars (use *Edit curve or steps...* or draw directly in a panel modulator). The ADSR follows the MIDI notes that are held.
+- **Interface mode (F11).** Hides the toolbar and lists so the panel fills the window. Esc leaves it.
+- **Pages.** A panel can have several pages with tabs. Each control sits on one page or on every page, and a button with no source can jump to a page.
+- **Templates.** Right-click the panel, choose *Templates*: macro pad, mixer, synth, effect strip.
+- **Rotation, and guides.** Rotate any control from the look details. Right-click the panel to add vertical or horizontal guides; controls snap to them while you drag.
+
 ### Panel editor and layers (0.20)
 
 - **Layers** is now a tree: groups fold their controls underneath, with a search box, double-click to rename a layer or group, Shift-click for a range and Ctrl-click to add. Drag a row to reorder it, or onto a group row to move it into that group. Each row has an eye and a lock (on a group they act on all of its controls), a badge in the control's colour or its colour tag, and an "if" mark when it has a visibility rule. Right-click for group, duplicate, delete, front/back, select all of one type, hide others (solo), show or unlock all, colour tags and opacity.

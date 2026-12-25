@@ -904,6 +904,12 @@ public:
     // Opacity, and what a hidden control does: gone in the finished panel, faint while designing.
     void applyFade()
     {
+        if (widget.rotation != 0)
+            setTransform (juce::AffineTransform::rotation (juce::degreesToRadians ((float) widget.rotation),
+                                                           (float) widget.bounds.getCentreX(), (float) widget.bounds.getCentreY()));
+        else if (! getTransform().isIdentity())
+            setTransform ({});
+
         setAlpha ((float) widget.opacity / 100.0f * ((widget.hidden || condHidden) && editing ? 0.35f : 1.0f));
         const bool show = shouldShow();
 
@@ -2818,7 +2824,112 @@ public:
 
         menu.addSeparator();
         menu.addSubMenu ("Components", componentsMenu (position));
+        menu.addSubMenu ("Templates", templatesMenu (position));
+        menu.addSeparator();
+        {
+            const auto lay = proc.getPanel();
+            menu.addItem ("Add vertical guide here", [safe, position] { if (safe != nullptr) safe->addGuide (true, position.x); });
+            menu.addItem ("Add horizontal guide here", [safe, position] { if (safe != nullptr) safe->addGuide (false, position.y); });
+            menu.addItem ("Clear all guides", ! lay.guidesX.empty() || ! lay.guidesY.empty(), false, [safe]
+            {
+                if (safe != nullptr) { safe->proc.rememberPanel(); safe->proc.setPanelGuides ({}, {}); safe->repaint(); }
+            });
+        }
         return menu;
+    }
+
+    // Built-in starter layouts. Each is a set of controls wired to macros 1..8 that
+    // lands at the click position and can then be restyled like anything else.
+    static std::vector<PanelWidget> buildTemplate (int which)
+    {
+        std::vector<PanelWidget> out;
+        auto add = [&out] (WidgetType type, int x, int y, int w, int h, const juce::String& caption, int slot = -1, int style = 0)
+        {
+            PanelWidget c;
+            c.type = type;
+            c.bounds = { x, y, w, h };
+            c.caption = caption;
+            c.slot = slot;
+            c.style = style;
+            out.push_back (c);
+        };
+
+        switch (which)
+        {
+            case 0: // Macro pad: 2 rows of 4 knobs
+                for (int i = 0; i < 8; ++i)
+                    add (WidgetType::knob, (i % 4) * 100, (i / 4) * 130, 90, 120, "Macro " + juce::String (i + 1), i);
+                break;
+
+            case 1: // Mixer: 4 faders with a button under each
+                for (int i = 0; i < 4; ++i)
+                {
+                    add (WidgetType::sliderV, i * 80, 0, 70, 220, "Ch " + juce::String (i + 1), i);
+                    add (WidgetType::button, i * 80 + 5, 230, 60, 30, "Mute", i + 4);
+                }
+                break;
+
+            case 2: // Synth: filter, envelope and a keyboard
+                add (WidgetType::label, 0, 0, 200, 24, "Filter");
+                add (WidgetType::knob, 0, 28, 90, 120, "Cutoff", 0);
+                add (WidgetType::knob, 100, 28, 90, 120, "Resonance", 1);
+                add (WidgetType::label, 220, 0, 380, 24, "Envelope");
+                for (int i = 0; i < 4; ++i)
+                    add (WidgetType::knob, 220 + i * 100, 28, 90, 120, juce::String ("ADSR").substring (i, i + 1) + (i == 0 ? "ttack" : i == 1 ? "ecay" : i == 2 ? "ustain" : "elease"), 2 + i);
+                add (WidgetType::keyboard, 0, 160, 600, 90, "Keys");
+                break;
+
+            case 3: // Effect rack strip: knobs, XY pad and meter
+                add (WidgetType::knob, 0, 0, 90, 120, "Drive", 0);
+                add (WidgetType::knob, 100, 0, 90, 120, "Tone", 1);
+                add (WidgetType::knob, 200, 0, 90, 120, "Mix", 2);
+                add (WidgetType::xy, 310, 0, 160, 160, "Morph", 3);
+                out.back().slot2 = 4;
+                add (WidgetType::levelMeter, 480, 0, 40, 160, "Out");
+                break;
+        }
+
+        return out;
+    }
+
+    void addGuide (bool vertical, int at)
+    {
+        auto lay = proc.getPanel();
+        proc.rememberPanel();
+        (vertical ? lay.guidesX : lay.guidesY).push_back (at);
+        proc.setPanelGuides (lay.guidesX, lay.guidesY);
+        repaint();
+    }
+
+    juce::PopupMenu templatesMenu (juce::Point<int> position)
+    {
+        juce::PopupMenu menu;
+        juce::Component::SafePointer<PanelContent> safe (this);
+        const char* names[] = { "Macro pad (8 knobs)", "Mixer (4 faders)", "Synth (filter, envelope, keys)", "Effect strip (knobs, XY, meter)" };
+
+        for (int i = 0; i < 4; ++i)
+            menu.addItem (names[i], [safe, i, position]
+            {
+                if (safe != nullptr)
+                    safe->insertTemplate (i, position);
+            });
+
+        return menu;
+    }
+
+    void insertTemplate (int which, juce::Point<int> position)
+    {
+        proc.rememberPanel();
+        selection.clear();
+
+        for (auto w : buildTemplate (which))
+        {
+            w.bounds = w.bounds.translated (position.x, position.y);
+            selection.insert (proc.addWidget (w));
+        }
+
+        refresh();
+        changed();
     }
 
     // Reusable pieces: a selection saved under a name, dropped into any panel later.
@@ -2921,6 +3032,15 @@ public:
             drawPicture (g, backgroundPicture, getLocalBounds(), backgroundFit);
 
         classic::bevel (g, getLocalBounds(), false);
+
+        if (editing)
+        {
+            const auto lay = proc.getPanel();
+            g.setColour (juce::Colour (0xff22d3ee).withAlpha (0.8f));
+
+            for (int x : lay.guidesX) g.fillRect (x, 0, 1, getHeight());
+            for (int y : lay.guidesY) g.fillRect (0, y, getWidth(), 1);
+        }
 
         if (editing && showGrid)
         {
@@ -3230,6 +3350,22 @@ public:
             const auto origin = startBounds[active].getPosition();
             const auto target = origin + delta;
             delta = juce::Point<int> ((target.x + grid / 2) / grid * grid, (target.y + grid / 2) / grid * grid) - origin;
+        }
+
+        {
+            // guides pull the grabbed control's edges and centre within a few pixels
+            const auto lay = proc.getPanel();
+            const auto moved = startBounds[active].translated (delta.x, delta.y);
+            auto pull = [] (const std::vector<int>& guides, int a, int b, int c, int& d)
+            {
+                int best = 7;
+
+                for (int gd : guides)
+                    for (int edge : { a, b, c })
+                        if (std::abs (gd - edge) < best) { best = std::abs (gd - edge); d += gd - edge; edge = gd; }
+            };
+            pull (lay.guidesX, moved.getX(), moved.getCentreX(), moved.getRight(), delta.x);
+            pull (lay.guidesY, moved.getY(), moved.getCentreY(), moved.getBottom(), delta.y);
         }
 
         int minX = 1 << 30, minY = 1 << 30, maxR = 0, maxB = 0;

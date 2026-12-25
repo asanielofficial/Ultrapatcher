@@ -116,6 +116,8 @@ public:
         addRow ("Shadow", { &shadowButton });
         slider (opacitySlider, 10, 100, 1, "%");
         addRow ("Opacity", { &opacitySlider });
+        slider (rotationSlider, -180, 180, 1, " deg");
+        addRow ("Rotation", { &rotationSlider });
         swatches::setUp (trackBox, "Auto", [this] (juce::uint32 c) { apply ("track", [c] (PanelWidget& w) { w.trackColour = c; }); });
         addRow ("Track / groove colour", { &trackBox });
         swatches::setUp (thumbBox, "Auto", [this] (juce::uint32 c) { apply ("thumb", [c] (PanelWidget& w) { w.thumbColour = c; }); });
@@ -216,6 +218,7 @@ private:
         radiusSlider.onValueChange = [this] { const int v = (int) radiusSlider.getValue(); apply ("radius", [v] (PanelWidget& w) { w.radius = v; }); };
         borderSlider.onValueChange = [this] { const int v = (int) borderSlider.getValue(); apply ("borderWidth", [v] (PanelWidget& w) { w.borderWidth = v; }); };
         shadowButton.onClick = [this] { const bool v = shadowButton.getToggleState(); apply ("shadow", [v] (PanelWidget& w) { w.shadow = v; }); };
+        rotationSlider.onValueChange = [this] { const int v = (int) rotationSlider.getValue(); apply ("rotation", [v] (PanelWidget& w) { w.rotation = v; }); };
         opacitySlider.onValueChange = [this] { const int v = (int) opacitySlider.getValue(); apply ("opacity", [v] (PanelWidget& w) { w.opacity = v; }); };
         formatBox.onChange = [this] { const int v = formatBox.getSelectedId() - 1; apply ("format", [v] (PanelWidget& w) { w.valueFormat = v; }); };
         unitEdit.onTextChange = [this] { const auto v = unitEdit.getText(); apply ("unit", [v] (PanelWidget& w) { w.unit = v; }); };
@@ -325,6 +328,7 @@ private:
         borderSlider.setValue (w.borderWidth, juce::dontSendNotification);
         shadowButton.setToggleState (w.shadow, juce::dontSendNotification);
         opacitySlider.setValue (w.opacity, juce::dontSendNotification);
+        rotationSlider.setValue (w.rotation, juce::dontSendNotification);
         swatches::show (trackBox, w.trackColour);
         swatches::show (thumbBox, w.thumbColour);
         formatBox.setSelectedId (w.valueFormat + 1, juce::dontSendNotification);
@@ -362,7 +366,7 @@ private:
 
     juce::ComboBox fontBox, bgBox, borderBox, trackBox, thumbBox, formatBox, presetBox;
     juce::ToggleButton boldButton, italicButton, shadowButton, lockButton, hideButton;
-    juce::Slider radiusSlider, borderSlider, opacitySlider, lowSlider, highSlider, curveSlider;
+    juce::Slider rotationSlider, radiusSlider, borderSlider, opacitySlider, lowSlider, highSlider, curveSlider;
     juce::TextEditor unitEdit, nameEdit, presetName;
     juce::TextButton applyPresetButton, deletePresetButton, savePresetButton;
 };
