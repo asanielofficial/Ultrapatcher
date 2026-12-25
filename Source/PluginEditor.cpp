@@ -858,6 +858,9 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
         addAndMakeVisible (c);
 
     viewButton.onClick = [this] { showViewMenu(); };
+    interfaceExit.setTooltip ("Leave interface mode (Esc or F11)");
+    interfaceExit.onClick = [this] { setInterfaceMode (false); };
+    addChildComponent (interfaceExit);
     undoButton.onClick = [this] { proc.undo(); };
     redoButton.onClick = [this] { proc.redo(); };
     historyButton.onClick = [this] { showHistoryMenu(); };
@@ -1028,6 +1031,14 @@ void UltrapatcherEditor::paintOverChildren (juce::Graphics& g)
 
 void UltrapatcherEditor::resized()
 {
+    if (interfaceMode)
+    {
+        panelView.setBounds (getLocalBounds().reduced (6));
+        interfaceExit.setBounds (getLocalBounds().removeFromTop (22).removeFromRight (48).reduced (2));
+        interfaceExit.toFront (false);
+        return;
+    }
+
     auto area = getLocalBounds().reduced (10);
 
     auto bar = area.removeFromTop (30);
@@ -1861,6 +1872,7 @@ void UltrapatcherEditor::showViewMenu()
     };
 
     item (menu, "Plugin and parameter list", options.showLeft, [] (UiOptions& o) { o.showLeft = ! o.showLeft; });
+    menu.addItem ("Interface mode (F11)", true, interfaceMode, [safe] { if (safe != nullptr) safe->setInterfaceMode (! safe->interfaceMode); });
     item (menu, "Macros and modulators", options.showBottom, [] (UiOptions& o) { o.showBottom = ! o.showBottom; });
 
     for (int percent : { 75, 90, 100, 110, 125, 150, 175, 200 })
@@ -1910,9 +1922,17 @@ void UltrapatcherEditor::updateVisibility()
 {
     const bool rack = proc.getMode() == RackMode::rack;
     const bool playing = showingPanel && ! panelView.isEditing();
-    const bool showLeft = ! playing && options.showLeft;
+    const bool showLeft = ! playing && options.showLeft && ! interfaceMode;
     const bool patchView = ! showingPanel;
     const bool showBottom = patchView && options.showBottom;
+
+    for (auto* c : std::initializer_list<juce::Component*> { &patcherButton, &rackButton, &panelButton, &scanButton, &addButton, &removeButton, &openButton,
+                                                              &bypassButton, &pinButton, &nodeButton, &undoButton, &redoButton, &historyButton, &presetPrev,
+                                                              &presetNameButton, &presetNext, &presetSave, &presetMenuButton, &libraryButton, &settingsButton,
+                                                              &updateButton, &viewButton, &statusLabel })
+        c->setVisible (! interfaceMode);
+
+    interfaceExit.setVisible (interfaceMode);
 
     canvasView.setVisible (patchView && ! rack);
     rackView.setVisible (patchView && rack);
@@ -2045,8 +2065,39 @@ void UltrapatcherEditor::showHistoryMenu()
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&historyButton));
 }
 
+void UltrapatcherEditor::setInterfaceMode (bool on)
+{
+    if (interfaceMode == on)
+        return;
+
+    interfaceMode = on;
+
+    if (on)
+    {
+        panelView.setEditing (false);
+        showPanelView (true);
+    }
+
+    updateVisibility();
+    resized();
+    repaint();
+    grabKeyboardFocus();
+}
+
 bool UltrapatcherEditor::keyPressed (const juce::KeyPress& key)
 {
+    if (key == juce::KeyPress::F11Key)
+    {
+        setInterfaceMode (! interfaceMode);
+        return true;
+    }
+
+    if (interfaceMode && key == juce::KeyPress::escapeKey)
+    {
+        setInterfaceMode (false);
+        return true;
+    }
+
     const auto mods = key.getModifiers();
 
     if (! mods.isCommandDown() && ! mods.isCtrlDown())

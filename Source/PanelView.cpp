@@ -905,7 +905,7 @@ public:
     void applyFade()
     {
         setAlpha ((float) widget.opacity / 100.0f * ((widget.hidden || condHidden) && editing ? 0.35f : 1.0f));
-        const bool show = (! widget.hidden && ! condHidden) || editing;
+        const bool show = shouldShow();
 
         if (show != wasShown)
         {
@@ -914,7 +914,9 @@ public:
         }
     }
 
-    bool shouldShow() const { return (! widget.hidden && ! condHidden) || editing; }
+    bool onThisPage() const { return widget.page < 0 || widget.page == proc.getPanelPage(); }
+    bool shouldShow() const { return onThisPage() && ((! widget.hidden && ! condHidden) || editing); }
+    void pageChanged() { applyFade(); }
 
     // Conditional visibility follows a macro or modulator while the panel is in use.
     void updateCondition()
@@ -1894,7 +1896,11 @@ private:
                 button->getProperties().set ("textSize", widget.textSize);
                 addAndMakeVisible (*button);
 
-                if (param == nullptr)
+                if (param == nullptr && widget.gotoPage >= 0)
+                {
+                    button->onClick = [this] { proc.setPanelPage (widget.gotoPage); };
+                }
+                else if (param == nullptr)
                 {
                     button->setEnabled (false);
                 }
@@ -2258,6 +2264,14 @@ public:
         views = std::move (ordered);   // anything left in the old list is destroyed here
 
         background = layout.background;
+
+        {
+            const int page = proc.getPanelPage();
+
+            if (juce::isPositiveAndBelow (page, (int) layout.pages.size()) && layout.pages[(size_t) page].background != 0)
+                background = layout.pages[(size_t) page].background;
+        }
+
         background2 = layout.background2;
         gradientDirection = layout.gradientDirection;
         backgroundFit = layout.backgroundFit;
@@ -2355,12 +2369,23 @@ public:
         changed();
     }
 
+    void pageChanged()
+    {
+        for (auto& v : views)
+            v->pageChanged();
+
+        selection.clear();
+        refresh();
+        changed();
+    }
+
     void selectAll()
     {
         selection.clear();
 
         for (auto& v : views)
-            selection.insert (v->getWidget().id);
+            if (v->onThisPage())
+                selection.insert (v->getWidget().id);
 
         changed();
     }
@@ -2371,7 +2396,7 @@ public:
             selection.clear();
 
         for (auto& v : views)
-            if (area.intersects (v->getBounds()))
+            if (v->onThisPage() && area.intersects (v->getBounds()))
                 selection.insert (v->getWidget().id);
 
         changed();
@@ -3096,7 +3121,7 @@ public:
             selection = marqueeBase;
 
             for (auto& v : views)
-                if (juce::Rectangle<int> (marqueeStart, marqueeEnd).intersects (v->getBounds()))
+                if (v->onThisPage() && juce::Rectangle<int> (marqueeStart, marqueeEnd).intersects (v->getBounds()))
                     selection.insert (v->getWidget().id);
 
             changed();
@@ -3612,6 +3637,16 @@ public:
             content.refresh();
         });
         visibilityButton.onClick = [this] { showVisibilityMenu(); };
+        pageBox.onChange = [this]
+        {
+            if (! populating)
+                change ("page", [this] (PanelWidget& w) { w.page = pageBox.getSelectedId() - 2; });
+        };
+        gotoBox.onChange = [this]
+        {
+            if (! populating)
+                change ("jump", [this] (PanelWidget& w) { w.gotoPage = gotoBox.getSelectedId() - 2; });
+        };
         lookDetailsButton.onClick = [this]
         {
             juce::Component::SafePointer<PanelInspector> safe (this);
@@ -3962,6 +3997,27 @@ public:
         gradientRow.setVisible (panelMode);
         visibilityRow.setVisible (single);
 
+        {
+            const int pageCount = proc.getPanel().pageCount();
+            populating = true;
+            pageBox.clear (juce::dontSendNotification);
+            gotoBox.clear (juce::dontSendNotification);
+            pageBox.addItem ("Every page", 1);
+            gotoBox.addItem ("Nowhere", 1);
+
+            for (int i = 0; i < pageCount; ++i)
+            {
+                pageBox.addItem (proc.getPanelPageName (i), i + 2);
+                gotoBox.addItem (proc.getPanelPageName (i), i + 2);
+            }
+
+            pageBox.setSelectedId (current.page + 2, juce::dontSendNotification);
+            gotoBox.setSelectedId (current.gotoPage + 2, juce::dontSendNotification);
+            populating = false;
+            pageRow.setVisible (single && pageCount > 1);
+            gotoRow.setVisible (single && pageCount > 1 && type == WidgetType::button && current.slot < 0);
+        }
+
         for (auto* b : { &duplicateButton, &deleteButton, &frontButton, &backButton })
             b->setVisible (! panelMode);
 
@@ -4052,7 +4108,7 @@ private:
         return { &captionRow, &labelRow, &iconRow, &sourceRow, &source2Row, &styleRow, &modeRow, &holdRow, &audioRow, &speedRow,
                  &smoothingRow, &rangeRow, &octavesRow, &lowRow, &linkRow, &keyBarRow, &guiRow, &momentaryRow, &lookTicksRow, &lookGlowRow, &lookRoundRow, &lookThickRow, &themeRow, &lookDetailsRow, &itemsRow, &ticksRow, &pictureRow, &colourRow, &textColourRow, &textSizeRow,
                  &valueRow, &linksRow, &positionRow, &sizeRow, &hideLabelsRow, &macroLooksRow, &backgroundRow, &backgroundPictureRow,
-                 &backgroundFitRow, &gradientRow, &visibilityRow };
+                 &backgroundFitRow, &gradientRow, &visibilityRow, &pageRow, &gotoRow };
     }
 
     void showVisibilityMenu()
@@ -4260,7 +4316,8 @@ private:
     juce::ToggleButton valueToggle { "Show value" }, labelToggle { "Show the text" },
                        hideLabelsToggle { "Hide every control's text" };
     juce::TextButton macroLooksButton { "Macro looks..." };
-    juce::ComboBox gradientBox, gradientDirBox;
+    juce::ComboBox gradientBox, gradientDirBox, pageBox, gotoBox;
+    bool populating = false;
     juce::TextButton visibilityButton { "Always shown" };
     juce::TextButton iconButton, ticksButton, linksButton, lookDetailsButton { "Fonts, border, value format..." };
     juce::ComboBox audioBox, speedBox, smoothingBox, rangeBox, octavesBox, lowBox, linkBox, modeBox;
@@ -4296,6 +4353,8 @@ private:
         lookRoundRow { "Corners", { &roundedOpt } }, lookThickRow { "Line weight", { &thickBox } }, themeRow { "Theme", { &themeBox } }, lookDetailsRow { "More", { &lookDetailsButton } },
         gradientRow { "Gradient to", { &gradientBox, &gradientDirBox } },
         visibilityRow { "Show when", { &visibilityButton } },
+        pageRow { "On page", { &pageBox } },
+        gotoRow { "Jump to page", { &gotoBox } },
         hideLabelsRow { "Labels", { &hideLabelsToggle } },
         macroLooksRow { "Macros", { &macroLooksButton } };
 };
@@ -4375,9 +4434,14 @@ public:
                    || (w.slot >= 0 && proc.getSourceName (w.slot).toLowerCase().contains (query));
         };
 
+        const int page = proc.getPanelPage();
+
         for (auto it = layout.widgets.rbegin(); it != layout.widgets.rend(); ++it)
         {
             const auto& w = *it;
+
+            if (w.page >= 0 && w.page != page)
+                continue;
 
             if (w.group != 0 && query.isEmpty())
             {
@@ -4387,7 +4451,7 @@ public:
 
                     if (! collapsed.count (w.group))
                         for (auto m = layout.widgets.rbegin(); m != layout.widgets.rend(); ++m)
-                            if (m->group == w.group)
+                            if (m->group == w.group && (m->page < 0 || m->page == page))
                                 rows.push_back ({ false, w.group, m->id });
                 }
             }
@@ -4950,6 +5014,145 @@ private:
     juce::TextButton raiseButton { "Forward" }, lowerButton { "Back" }, groupButton { "Group" };
 };
 
+// The tabs along the top of a panel with more than one page. While designing, right-click a tab for its menu and
+// use + for another page.
+class PageBar : public juce::Component
+{
+public:
+    explicit PageBar (UltrapatcherProcessor& p) : proc (p) {}
+
+    bool wanted (bool editing) const { return editing || proc.getPanel().pageCount() > 1; }
+    void setEditing (bool e) { editing = e; repaint(); }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& pal = theme::pal();
+        const int count = proc.getPanel().pageCount();
+        rects.clear();
+        int x = 0;
+        g.setFont (juce::FontOptions (13.0f));
+
+        for (int i = 0; i < count; ++i)
+        {
+            const auto name = proc.getPanelPageName (i);
+            const int w = juce::jmax (64, juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), name) + 26);
+            const auto r = juce::Rectangle<int> (x, 2, w, getHeight() - 2);
+            rects.push_back (r);
+            const bool on = i == proc.getPanelPage();
+            g.setColour (pal.text.withAlpha (on ? 0.30f : 0.10f));
+            g.fillRoundedRectangle (r.toFloat(), 4.0f);
+
+            if (on)
+            {
+                g.setColour (pal.text.withAlpha (0.9f));
+                g.fillRect (r.getX() + 6, r.getBottom() - 3, r.getWidth() - 12, 2);
+            }
+
+            g.setColour (pal.text);
+            g.setFont (juce::FontOptions (13.0f, on ? juce::Font::bold : juce::Font::plain));
+            g.drawText (name, r, juce::Justification::centred, true);
+            x += w + 3;
+        }
+
+        plusRect = {};
+
+        if (editing)
+        {
+            plusRect = { x + 4, 2, 28, getHeight() - 2 };
+            g.setColour (pal.text.withAlpha (0.7f));
+            g.drawRoundedRectangle (plusRect.toFloat().reduced (0.5f), 4.0f, 1.0f);
+            const auto c = plusRect.getCentre().toFloat();
+            g.drawLine (c.x - 5, c.y, c.x + 5, c.y, 1.6f);
+            g.drawLine (c.x, c.y - 5, c.x, c.y + 5, 1.6f);
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (editing && plusRect.contains (e.getPosition()))
+        {
+            proc.rememberPanel ("add page");
+            proc.addPanelPage();
+            return;
+        }
+
+        for (int i = 0; i < (int) rects.size(); ++i)
+            if (rects[(size_t) i].contains (e.getPosition()))
+            {
+                if (e.mods.isPopupMenu() && editing)
+                    showMenu (i);
+                else
+                    proc.setPanelPage (i);
+
+                return;
+            }
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (! editing)
+            return;
+
+        for (int i = 0; i < (int) rects.size(); ++i)
+            if (rects[(size_t) i].contains (e.getPosition()))
+                rename (i);
+    }
+
+private:
+    void rename (int page)
+    {
+        if (proc.getPanel().pageCount() <= 1)
+            return;
+
+        auto* w = new juce::AlertWindow ("Rename page", {}, juce::MessageBoxIconType::NoIcon);
+        w->addTextEditor ("name", proc.getPanelPageName (page), "Name");
+        w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        auto* procPtr = &proc;
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([w, procPtr, page] (int r)
+        {
+            const auto name = w->getTextEditorContents ("name").trim();
+            delete w;
+
+            if (r == 1 && name.isNotEmpty())
+            {
+                procPtr->rememberPanel ("rename page");
+                procPtr->renamePanelPage (page, name);
+            }
+        }), false);
+    }
+
+    void showMenu (int page)
+    {
+        juce::PopupMenu menu;
+        auto* procPtr = &proc;
+        juce::Component::SafePointer<PageBar> safe (this);
+        const int count = proc.getPanel().pageCount();
+
+        menu.addItem ("Rename...", count > 1, false, [safe, page] { if (safe != nullptr) safe->rename (page); });
+        menu.addItem ("Add page", [procPtr] { procPtr->rememberPanel ("add page"); procPtr->addPanelPage(); });
+        menu.addItem ("Move left", page > 0 && count > 1, false, [procPtr, page] { procPtr->rememberPanel ("move page"); procPtr->movePanelPage (page, -1); });
+        menu.addItem ("Move right", page < count - 1 && count > 1, false, [procPtr, page] { procPtr->rememberPanel ("move page"); procPtr->movePanelPage (page, 1); });
+
+        juce::PopupMenu colours;
+        const std::pair<const char*, juce::uint32> tints[] = { { "Same as the panel", 0 }, { "Charcoal", 0xff1d2026 }, { "Navy", 0xff16233a }, { "Forest", 0xff17301f },
+                                                               { "Plum", 0xff2e1b33 }, { "Rust", 0xff3a2418 }, { "Paper", 0xffe9e4d8 } };
+
+        for (const auto& [name, argb] : tints)
+            colours.addItem (name, count > 1, false, [procPtr, page, argb = argb] { procPtr->rememberPanel ("page colour"); procPtr->setPanelPageBackground (page, argb); });
+
+        menu.addSubMenu ("Background", colours, count > 1);
+        menu.addSeparator();
+        menu.addItem ("Delete page (its controls move to the page before)", count > 1, false, [procPtr, page] { procPtr->rememberPanel ("delete page"); procPtr->removePanelPage (page); });
+        menu.showMenuAsync (juce::PopupMenu::Options());
+    }
+
+    UltrapatcherProcessor& proc;
+    bool editing = false;
+    std::vector<juce::Rectangle<int>> rects;
+    juce::Rectangle<int> plusRect;
+};
+
 PanelView::PanelView (UltrapatcherProcessor& p) : proc (p)
 {
     content = std::make_unique<PanelContent> (proc);
@@ -4958,6 +5161,8 @@ PanelView::PanelView (UltrapatcherProcessor& p) : proc (p)
     addChildComponent (*layers);
 
     addAndMakeVisible (stage);
+    pageBar = std::make_unique<PageBar> (proc);
+    addChildComponent (*pageBar);
     stage.addAndMakeVisible (*content);
     stage.setInterceptsMouseClicks (false, true);
     content->onPan = [this] (juce::Point<float> d) { pan += d; clampPan(); layoutContent(); };
@@ -5076,6 +5281,7 @@ void PanelView::setEditing (bool shouldEdit)
 {
     editing = shouldEdit;
     content->setEditing (editing);
+    pageBar->setEditing (editing);
     inspectorView.setVisible (editing);
     layers->setVisible (editing);
 
@@ -5113,6 +5319,22 @@ void PanelView::updateUndoButtons()
 
 void PanelView::refresh()
 {
+    const int page = proc.getPanelPage();
+    const bool pagesChanged = page != shownPage;
+    shownPage = page;
+    const bool wanted = pageBar->wanted (editing);
+
+    if (wanted != pageBarWasWanted)
+    {
+        pageBarWasWanted = wanted;
+        resized();
+    }
+
+    pageBar->repaint();
+
+    if (pagesChanged)
+        content->pageChanged();
+
     content->refresh();
     inspector->refresh();
     layers->refresh();
@@ -5161,6 +5383,15 @@ void PanelView::resized()
         layoutInspector();
         layers->setBounds (area.removeFromLeft (190));
         area.removeFromLeft (8);
+    }
+
+    pageBarWasWanted = pageBar->wanted (editing);
+    pageBar->setVisible (pageBarWasWanted);
+
+    if (pageBarWasWanted)
+    {
+        pageBar->setBounds (area.removeFromTop (26));
+        area.removeFromTop (4);
     }
 
     contentArea = area;

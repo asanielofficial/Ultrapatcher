@@ -19,6 +19,10 @@ namespace
 int UltrapatcherProcessor::addWidget (PanelWidget w)
 {
     w.id = panel.nextId++;
+
+    if (w.page >= 0)
+        w.page = getPanelPage();
+
     w.bounds = clampToPanel (w.bounds, panel);
     panel.widgets.push_back (w);
     markDirty();
@@ -160,6 +164,97 @@ void UltrapatcherProcessor::setPanelBackground (juce::uint32 colour, const juce:
     panel.backgroundFit = fit;
     markDirty();
     sendChangeMessage();
+}
+
+void UltrapatcherProcessor::setPanelPage (int page)
+{
+    panelPage = juce::jlimit (0, panel.pageCount() - 1, page);
+    sendChangeMessage();
+}
+
+// Pages are created as a pair the first time, so the original content is page 1.
+int UltrapatcherProcessor::addPanelPage()
+{
+    if (panel.pages.empty())
+        panel.pages.push_back ({ "Page 1", 0 });
+
+    panel.pages.push_back ({ "Page " + juce::String ((int) panel.pages.size() + 1), 0 });
+    panelPage = (int) panel.pages.size() - 1;
+    markDirty();
+    sendChangeMessage();
+    return panelPage;
+}
+
+void UltrapatcherProcessor::removePanelPage (int page)
+{
+    if (panel.pageCount() <= 1 || ! juce::isPositiveAndBelow (page, panel.pageCount()))
+        return;
+
+    // what was on it moves to the page before; later pages close the gap
+    const int into = juce::jmax (0, page - 1);
+
+    for (auto& w : panel.widgets)
+    {
+        if (w.page == page)     w.page = into;
+        else if (w.page > page) --w.page;
+
+        if (w.gotoPage == page)     w.gotoPage = -1;
+        else if (w.gotoPage > page) --w.gotoPage;
+    }
+
+    panel.pages.erase (panel.pages.begin() + page);
+
+    if (panel.pages.size() <= 1)
+        panel.pages.clear();
+
+    panelPage = juce::jlimit (0, panel.pageCount() - 1, juce::jmin (panelPage, into));
+    markDirty();
+    sendChangeMessage();
+}
+
+void UltrapatcherProcessor::renamePanelPage (int page, const juce::String& name)
+{
+    if (juce::isPositiveAndBelow (page, (int) panel.pages.size()))
+    {
+        panel.pages[(size_t) page].name = name;
+        markDirty();
+        sendChangeMessage();
+    }
+}
+
+void UltrapatcherProcessor::movePanelPage (int page, int by)
+{
+    const int to = page + by;
+
+    if (! juce::isPositiveAndBelow (page, (int) panel.pages.size()) || ! juce::isPositiveAndBelow (to, (int) panel.pages.size()))
+        return;
+
+    std::swap (panel.pages[(size_t) page], panel.pages[(size_t) to]);
+
+    for (auto& w : panel.widgets)
+    {
+        if (w.page == page)     w.page = to;
+        else if (w.page == to)  w.page = page;
+
+        if (w.gotoPage == page)     w.gotoPage = to;
+        else if (w.gotoPage == to)  w.gotoPage = page;
+    }
+
+    if (panelPage == page)     panelPage = to;
+    else if (panelPage == to)  panelPage = page;
+
+    markDirty();
+    sendChangeMessage();
+}
+
+void UltrapatcherProcessor::setPanelPageBackground (int page, juce::uint32 argb)
+{
+    if (juce::isPositiveAndBelow (page, (int) panel.pages.size()))
+    {
+        panel.pages[(size_t) page].background = argb;
+        markDirty();
+        sendChangeMessage();
+    }
 }
 
 void UltrapatcherProcessor::setPanelGradient (juce::uint32 colour2, int direction)

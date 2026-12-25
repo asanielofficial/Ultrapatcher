@@ -316,6 +316,16 @@ public:
     juce::String getLastMidiText() const { const juce::SpinLock::ScopedLockType l (midiLock); return lastMidiText; }
     void setGroupName (int group, const juce::String& name);
 
+    // Pages: a panel can have several, switched with the tabs or a button. The page being shown is not saved.
+    int getPanelPage() const { return juce::jlimit (0, panel.pageCount() - 1, panelPage); }
+    void setPanelPage (int page);
+    int addPanelPage();
+    void removePanelPage (int page);
+    void renamePanelPage (int page, const juce::String& name);
+    void movePanelPage (int page, int by);
+    void setPanelPageBackground (int page, juce::uint32 argb);
+    juce::String getPanelPageName (int page) const { return juce::isPositiveAndBelow (page, (int) panel.pages.size()) && panel.pages[(size_t) page].name.isNotEmpty() ? panel.pages[(size_t) page].name : "Page " + juce::String (page + 1); }
+
     // Undo and redo: one history for the whole preset (patch, rack, mappings,
     // modulators and the panel). Edits are noticed through markDirty and settle into
     // one step after a short quiet moment, so a drag is one step. Plugin parameters
@@ -629,6 +639,7 @@ private:
     mutable juce::SpinLock midiLock;
     std::vector<MidiBinding> midiBindings;
     std::atomic<int> learnSlot { -1 };
+    int panelPage = 0;
     std::atomic<bool> midiLearned { false };
     juce::String lastMidiText;
     int heldNotes = 0;

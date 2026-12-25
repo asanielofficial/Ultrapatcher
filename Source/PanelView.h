@@ -16,6 +16,7 @@ class PanelInspector;
 //  - drag to move, drag the corner to resize, drag a rectangle to select
 //    several; the inspector sets caption, source, colour and exact geometry.
 class LayersBar;
+class PageBar;
 
 class PanelView : public juce::Component
 {
@@ -60,6 +61,9 @@ private:
     std::unique_ptr<PanelContent> content;
     std::unique_ptr<PanelInspector> inspector;
     std::unique_ptr<LayersBar> layers;
+    std::unique_ptr<PageBar> pageBar;
+    int shownPage = -1;
+    bool pageBarWasWanted = false;
     juce::Viewport inspectorView;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PanelView)

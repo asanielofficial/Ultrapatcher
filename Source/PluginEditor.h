@@ -212,6 +212,14 @@ private:
     int lastPatchGeneration = -1;
     NodeUid lastSelectedNode = 0;
     bool showingParameters = false, showingModulators = false, showingPanel = false;
+    bool interfaceMode = false;          // the front panel alone, with no toolbar or lists
+    juce::TextButton interfaceExit { "Exit" };
+
+public:
+    void setInterfaceMode (bool on);
+    bool isInterfaceMode() const { return interfaceMode; }
+
+private:
     bool dragHover = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UltrapatcherEditor)

@@ -68,6 +68,8 @@ struct PanelWidget
     bool hidden = false;               // not shown (still listed under layers)
     int group = 0;                     // controls with the same non-zero group are picked and moved together
     juce::uint32 layerColour = 0;      // a colour tag in the layers list
+    int page = 0;                      // which page of the panel it is on; -1 for every page
+    int gotoPage = -1;                 // a button with no source that jumps to this page
 
     // Conditional visibility: show or hide this control depending on a macro or modulator.
     int condMode = 0;                  // 0 always shown, 1 only while the source is above the level, 2 only while below, 3 while on (above 50%), 4 while off
@@ -112,7 +114,7 @@ struct PanelWidget
             && opacity == o.opacity && trackColour == o.trackColour && thumbColour == o.thumbColour
             && valueFormat == o.valueFormat && unit == o.unit && rangeLow == o.rangeLow && rangeHigh == o.rangeHigh && valueCurve == o.valueCurve
             && name == o.name && locked == o.locked && hidden == o.hidden && group == o.group
-            && layerColour == o.layerColour && condMode == o.condMode && condSlot == o.condSlot && condLevel == o.condLevel;
+            && layerColour == o.layerColour && page == o.page && gotoPage == o.gotoPage && condMode == o.condMode && condSlot == o.condSlot && condLevel == o.condLevel;
     }
 
     // The fields that make up a control's look, for copying a style from one control to another and for style presets.
@@ -216,6 +218,9 @@ struct PanelLayout
     juce::uint32 background = 0;        // ARGB; 0 follows the theme
     juce::uint32 background2 = 0;       // the other end of a gradient; 0 for a plain fill
     int gradientDirection = 0;          // 0 top to bottom, 1 left to right, 2 diagonal, 3 radial
+    struct PageInfo { juce::String name; juce::uint32 background = 0; };
+    std::vector<PageInfo> pages;        // empty: one page
+    int pageCount() const { return juce::jmax (1, (int) pages.size()); }
     std::vector<std::pair<int, juce::String>> groupNames;   // what the layers list calls each group
     juce::String backgroundImage;       // a PNG as base64
     int backgroundFit = 0;              // see pictureFitNames
@@ -584,6 +589,15 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         e->setAttribute ("gradientDirection", panel.gradientDirection);
     }
 
+    for (const auto& pg : panel.pages)
+    {
+        auto* pe = e->createNewChildElement ("PAGE");
+        pe->setAttribute ("name", pg.name);
+
+        if (pg.background != 0)
+            pe->setAttribute ("background", juce::String ((juce::int64) pg.background));
+    }
+
     for (const auto& [id, name] : panel.groupNames)
         if (name.isNotEmpty())
         {
@@ -639,6 +653,8 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         if (w.hidden)                  we->setAttribute ("hidden", true);
         if (w.group)                   we->setAttribute ("group", w.group);
         if (w.layerColour)             we->setAttribute ("layerColour", juce::String ((juce::int64) w.layerColour));
+        if (w.page != 0)               we->setAttribute ("page", w.page);
+        if (w.gotoPage >= 0)           we->setAttribute ("gotoPage", w.gotoPage);
         if (w.condMode)
         {
             we->setAttribute ("condMode", w.condMode);
@@ -726,6 +742,14 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
     panel.background2 = (juce::uint32) e->getStringAttribute ("background2", "0").getLargeIntValue();
     panel.gradientDirection = juce::jlimit (0, 3, e->getIntAttribute ("gradientDirection", 0));
 
+    for (auto* pe : e->getChildWithTagNameIterator ("PAGE"))
+    {
+        PanelLayout::PageInfo pg;
+        pg.name = pe->getStringAttribute ("name");
+        pg.background = (juce::uint32) pe->getStringAttribute ("background", "0").getLargeIntValue();
+        panel.pages.push_back (pg);
+    }
+
     for (auto* g : e->getChildWithTagNameIterator ("GROUP"))
         panel.groupNames.emplace_back (g->getIntAttribute ("id"), g->getStringAttribute ("name"));
 
@@ -789,6 +813,8 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.hidden = we->getBoolAttribute ("hidden", false);
         w.group = we->getIntAttribute ("group", 0);
         w.layerColour = (juce::uint32) we->getStringAttribute ("layerColour", "0").getLargeIntValue();
+        w.page = juce::jmax (-1, we->getIntAttribute ("page", 0));
+        w.gotoPage = we->getIntAttribute ("gotoPage", -1);
         w.condMode = juce::jlimit (0, 4, we->getIntAttribute ("condMode", 0));
         w.condSlot = we->getIntAttribute ("condSlot", -1);
         w.condLevel = juce::jlimit (0, 100, we->getIntAttribute ("condLevel", 50));
