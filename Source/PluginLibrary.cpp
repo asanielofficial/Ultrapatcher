@@ -1,6 +1,7 @@
 #include "PluginLibrary.h"
 
 #include "IndexData.h"
+#include "Modules.h"
 #include "PluginInstall.h"
 #include "PluginProcessor.h"
 #include "Theme.h"
@@ -457,6 +458,32 @@ private:
             installed.push_back (std::move (row));
         }
 
+        // The native modules, and the ones saved from groups, are searched like plugins.
+        auto addModuleRow = [this] (const juce::String& name, const juce::String& family, const juce::String& blurb, const juce::String& identifier, bool generator)
+        {
+            Row row;
+            row.desc.name = name;
+            row.desc.descriptiveName = blurb;
+            row.desc.manufacturerName = "Ultrapatcher";
+            row.desc.category = family;
+            row.desc.pluginFormatName = "Module";
+            row.desc.fileOrIdentifier = identifier;
+            row.desc.uniqueId = row.desc.deprecatedUid = identifier.hashCode();
+            row.desc.isInstrument = generator;
+            row.meta = catalog.get (row.desc);
+            installed.push_back (std::move (row));
+        };
+
+        for (int t = 0; t < ModuleProcessor::numTypes; ++t)
+        {
+            const auto& info = ModuleProcessor::info ((ModuleProcessor::Type) t);
+            addModuleRow (info.name, info.family, info.blurb, "mod." + juce::String (info.id),
+                          t == ModuleProcessor::oscillator || t == ModuleProcessor::noise);
+        }
+
+        for (const auto& f : proc.getModulesFolder().findChildFiles (juce::File::findFiles, false, "*.upmodule"))
+            addModuleRow (f.getFileNameWithoutExtension(), "My modules", "A module you saved from a group of nodes.", "file:" + f.getFullPathName(), false);
+
         std::stable_sort (installed.begin(), installed.end(), [] (const Row& a, const Row& b)
         {
             if (a.meta.favourite != b.meta.favourite) return a.meta.favourite;
@@ -728,7 +755,14 @@ private:
     void addSelectedToPatch()
     {
         if (auto* r = selectedInstalled())
-            proc.addPlugin (r->desc);
+        {
+            if (r->desc.pluginFormatName != "Module")
+                proc.addPlugin (r->desc);
+            else if (r->desc.fileOrIdentifier.startsWith ("file:"))
+                proc.addSavedModule (juce::File (r->desc.fileOrIdentifier.fromFirstOccurrenceOf ("file:", false, false)));
+            else
+                proc.addBuiltIn (r->desc.fileOrIdentifier);
+        }
     }
 
     //==========================================================================

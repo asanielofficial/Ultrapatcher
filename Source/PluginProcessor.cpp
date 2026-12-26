@@ -167,10 +167,19 @@ private:
 };
 
 //==============================================================================
-UltrapatcherProcessor::UltrapatcherProcessor()
-    : AudioProcessor (BusesProperties()
-                          .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+namespace
+{
+    juce::AudioChannelSet pairsToSet (int pairs)
+    {
+        return pairs <= 1 ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::discreteChannels (pairs * 2);
+    }
+}
+
+UltrapatcherProcessor::UltrapatcherProcessor (int inputPairs, int outputPairs)
+    : AudioProcessor (juce::AudioProcessor::BusesProperties()
+                          .withInput  ("Input",  pairsToSet (juce::jlimit (1, 4, inputPairs)), true)
+                          .withOutput ("Output", pairsToSet (juce::jlimit (1, 4, outputPairs)), true)),
+      inPairs (juce::jlimit (1, 4, inputPairs)), outPairs (juce::jlimit (1, 4, outputPairs))
 {
     registerHostedFormats (formatManager);
 
@@ -261,6 +270,9 @@ bool UltrapatcherProcessor::isBusesLayoutSupported (const BusesLayout& layouts) 
 {
     const auto out = layouts.getMainOutputChannelSet();
     const auto in  = layouts.getMainInputChannelSet();
+
+    if (inPairs != 1 || outPairs != 1)   // a module with extra ports keeps the layout it was made with
+        return out == pairsToSet (outPairs) && in == pairsToSet (inPairs);
 
     return out == juce::AudioChannelSet::stereo()
         && (in == out || in.isDisabled());

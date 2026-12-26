@@ -1200,6 +1200,56 @@ void PatchCanvas::groupSelection()
     }));
 }
 
+void PatchCanvas::ungroupSelection()
+{
+    for (auto n : std::vector<NodeUid> (selected.begin(), selected.end()))
+        if (const auto* info = infoFor (n); info != nullptr && info->isContainer)
+        {
+            clearSelection();
+            proc.ungroupNode (n);
+            return;
+        }
+}
+
+void PatchCanvas::editModulePorts()
+{
+    NodeUid container = 0;
+    int ins = 1, outs = 1;
+
+    for (auto n : selected)
+        if (const auto* info = infoFor (n); info != nullptr && info->isContainer)
+        {
+            container = n;
+            ins = info->inputPorts;
+            outs = info->outputPorts;
+        }
+
+    if (container == 0)
+        return;
+
+    auto* w = new juce::AlertWindow ("Module ports", "How many stereo inputs and outputs does the module have?", juce::MessageBoxIconType::NoIcon);
+    w->addComboBox ("ins", { "1 input", "2 inputs", "3 inputs", "4 inputs" }, "Inputs");
+    w->addComboBox ("outs", { "1 output", "2 outputs", "3 outputs", "4 outputs" }, "Outputs");
+    w->getComboBoxComponent ("ins")->setSelectedItemIndex (juce::jlimit (0, 3, ins - 1));
+    w->getComboBoxComponent ("outs")->setSelectedItemIndex (juce::jlimit (0, 3, outs - 1));
+    w->addButton ("Apply", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<PatchCanvas> safeThis (this);
+
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safeThis, w, container] (int r)
+    {
+        const int newIns = w->getComboBoxComponent ("ins")->getSelectedItemIndex() + 1;
+        const int newOuts = w->getComboBoxComponent ("outs")->getSelectedItemIndex() + 1;
+        delete w;
+
+        if (r == 1 && safeThis != nullptr)
+        {
+            safeThis->clearSelection();
+            safeThis->proc.setModulePorts (container, newIns, newOuts);
+        }
+    }));
+}
+
 void PatchCanvas::saveSelectionAsModule()
 {
     NodeUid container = 0;
@@ -1301,6 +1351,8 @@ void PatchCanvas::showNodeMenu (NodeUid)
                 oneContainer = info->isContainer;
 
         menu.addItem (7, "Save as module...", oneContainer);
+        menu.addItem (8, "Ungroup module", oneContainer && proc.getMode() == RackMode::patcher);
+        menu.addItem (9, "Module ports...", oneContainer);
         menu.addItem (3, targets.size() == 1 ? "Remove" : "Remove " + count + " nodes");
 
         juce::Component::SafePointer<PatchCanvas> safeThis (this);
@@ -1324,6 +1376,10 @@ void PatchCanvas::showNodeMenu (NodeUid)
                 safeThis->groupSelection();
             else if (result == 7)
                 safeThis->saveSelectionAsModule();
+            else if (result == 8)
+                safeThis->ungroupSelection();
+            else if (result == 9)
+                safeThis->editModulePorts();
         });
 
         return;

@@ -126,7 +126,8 @@ public:
         return -1;
     }
 
-    UltrapatcherProcessor();
+    // A module node can have more than one stereo input and output (pairs of channels).
+    explicit UltrapatcherProcessor (int inputPairs = 1, int outputPairs = 1);
     ~UltrapatcherProcessor() override;
 
     // AudioProcessor
@@ -190,6 +191,15 @@ public:
     // cords that crossed the edge now reach the new node, and macros mapped to them are dropped.
     // Returns the new node, or 0 when nothing could be grouped (patcher mode only).
     NodeUid groupNodes (std::vector<NodeUid>, const juce::String& name = "Module");
+
+    // The reverse: the module's nodes and cords come back into this patch, and macros that went through
+    // the module point at the nodes again. The patch reloads. Returns false when it is not a module.
+    bool ungroupNode (NodeUid);
+
+    // How many stereo inputs and outputs a module node has (1 to 4 each).
+    bool setModulePorts (NodeUid, int inputPairs, int outputPairs);
+    int getInputPairs() const { return inPairs; }
+    int getOutputPairs() const { return outPairs; }
 
     // Saved modules: a group kept in the data folder to drop into any patch.
     juce::File getModulesFolder() const { return getDataFolder().getChildFile ("modules"); }
@@ -600,6 +610,7 @@ private:
     std::vector<NodeRecord> nodes;
     std::vector<Cord> cords;
     juce::Point<float> inputPos { 24.0f, 40.0f }, outputPos { -1.0f, 40.0f };   // x < 0: right-aligned
+    int inPairs = 1, outPairs = 1;   // stereo input and output pairs of this processor's main buses
     NodeUid nextUid = kFirstPluginUid;
 
     PanelLayout panel;

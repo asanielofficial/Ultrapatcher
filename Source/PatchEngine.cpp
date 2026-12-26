@@ -28,7 +28,7 @@ const UltrapatcherProcessor::NodeRecord* UltrapatcherProcessor::findNode (NodeUi
 int UltrapatcherProcessor::audioInputsOf (NodeUid uid) const
 {
     if (uid == kInputUid)  return 0;
-    if (uid == kOutputUid) return 2;
+    if (uid == kOutputUid) return 2 * outPairs;
 
     if (auto* n = findNode (uid))
         return n->graphNode->getProcessor()->getTotalNumInputChannels();
@@ -38,7 +38,7 @@ int UltrapatcherProcessor::audioInputsOf (NodeUid uid) const
 
 int UltrapatcherProcessor::audioOutputsOf (NodeUid uid) const
 {
-    if (uid == kInputUid)  return 2;
+    if (uid == kInputUid)  return 2 * inPairs;
     if (uid == kOutputUid) return 0;
 
     if (auto* n = findNode (uid))
@@ -92,12 +92,12 @@ juce::Array<PatchNodeInfo> UltrapatcherProcessor::getPatchNodes() const
 
     PatchNodeInfo in;
     in.uid = kInputUid; in.name = "Input"; in.isIO = true; in.pos = inputPos;
-    in.audioOuts = 2; in.producesMidi = true;
+    in.audioOuts = 2 * inPairs; in.outputPorts = inPairs; in.producesMidi = true;
     list.add (in);
 
     PatchNodeInfo out;
     out.uid = kOutputUid; out.name = "Output"; out.isIO = true; out.pos = outputPos;
-    out.audioIns = 2; out.acceptsMidi = true;
+    out.audioIns = 2 * outPairs; out.inputPorts = outPairs; out.acceptsMidi = true;
     list.add (out);
 
     for (const auto& n : nodes)
@@ -137,7 +137,7 @@ juce::Array<PatchNodeInfo> UltrapatcherProcessor::getPatchNodes() const
             info.inputPorts = mixer->getNumChannels();
             info.growingInputs = true;
         }
-        else if (n.builtIn.isEmpty() && ! n.isContainer && ! n.isMaster && ! n.isStrip)
+        else if (n.builtIn.isEmpty() && ! n.isMaster && ! n.isStrip)
         {
             info.inputPorts  = juce::jmax (1, (info.audioIns  + 1) / 2);
             info.outputPorts = juce::jmax (1, (info.audioOuts + 1) / 2);
@@ -1007,6 +1007,9 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
     xml.setAttribute ("mode", mode == RackMode::rack ? "rack" : "patcher");
     xml.setAttribute ("nextUid", (int) nextUid);
 
+    if (inPairs != 1)   xml.setAttribute ("inPairs", inPairs);
+    if (outPairs != 1)  xml.setAttribute ("outPairs", outPairs);
+
     auto* io = xml.createNewChildElement ("IO");
     auto* in = io->createNewChildElement ("INPUT");
     in->setAttribute ("x", (double) inputPos.x);
@@ -1734,7 +1737,16 @@ NodeUid UltrapatcherProcessor::installContainer (RackMode nestedMode, const juce
                                                  const juce::MemoryBlock& state, NodeUid fixedUid,
                                                  juce::Point<float> pos, bool bypassed, bool placeInChain, bool autoWire)
 {
-    auto nested = std::make_unique<UltrapatcherProcessor>();
+    int ins = 1, outs = 1;
+
+    if (state.getSize() > 0)
+        if (auto xml = getXmlFromBinary (state.getData(), (int) state.getSize()))
+        {
+            ins = juce::jlimit (1, 4, xml->getIntAttribute ("inPairs", 1));
+            outs = juce::jlimit (1, 4, xml->getIntAttribute ("outPairs", 1));
+        }
+
+    auto nested = std::make_unique<UltrapatcherProcessor> (ins, outs);
 
     // The nested browser starts with everything this instance already knows.
     if (auto knownXml = knownPlugins.createXml())
@@ -1792,12 +1804,6 @@ NodeUid UltrapatcherProcessor::groupNodes (std::vector<NodeUid> uids, const juce
 
     const auto centre = sum / (float) chosen.size();
     auto* innerCords = inner->createNewChildElement ("CORDS");
-    std::vector<Cord> outer;
-    auto addOuter = [&outer] (const Cord& c)
-    {
-        if (std::none_of (outer.begin(), outer.end(), [&c] (const Cord& o) { return o.src == c.src && o.dst == c.dst && o.midi == c.midi && o.port == c.port && o.srcPort == c.srcPort; }))
-            outer.push_back (c);
-    };
     auto writeCord = [innerCords] (NodeUid src, NodeUid dst, bool midi, int port, int srcPort)
     {
         auto* e = innerCords->createNewChildElement ("CORD");
@@ -1808,24 +1814,104 @@ NodeUid UltrapatcherProcessor::groupNodes (std::vector<NodeUid> uids, const juce
         if (port != 0)    e->setAttribute ("port", port);
         if (srcPort != 0) e->setAttribute ("srcPort", srcPort);
     };
-    std::vector<Cord> crossing;
+
+    // Each different signal that comes in gets its own stereo input of the module, and each different
+    // signal that goes out its own output (up to four of each).
+    std::vector<std::pair<NodeUid, int>> inKeys, outKeys;
+    auto indexOf = [] (std::vector<std::pair<NodeUid, int>>& keys, NodeUid node, int port)
+    {
+        const auto key = std::make_pair (node, port);
+        const auto it = std::find (keys.begin(), keys.end(), key);
+
+        if (it != keys.end())
+            return (int) (it - keys.begin());
+
+        if (keys.size() < 4)
+        {
+            keys.push_back (key);
+            return (int) keys.size() - 1;
+        }
+
+        return 3;
+    };
+
+    std::vector<Cord> outer;
+    auto addOuter = [&outer] (const Cord& c)
+    {
+        if (std::find (outer.begin(), outer.end(), c) == outer.end())
+            outer.push_back (c);
+    };
+    std::vector<std::pair<Cord, int>> crossing;   // the cord, and the module port it goes through
 
     for (const auto& c : cords)
     {
         const bool srcIn = chosen.count (c.src) > 0, dstIn = chosen.count (c.dst) > 0;
 
         if (srcIn && dstIn)
+        {
             writeCord (c.src, c.dst, c.midi, c.port, c.srcPort);
+        }
         else if (dstIn)
         {
-            writeCord (kInputUid, c.dst, c.midi, c.port, 0);
-            crossing.push_back (c);
+            const int idx = c.midi ? 0 : indexOf (inKeys, c.src, c.srcPort);
+            writeCord (kInputUid, c.dst, c.midi, c.port, idx);
+            crossing.push_back ({ c, idx });
         }
         else if (srcIn)
         {
-            writeCord (c.src, kOutputUid, c.midi, 0, c.srcPort);
-            crossing.push_back (c);
+            const int idx = c.midi ? 0 : indexOf (outKeys, c.src, c.srcPort);
+            writeCord (c.src, kOutputUid, c.midi, idx, c.srcPort);
+            crossing.push_back ({ c, idx });
         }
+    }
+
+    const int newIns = juce::jmax (1, (int) inKeys.size()), newOuts = juce::jmax (1, (int) outKeys.size());
+    inner->removeAttribute ("inPairs");
+    inner->removeAttribute ("outPairs");
+
+    if (newIns != 1)  inner->setAttribute ("inPairs", newIns);
+    if (newOuts != 1) inner->setAttribute ("outPairs", newOuts);
+
+    // Macros that moved nodes now drive a macro inside the module, which the outer macro drives.
+    struct Rerouted { int slot, innerSlot; float value; std::vector<MapTarget> moved; };
+    std::vector<Rerouted> rerouted;
+    auto* surface = inner->getChildByName ("SURFACE");
+
+    if (surface != nullptr)
+        surface->deleteAllChildElements();
+    else
+        surface = inner->createNewChildElement ("SURFACE");
+
+    for (int slot = 0; slot < kMaxMacros && (int) rerouted.size() < kPoolSize; ++slot)
+    {
+        Rerouted r { slot, (int) rerouted.size(), pool[(size_t) juce::jmin (slot, kMaxMacros - 1)]->get(), {} };
+
+        for (const auto& t : knobs[(size_t) slot].targets)
+            if (chosen.count (t.uid) > 0)
+                r.moved.push_back (t);
+
+        if (r.moved.empty())
+            continue;
+
+        auto* e = surface->createNewChildElement ("KNOB");
+        e->setAttribute ("slot", slotToStored (r.innerSlot));
+        e->setAttribute ("name", knobs[(size_t) slot].customName.isNotEmpty() ? knobs[(size_t) slot].customName : r.moved.front().paramName);
+        e->setAttribute ("value", (double) r.value);
+
+        for (const auto& t : r.moved)
+        {
+            auto* te = e->createNewChildElement ("TARGET");
+            te->setAttribute ("uid", (int) t.uid);
+            te->setAttribute ("index", t.paramIndex);
+            te->setAttribute ("name", t.paramName);
+            te->setAttribute ("min", (double) t.rangeMin);
+            te->setAttribute ("max", (double) t.rangeMax);
+
+            if (! juce::approximatelyEqual (t.curve, 0.0f))
+                te->setAttribute ("curve", (double) t.curve);
+        }
+
+        rerouted.push_back (std::move (r));
     }
 
     juce::MemoryBlock state;
@@ -1842,17 +1928,265 @@ NodeUid UltrapatcherProcessor::groupNodes (std::vector<NodeUid> uids, const juce
     if (group == 0)
         return 0;
 
-    for (const auto& c : crossing)
+    for (const auto& [c, idx] : crossing)
     {
-        const bool entering = chosen.count (c.dst) > 0;
-        addOuter (entering ? Cord { c.src, group, c.midi, 0, c.srcPort } : Cord { group, c.dst, c.midi, c.port, 0 });
+        if (chosen.count (c.dst) > 0)
+            addOuter ({ c.src, group, c.midi, idx, c.srcPort });
+        else
+            addOuter ({ group, c.dst, c.midi, c.port, idx });
     }
 
     for (const auto& c : outer)
         addCordInternal (c);
 
+    for (const auto& r : rerouted)
+    {
+        if (addTarget (r.slot, group, r.innerSlot))
+            pool[(size_t) r.slot]->setValueNotifyingHost (r.value);   // the first mapping would pull the macro to the module's value
+    }
+
     patchChanged();
     return group;
+}
+
+bool UltrapatcherProcessor::ungroupNode (NodeUid group)
+{
+    auto* rec = findNode (group);
+
+    if (rec == nullptr || ! rec->isContainer || mode != RackMode::patcher)
+        return false;
+
+    juce::MemoryBlock innerState;
+    rec->graphNode->getProcessor()->getStateInformation (innerState);
+    auto innerXml = getXmlFromBinary (innerState.getData(), (int) innerState.getSize());
+
+    if (innerXml == nullptr)
+        return false;
+
+    auto whole = createStateXml (true);
+    NodeUid next = nextUid;
+    std::map<NodeUid, NodeUid> renamed;
+    juce::Point<float> middle (rec->pos);
+
+    // inner nodes into the outer NODES, with new ids, around where the module sat
+    auto* outerNodes = whole->getChildByName ("NODES");
+    juce::XmlElement* groupNodeXml = nullptr;
+
+    for (auto* e : outerNodes->getChildWithTagNameIterator ("NODE"))
+        if ((NodeUid) e->getIntAttribute ("uid") == group)
+            groupNodeXml = e;
+
+    if (groupNodeXml == nullptr)
+        return false;
+
+    juce::Point<float> sum;
+    int count = 0;
+
+    if (auto* innerNodesXml = innerXml->getChildByName ("NODES"))
+        for (auto* e : innerNodesXml->getChildWithTagNameIterator ("NODE"))
+        {
+            sum += { (float) e->getDoubleAttribute ("x"), (float) e->getDoubleAttribute ("y") };
+            ++count;
+        }
+
+    const auto offset = count > 0 ? middle - sum / (float) count : juce::Point<float>();
+
+    if (auto* innerNodesXml = innerXml->getChildByName ("NODES"))
+        for (auto* e : innerNodesXml->getChildWithTagNameIterator ("NODE"))
+        {
+            auto* copy = new juce::XmlElement (*e);
+            const auto old = (NodeUid) e->getIntAttribute ("uid");
+            renamed[old] = next;
+            copy->setAttribute ("uid", (int) next++);
+            copy->setAttribute ("x", e->getDoubleAttribute ("x") + offset.x);
+            copy->setAttribute ("y", e->getDoubleAttribute ("y") + offset.y);
+            outerNodes->addChildElement (copy);
+        }
+
+    outerNodes->removeChildElement (groupNodeXml, true);
+
+    // cords
+    struct C { NodeUid src, dst; bool midi; int port, srcPort; };
+    std::vector<C> innerCords, outerCords;
+
+    if (auto* ic = innerXml->getChildByName ("CORDS"))
+        for (auto* e : ic->getChildWithTagNameIterator ("CORD"))
+            innerCords.push_back ({ (NodeUid) e->getIntAttribute ("src"), (NodeUid) e->getIntAttribute ("dst"), e->getBoolAttribute ("midi"),
+                                    e->getIntAttribute ("port"), e->getIntAttribute ("srcPort") });
+
+    auto* outerCordsXml = whole->getChildByName ("CORDS");
+
+    for (auto* e : outerCordsXml->getChildWithTagNameIterator ("CORD"))
+        outerCords.push_back ({ (NodeUid) e->getIntAttribute ("src"), (NodeUid) e->getIntAttribute ("dst"), e->getBoolAttribute ("midi"),
+                                e->getIntAttribute ("port"), e->getIntAttribute ("srcPort") });
+
+    std::vector<C> result;
+
+    for (const auto& c : outerCords)
+        if (c.src != group && c.dst != group)
+            result.push_back (c);
+
+    for (const auto& c : innerCords)
+    {
+        const bool fromInput = c.src == kInputUid, toOutput = c.dst == kOutputUid;
+
+        if (! fromInput && ! toOutput)
+        {
+            result.push_back ({ renamed[c.src], renamed[c.dst], c.midi, c.port, c.srcPort });
+        }
+        else if (fromInput && ! toOutput)
+        {
+            for (const auto& o : outerCords)
+                if (o.dst == group && o.midi == c.midi && (c.midi || o.port == c.srcPort))
+                    result.push_back ({ o.src, renamed[c.dst], c.midi, c.port, o.srcPort });
+        }
+        else if (toOutput && ! fromInput)
+        {
+            for (const auto& o : outerCords)
+                if (o.src == group && o.midi == c.midi && (c.midi || o.srcPort == c.port))
+                    result.push_back ({ renamed[c.src], o.dst, c.midi, o.port, c.srcPort });
+        }
+        else   // straight through
+        {
+            for (const auto& i : outerCords)
+                for (const auto& o : outerCords)
+                    if (i.dst == group && o.src == group && i.midi == c.midi && o.midi == c.midi
+                        && (c.midi || (i.port == c.srcPort && o.srcPort == c.port)))
+                        result.push_back ({ i.src, o.dst, c.midi, o.port, i.srcPort });
+        }
+    }
+
+    outerCordsXml->deleteAllChildElements();
+
+    for (const auto& c : result)
+    {
+        auto* e = outerCordsXml->createNewChildElement ("CORD");
+        e->setAttribute ("src", (int) c.src);
+        e->setAttribute ("dst", (int) c.dst);
+        e->setAttribute ("midi", c.midi);
+
+        if (c.port != 0)    e->setAttribute ("port", c.port);
+        if (c.srcPort != 0) e->setAttribute ("srcPort", c.srcPort);
+    }
+
+    // macros that went through the module drive the inner nodes again
+    if (auto* surface = whole->getChildByName ("SURFACE"))
+    {
+        auto* innerSurface = innerXml->getChildByName ("SURFACE");
+
+        for (auto* knob : surface->getChildWithTagNameIterator ("KNOB"))
+        {
+            std::vector<juce::XmlElement*> toRemove;
+            std::vector<juce::XmlElement*> toAdd;
+
+            for (auto* t : knob->getChildWithTagNameIterator ("TARGET"))
+            {
+                if ((NodeUid) t->getIntAttribute ("uid") != group)
+                    continue;
+
+                toRemove.push_back (t);
+
+                if (innerSurface != nullptr)
+                    for (auto* ik : innerSurface->getChildWithTagNameIterator ("KNOB"))
+                        if (ik->getIntAttribute ("slot") == t->getIntAttribute ("index"))
+                            for (auto* it : ik->getChildWithTagNameIterator ("TARGET"))
+                            {
+                                const auto mapped = renamed.find ((NodeUid) it->getIntAttribute ("uid"));
+
+                                if (mapped == renamed.end())
+                                    continue;
+
+                                auto* copy = new juce::XmlElement (*it);
+                                copy->setAttribute ("uid", (int) mapped->second);
+                                toAdd.push_back (copy);
+                            }
+            }
+
+            for (auto* t : toRemove)
+                knob->removeChildElement (t, true);
+
+            for (auto* t : toAdd)
+                knob->addChildElement (t);
+        }
+    }
+
+    whole->setAttribute ("nextUid", (int) next);
+    restorePatch (parsePatch (*whole));
+    patchChanged();
+    return true;
+}
+
+bool UltrapatcherProcessor::setModulePorts (NodeUid uid, int inputPairs, int outputPairs)
+{
+    auto* rec = findNode (uid);
+
+    if (rec == nullptr || ! rec->isContainer)
+        return false;
+
+    inputPairs = juce::jlimit (1, 4, inputPairs);
+    outputPairs = juce::jlimit (1, 4, outputPairs);
+
+    juce::MemoryBlock state;
+    rec->graphNode->getProcessor()->getStateInformation (state);
+    auto xml = getXmlFromBinary (state.getData(), (int) state.getSize());
+
+    if (xml == nullptr)
+        return false;
+
+    xml->removeAttribute ("inPairs");
+    xml->removeAttribute ("outPairs");
+
+    if (inputPairs != 1)   xml->setAttribute ("inPairs", inputPairs);
+    if (outputPairs != 1)  xml->setAttribute ("outPairs", outputPairs);
+
+    juce::MemoryBlock fresh;
+    copyXmlToBinary (*xml, fresh);
+
+    const auto name = rec->name;
+    const auto pos = rec->pos;
+    const bool bypassed = rec->bypassed;
+    const auto touching = [this, uid]
+    {
+        std::vector<Cord> list;
+
+        for (const auto& c : cords)
+            if (c.src == uid || c.dst == uid)
+                list.push_back (c);
+
+        return list;
+    }();
+
+    // macros mapped to the module keep their mappings (removing the node would drop them)
+    struct Kept { int slot; MapTarget target; float value; };
+    std::vector<Kept> kept;
+
+    for (int slot = 0; slot < kMaxMacros; ++slot)
+        for (const auto& t : knobs[(size_t) slot].targets)
+            if (t.uid == uid)
+                kept.push_back ({ slot, t, pool[(size_t) slot]->get() });
+
+    beginStructureChange (0);
+    removeNodeCore (uid);
+    const auto again = installContainer (RackMode::patcher, name, fresh, uid, pos, bypassed, false, false);
+    endStructureChange();
+
+    if (again == 0)
+        return false;
+
+    for (const auto& c : touching)   // cords to ports that are gone fail here and are dropped
+        addCordInternal (c);
+
+    for (const auto& k : kept)
+        if (addTarget (k.slot, uid, k.target.paramIndex))
+        {
+            const int ti = (int) knobs[(size_t) k.slot].targets.size() - 1;
+            setTargetRange (k.slot, ti, k.target.rangeMin, k.target.rangeMax);
+            setTargetCurve (k.slot, ti, k.target.curve);
+            pool[(size_t) k.slot]->setValueNotifyingHost (k.value);
+        }
+
+    patchChanged();
+    return true;
 }
 
 bool UltrapatcherProcessor::saveNodeAsModule (NodeUid uid, const juce::String& name)

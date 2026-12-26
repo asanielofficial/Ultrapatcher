@@ -149,6 +149,13 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### What is new in 0.22.1
+
+- **Modules can have several inputs and outputs.** Grouping now gives the module one stereo input for each different signal coming in and one stereo output for each different signal going out (up to four of each). *Module ports...* in the node menu changes the count later. Cords to ports that no longer exist are dropped.
+- **Ungroup module.** Right-click a module node in a patch to put its nodes and cords back into the patch. The patch reloads.
+- **Macros keep working through a module.** A macro mapped to grouped nodes now drives a macro inside the module, and the outer macro drives that one. Ungrouping reverses it. Modulators mapped to grouped nodes are still dropped.
+- **Modules in the library.** The Installed tab lists the native modules (format "Module") and your saved modules next to plugins, with the same search and filters. *Add to patch* adds one.
+
 ### What is new in 0.22
 
 - **Native modules.** *New node > Modules* (or the View menu) adds small building blocks, 21 in four families:

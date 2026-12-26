@@ -47,6 +47,8 @@ public:
     void setCleanWires (bool);                                        // route wires in tidy right-angle lanes
     void groupSelection();                                            // Ctrl+G: the selected nodes become one module node
     void saveSelectionAsModule();
+    void ungroupSelection();
+    void editModulePorts();
     void duplicateSelection();                                        // Ctrl+D: copies go in series right after their originals
 
     void refresh();   // re-read the patch from the processor and repaint
