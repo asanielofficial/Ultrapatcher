@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "Modules.h"
 
 //==============================================================================
 // Undo and redo.
@@ -45,6 +46,9 @@ namespace
 
         if (kind == "mixer")      return "mixer";
         if (kind == "keyboard")   return "keyboard";
+
+        if (const int t = ModuleProcessor::typeFromKind (kind); t >= 0)
+            return ModuleProcessor::info ((ModuleProcessor::Type) t).name;
         if (kind == "container")  return node.getStringAttribute ("name", "container");
         if (kind == "master")     return "master";
         return "mixer strip";

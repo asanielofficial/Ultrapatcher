@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "PluginKinds.h"
+#include "Modules.h"
 #include "PluginLibrary.h"
 #include "UpdateWindow.h"
 #include "PluginSearch.h"
@@ -1664,6 +1665,8 @@ void UltrapatcherEditor::showContextMenu()
     menu.addItem (7, "Add keyboard");
     menu.addSeparator();
     menu.addItem (8, "Tidy nodes (Ctrl+T)", proc.getMode() == RackMode::patcher && ! showingPanel);
+    menu.addSeparator();
+    menu.addSubMenu ("Modules", modulesMenu());
 
     juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
 
@@ -1680,6 +1683,7 @@ void UltrapatcherEditor::showContextMenu()
         else if (result == 6) safeThis->proc.addBuiltIn ("mixer");
         else if (result == 7) safeThis->proc.addBuiltIn ("keyboard");
         else if (result == 8) safeThis->canvas.tidyNodes();
+        else if (result >= 100) safeThis->addModule (result - 100);
     });
 }
 
@@ -1690,6 +1694,21 @@ void UltrapatcherEditor::showNewNodeMenu()
     juce::PopupMenu menu;
     menu.addItem (3, "Mixer");
     menu.addItem (4, "Keyboard");
+    menu.addSubMenu ("Modules", modulesMenu());
+
+    {
+        juce::PopupMenu mine;
+        const auto files = proc.getModulesFolder().findChildFiles (juce::File::findFiles, false, "*.upmodule");
+        juce::Component::SafePointer<UltrapatcherEditor> safe (this);
+
+        for (const auto& f : files)
+            mine.addItem (f.getFileNameWithoutExtension(), [safe, f] { if (safe != nullptr) safe->proc.addSavedModule (f); });
+
+        if (files.isEmpty())
+            mine.addItem ("(none saved: group nodes, then Save as module)", false, false, nullptr);
+
+        menu.addSubMenu ("My modules", mine);
+    }
 
     menu.addSeparator();
     menu.addItem (1, "Rack node");
@@ -1706,7 +1725,40 @@ void UltrapatcherEditor::showNewNodeMenu()
         else if (result == 2) safeThis->proc.addContainer (RackMode::patcher);
         else if (result == 3) safeThis->proc.addBuiltIn ("mixer");
         else if (result == 4) safeThis->proc.addBuiltIn ("keyboard");
+        else if (result >= 100) safeThis->addModule (result - 100);
     });
+}
+
+// The native modules, by family: small nodes to build bigger ones from.
+juce::PopupMenu UltrapatcherEditor::modulesMenu()
+{
+    juce::PopupMenu menu;
+    juce::String family;
+    juce::PopupMenu current;
+
+    for (int t = 0; t < ModuleProcessor::numTypes; ++t)
+    {
+        const auto& info = ModuleProcessor::info ((ModuleProcessor::Type) t);
+
+        if (family != info.family)
+        {
+            if (family.isNotEmpty())
+                menu.addSubMenu (family, current);
+
+            family = info.family;
+            current = juce::PopupMenu();
+        }
+
+        current.addItem (100 + t, info.name);
+    }
+
+    menu.addSubMenu (family, current);
+    return menu;
+}
+
+void UltrapatcherEditor::addModule (int type)
+{
+    proc.addBuiltIn ("mod." + juce::String (ModuleProcessor::info ((ModuleProcessor::Type) type).id));
 }
 
 void UltrapatcherEditor::openSettings()

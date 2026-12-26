@@ -149,6 +149,17 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### What is new in 0.22
+
+- **Native modules.** *New node > Modules* (or the View menu) adds small building blocks, 21 in four families:
+  - *Audio utilities:* Gain, Pan, Channel tool, Stereo width, Crossfade, Selector, DC blocker.
+  - *Filters and dynamics:* Filter (low, high, band, notch, shelves, peak), Compressor, Limiter, Gate, Saturator.
+  - *Time and generators:* Delay, Oscillator (can follow MIDI notes), Noise, Bitcrusher.
+  - *MIDI and control:* Transpose, Channel map, Key range, Velocity, Arpeggiator.
+  Every parameter is a normal parameter, so macros, modulators, MIDI learn and panel controls work on them like on any plugin. Crossfade and Selector take two stereo inputs: the first is A, the side input is B. The MIDI modules have no audio ports.
+- **Group into a module (Ctrl+G).** Select nodes in a patch, right-click, *Group into a module*. They move into one Patcher node with their cords between them. Cords that crossed the edge now reach the new node. Macros mapped to the grouped nodes are dropped. Open the node to keep editing inside it.
+- **Save as module.** Right-click a module node and choose *Save as module...* to keep it in the `modules` folder of the data folder. *New node > My modules* adds it to any patch.
+
 ### What is new in 0.21.1
 
 - **Image skins for knobs, sliders, buttons and switches.** Select a control, open *Fonts, border, value format...* and use the *Image skin* section (macros have the same section under *Macro look*). Two kinds of picture work:

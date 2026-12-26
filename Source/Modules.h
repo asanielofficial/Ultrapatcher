@@ -1,0 +1,113 @@
+#pragma once
+
+#include "BuiltIns.h"
+
+// The native modules: small, single-purpose nodes (gain, filter, delay, arpeggiator...) meant to be wired
+// together, or grouped into a larger module. They are ordinary processors with ordinary parameters, so
+// macros, modulators, MIDI learn and panel controls work on them like on any plugin.
+class ModuleProcessor : public BuiltInProcessor
+{
+public:
+    enum Type
+    {
+        gain, pan, channel, width, crossfade, select, dcBlock,                 // audio utilities
+        filter, compressor, limiter, gate, saturator,                          // filters and dynamics
+        delay, oscillator, noise, bitcrusher,                                  // time and generators
+        transpose, channelMap, keyRange, velocity, arpeggiator,                // MIDI and control
+        numTypes
+    };
+
+    struct Info { const char* id; const char* name; const char* family; const char* blurb; };
+
+    // One parameter of a module.
+    struct Def
+    {
+        const char* id;
+        const char* name;
+        int kind;              // 0 float, 1 choice, 2 toggle, 3 whole number
+        float lo, hi, def;
+        const char* unit;      // shown after the number
+        float centre = 0.0f;   // for a float: the value halfway along the control (0 is linear)
+        const char* choices = "";   // for a choice: names separated by |
+    };
+
+    static const Info& info (Type);
+    static std::vector<Def> defs (Type);
+    static int typeFromKind (const juce::String& kind);   // -1 when it is not a module
+    static std::unique_ptr<ModuleProcessor> create (const juce::String& kind);
+
+    explicit ModuleProcessor (Type);
+
+    Type getType() const { return type; }
+    juce::String kind() const override { return juce::String ("mod.") + info (type).id; }
+    const juce::String getName() const override { return info (type).name; }
+    bool acceptsMidi() const override { return isMidiModule(); }
+    bool producesMidi() const override { return isMidiModule(); }
+    double getTailLengthSeconds() const override { return type == delay ? 2.0 : 0.0; }
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    juce::AudioProcessorEditor* createEditor() override;
+
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+    juce::RangedAudioParameter* param (int i) const { return params[(size_t) i]; }
+    int numParams() const { return (int) params.size(); }
+
+    bool isMidiModule() const { return type >= transpose; }
+
+private:
+    float value (int i) const { auto* p = params[(size_t) i]; return p->convertFrom0to1 (p->getValue()); }
+
+    // processing, one per module type
+    void doGain (juce::AudioBuffer<float>&);
+    void doPan (juce::AudioBuffer<float>&);
+    void doChannel (juce::AudioBuffer<float>&);
+    void doWidth (juce::AudioBuffer<float>&);
+    void doCrossfade (juce::AudioBuffer<float>&);
+    void doDcBlock (juce::AudioBuffer<float>&);
+    void doFilter (juce::AudioBuffer<float>&);
+    void doCompressor (juce::AudioBuffer<float>&);
+    void doLimiter (juce::AudioBuffer<float>&);
+    void doGate (juce::AudioBuffer<float>&);
+    void doSaturator (juce::AudioBuffer<float>&);
+    void doDelay (juce::AudioBuffer<float>&);
+    void doOscillator (juce::AudioBuffer<float>&, juce::MidiBuffer&);
+    void doNoise (juce::AudioBuffer<float>&);
+    void doBitcrusher (juce::AudioBuffer<float>&);
+    void doMidi (juce::MidiBuffer&, int numSamples);
+
+    Type type;
+    std::vector<juce::RangedAudioParameter*> params;
+    double sampleRate = 44100.0;
+
+    // state shared by several modules
+    float lastA = 1.0f, lastB = 1.0f;
+    float z1[2] {}, z2[2] {};              // filter / dc blocker memory
+    float envState = 0.0f, envState2 = 0.0f;   // dynamics
+    bool first = true;
+
+    // delay
+    juce::AudioBuffer<float> line;
+    int writePos = 0;
+    float smoothedTime = 0.0f;
+
+    // oscillator / noise
+    double phase = 0.0;
+    int heldNote = -1;
+    float oscAmp = 0.0f;
+    juce::Random rng;
+    float pink[7] {};
+
+    // bitcrusher
+    float held[2] {};
+    int holdCount = 0;
+
+    // MIDI
+    int sounding[16][128] {};              // transpose: what each note on went out as
+    std::vector<int> heldNotes;            // arpeggiator
+    double nextStep = 0.0, offAt = 0.0;
+    int arpSounding = -1, arpIndex = 0, arpDirection = 1, lastVelocity = 100;
+};

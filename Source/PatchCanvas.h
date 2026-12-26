@@ -45,6 +45,8 @@ public:
     void deleteSelection();                                           // Input and Output stay
     void tidyNodes();                                                 // Ctrl+T: lay nodes out left to right by signal flow
     void setCleanWires (bool);                                        // route wires in tidy right-angle lanes
+    void groupSelection();                                            // Ctrl+G: the selected nodes become one module node
+    void saveSelectionAsModule();
     void duplicateSelection();                                        // Ctrl+D: copies go in series right after their originals
 
     void refresh();   // re-read the patch from the processor and repaint

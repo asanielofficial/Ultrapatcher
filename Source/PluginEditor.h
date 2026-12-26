@@ -105,6 +105,8 @@ private:
     std::vector<NodeUid> selectedPlugins() const;
     void showContextMenu();
     void showNewNodeMenu();
+    juce::PopupMenu modulesMenu();
+    void addModule (int type);
 
     // presets
     void timerCallback() override { updatePresetLabel(); }

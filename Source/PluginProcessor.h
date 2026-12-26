@@ -33,6 +33,7 @@ struct PatchNodeInfo
     int outputPorts = 1;      // stereo audio outputs: more than one on multi-out plugins
     bool missing = false;         // the plugin is not installed here; a pass-through stands in
     bool growingInputs = false;   // mixer: shows the ports in use plus one spare
+    bool isContainer = false;     // a nested patch or rack
 };
 
 // A cable from one node's output to another node's input. Audio cords carry
@@ -184,6 +185,16 @@ public:
     // original). `done` receives the copies' ids, in the same order (0 for one that could not be made).
     void duplicateNodes (std::vector<NodeUid> originals, std::vector<juce::Point<float>> where,
                          std::function<void (std::vector<NodeUid>)> done = {});
+
+    // Turns the chosen nodes into one Patcher node: they and the cords between them move inside, the
+    // cords that crossed the edge now reach the new node, and macros mapped to them are dropped.
+    // Returns the new node, or 0 when nothing could be grouped (patcher mode only).
+    NodeUid groupNodes (std::vector<NodeUid>, const juce::String& name = "Module");
+
+    // Saved modules: a group kept in the data folder to drop into any patch.
+    juce::File getModulesFolder() const { return getDataFolder().getChildFile ("modules"); }
+    bool saveNodeAsModule (NodeUid, const juce::String& name);
+    NodeUid addSavedModule (const juce::File&);
 
     juce::AudioProcessor* getNodeProcessor (NodeUid) const;  // null for Input/Output
     juce::String getNodeName (NodeUid) const;

@@ -1143,6 +1143,13 @@ bool PatchCanvas::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
+    if (key == juce::KeyPress ('g', juce::ModifierKeys::commandModifier, 0)
+        || key == juce::KeyPress ('g', juce::ModifierKeys::ctrlModifier, 0))
+    {
+        groupSelection();
+        return true;
+    }
+
     if (key == juce::KeyPress ('a', juce::ModifierKeys::commandModifier, 0)
         || key == juce::KeyPress ('a', juce::ModifierKeys::ctrlModifier, 0))
     {
@@ -1160,6 +1167,66 @@ bool PatchCanvas::keyPressed (const juce::KeyPress& key)
 }
 
 //==============================================================================
+void PatchCanvas::groupSelection()
+{
+    std::vector<NodeUid> chosen;
+
+    for (auto n : selected)
+        if (n != kInputUid && n != kOutputUid)
+            chosen.push_back (n);
+
+    if (chosen.empty() || proc.getMode() != RackMode::patcher)
+        return;
+
+    auto* w = new juce::AlertWindow ("Group into a module", "Name the module", juce::MessageBoxIconType::NoIcon);
+    w->addTextEditor ("name", "Module", "Name");
+    w->addButton ("Group", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<PatchCanvas> safeThis (this);
+
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safeThis, w, chosen] (int r)
+    {
+        const auto name = w->getTextEditorContents ("name").trim();
+        delete w;
+
+        if (r != 1 || safeThis == nullptr)
+            return;
+
+        const auto group = safeThis->proc.groupNodes (chosen, name.isEmpty() ? "Module" : name);
+        safeThis->clearSelection();
+
+        if (group != 0)
+            safeThis->select (group, -1);
+    }));
+}
+
+void PatchCanvas::saveSelectionAsModule()
+{
+    NodeUid container = 0;
+
+    for (auto n : selected)
+        if (const auto* info = infoFor (n); info != nullptr && info->isContainer)
+            container = n;
+
+    if (container == 0)
+        return;
+
+    auto* w = new juce::AlertWindow ("Save as module", "The module goes in your modules folder and can be added from the New node menu.", juce::MessageBoxIconType::NoIcon);
+    w->addTextEditor ("name", proc.getNodeName (container), "Name");
+    w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<PatchCanvas> safeThis (this);
+
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safeThis, w, container] (int r)
+    {
+        const auto name = w->getTextEditorContents ("name").trim();
+        delete w;
+
+        if (r == 1 && safeThis != nullptr)
+            safeThis->proc.saveNodeAsModule (container, name);
+    }));
+}
+
 void PatchCanvas::duplicateSelection()
 {
     std::vector<NodeUid> originals;
@@ -1225,6 +1292,15 @@ void PatchCanvas::showNodeMenu (NodeUid)
         menu.addItem (2, "Bypass", true, allBypassed);
         menu.addSeparator();
         menu.addItem (5, "Duplicate  (Ctrl+D)");
+        menu.addItem (6, "Group into a module  (Ctrl+G)", proc.getMode() == RackMode::patcher);
+
+        bool oneContainer = false;
+
+        if (targets.size() == 1)
+            if (const auto* info = infoFor (targets[0]))
+                oneContainer = info->isContainer;
+
+        menu.addItem (7, "Save as module...", oneContainer);
         menu.addItem (3, targets.size() == 1 ? "Remove" : "Remove " + count + " nodes");
 
         juce::Component::SafePointer<PatchCanvas> safeThis (this);
@@ -1244,6 +1320,10 @@ void PatchCanvas::showNodeMenu (NodeUid)
                 safeThis->deleteSelection();
             else if (result == 5)
                 safeThis->duplicateSelection();
+            else if (result == 6)
+                safeThis->groupSelection();
+            else if (result == 7)
+                safeThis->saveSelectionAsModule();
         });
 
         return;

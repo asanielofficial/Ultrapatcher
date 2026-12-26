@@ -1,0 +1,995 @@
+#include "Modules.h"
+#include "Theme.h"
+
+namespace
+{
+    constexpr float kPi = juce::MathConstants<float>::pi;
+
+    const ModuleProcessor::Info kInfo[] =
+    {
+        { "gain",        "Gain",          "Audio utilities",       "Level in dB, with mute and polarity invert." },
+        { "pan",         "Pan",           "Audio utilities",       "Place a stereo signal: constant-power pan or balance." },
+        { "channel",     "Channel tool",  "Audio utilities",       "Mono, swap, single side, and per-side invert." },
+        { "width",       "Stereo width",  "Audio utilities",       "Mid/side width with separate mid and side levels." },
+        { "crossfade",   "Crossfade",     "Audio utilities",       "Blend two stereo inputs. The first is A, the side input is B." },
+        { "select",      "Selector",      "Audio utilities",       "Pick one of two stereo inputs (the side input is B)." },
+        { "dcblock",     "DC blocker",    "Audio utilities",       "Removes DC offset with a high-pass at a few hertz." },
+        { "filter",      "Filter",        "Filters and dynamics",  "Low, high, band, notch, shelves and peak." },
+        { "compressor",  "Compressor",    "Filters and dynamics",  "Linked stereo compressor with makeup gain." },
+        { "limiter",     "Limiter",       "Filters and dynamics",  "Holds the peak level under a ceiling." },
+        { "gate",        "Gate",          "Filters and dynamics",  "Quiets the signal below a threshold." },
+        { "saturator",   "Saturator",     "Filters and dynamics",  "Soft clip, hard clip or wavefold, with drive and mix." },
+        { "delay",       "Delay",         "Time and generators",   "Feedback delay up to two seconds, optional ping-pong." },
+        { "oscillator",  "Oscillator",    "Time and generators",   "Sine, triangle, saw or square. Can follow MIDI notes." },
+        { "noise",       "Noise",         "Time and generators",   "White or pink noise." },
+        { "bitcrusher",  "Bitcrusher",    "Time and generators",   "Reduces bit depth and sample rate." },
+        { "transpose",   "Transpose",     "MIDI and control",      "Shifts notes by semitones." },
+        { "channelmap",  "Channel map",   "MIDI and control",      "Moves MIDI from one channel to another." },
+        { "keyrange",    "Key range",     "MIDI and control",      "Keeps or drops notes by key range." },
+        { "velocity",    "Velocity",      "MIDI and control",      "Limits and reshapes note velocity." },
+        { "arp",         "Arpeggiator",   "MIDI and control",      "Plays held notes one after another." },
+    };
+
+    int audioIns (ModuleProcessor::Type t)
+    {
+        using T = ModuleProcessor;
+        if (t == T::crossfade || t == T::select) return 4;
+        if (t == T::oscillator || t == T::noise || t >= T::transpose) return 0;
+        return 2;
+    }
+
+    int audioOuts (ModuleProcessor::Type t) { return t >= ModuleProcessor::transpose ? 0 : 2; }
+
+    float dbToGain (float db) { return juce::Decibels::decibelsToGain (db, -120.0f); }
+    float msToCoef (float ms, double sr) { return 1.0f - std::exp (-1.0f / (juce::jmax (0.01f, ms) * 0.001f * (float) sr)); }
+}
+
+const ModuleProcessor::Info& ModuleProcessor::info (Type t) { return kInfo[(int) t]; }
+
+int ModuleProcessor::typeFromKind (const juce::String& kind)
+{
+    if (! kind.startsWith ("mod."))
+        return -1;
+
+    const auto id = kind.substring (4);
+
+    for (int i = 0; i < numTypes; ++i)
+        if (id == kInfo[i].id)
+            return i;
+
+    return -1;
+}
+
+std::unique_ptr<ModuleProcessor> ModuleProcessor::create (const juce::String& kind)
+{
+    const int t = typeFromKind (kind);
+    return t < 0 ? nullptr : std::make_unique<ModuleProcessor> ((Type) t);
+}
+
+std::vector<ModuleProcessor::Def> ModuleProcessor::defs (Type t)
+{
+    switch (t)
+    {
+        case gain:       return { { "gain", "Gain", 0, -60, 24, 0, " dB" }, { "mute", "Mute", 2, 0, 1, 0, "" }, { "invert", "Invert polarity", 2, 0, 1, 0, "" } };
+        case pan:        return { { "pan", "Pan", 0, -1, 1, 0, "" }, { "mode", "Law", 1, 0, 1, 0, "", 0, "Pan|Balance" } };
+        case channel:    return { { "mode", "Mode", 1, 0, 4, 0, "", 0, "Stereo|Mono sum|Left to both|Right to both|Swap sides" },
+                                  { "invl", "Invert left", 2, 0, 1, 0, "" }, { "invr", "Invert right", 2, 0, 1, 0, "" } };
+        case width:      return { { "width", "Width", 0, 0, 200, 100, " %" }, { "mid", "Mid level", 0, -24, 12, 0, " dB" }, { "side", "Side level", 0, -24, 12, 0, " dB" } };
+        case crossfade:  return { { "mix", "A to B", 0, 0, 1, 0.5f, "" }, { "curve", "Curve", 1, 0, 1, 0, "", 0, "Equal power|Linear" } };
+        case select:     return { { "input", "Input", 1, 0, 1, 0, "", 0, "A|B" } };
+        case dcBlock:    return { { "freq", "Cutoff", 0, 5, 40, 20, " Hz" } };
+        case filter:     return { { "type", "Type", 1, 0, 6, 0, "", 0, "Low pass|High pass|Band pass|Notch|Low shelf|High shelf|Peak" },
+                                  { "freq", "Frequency", 0, 20, 20000, 1000, " Hz", 1000 }, { "q", "Resonance", 0, 0.1f, 18, 0.707f, "", 1.0f },
+                                  { "gain", "Gain", 0, -24, 24, 0, " dB" } };
+        case compressor: return { { "thresh", "Threshold", 0, -60, 0, -18, " dB" }, { "ratio", "Ratio", 0, 1, 20, 4, ":1", 4 },
+                                  { "attack", "Attack", 0, 0.1f, 200, 10, " ms", 10 }, { "release", "Release", 0, 5, 1000, 120, " ms", 120 },
+                                  { "makeup", "Makeup", 0, 0, 24, 0, " dB" } };
+        case limiter:    return { { "ceiling", "Ceiling", 0, -24, 0, -1, " dB" }, { "release", "Release", 0, 5, 500, 80, " ms", 80 } };
+        case gate:       return { { "thresh", "Threshold", 0, -80, 0, -50, " dB" }, { "attack", "Attack", 0, 0.1f, 50, 1, " ms", 3 },
+                                  { "release", "Release", 0, 5, 1000, 100, " ms", 100 }, { "range", "Range", 0, -80, 0, -80, " dB" } };
+        case saturator:  return { { "drive", "Drive", 0, 0, 36, 12, " dB" }, { "mode", "Shape", 1, 0, 2, 0, "", 0, "Soft|Hard clip|Fold" },
+                                  { "mix", "Mix", 0, 0, 1, 1, "" }, { "out", "Output", 0, -24, 12, 0, " dB" } };
+        case delay:      return { { "time", "Time", 0, 1, 2000, 300, " ms", 300 }, { "feedback", "Feedback", 0, 0, 0.95f, 0.35f, "" },
+                                  { "mix", "Mix", 0, 0, 1, 0.3f, "" }, { "pingpong", "Ping-pong", 2, 0, 1, 0, "" } };
+        case oscillator: return { { "wave", "Waveform", 1, 0, 3, 0, "", 0, "Sine|Triangle|Saw|Square" }, { "freq", "Frequency", 0, 20, 20000, 220, " Hz", 1000 },
+                                  { "level", "Level", 0, -60, 0, -12, " dB" }, { "midi", "Follow MIDI notes", 2, 0, 1, 0, "" } };
+        case noise:      return { { "colour", "Colour", 1, 0, 1, 0, "", 0, "White|Pink" }, { "level", "Level", 0, -80, 0, -24, " dB" } };
+        case bitcrusher: return { { "bits", "Bits", 0, 1, 16, 8, " bit" }, { "down", "Downsample", 3, 1, 64, 1, "x" }, { "mix", "Mix", 0, 0, 1, 1, "" } };
+        case transpose:  return { { "semi", "Semitones", 3, -48, 48, 0, " st" } };
+        case channelMap: return { { "from", "From channel", 1, 0, 16, 0, "", 0, "Any|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16" },
+                                  { "to", "To channel", 3, 1, 16, 1, "" } };
+        case keyRange:   return { { "low", "Lowest note", 3, 0, 127, 0, "" }, { "high", "Highest note", 3, 0, 127, 127, "" },
+                                  { "mode", "Keep", 1, 0, 1, 0, "", 0, "Inside the range|Outside the range" } };
+        case velocity:   return { { "min", "Lowest", 3, 1, 127, 1, "" }, { "max", "Highest", 3, 1, 127, 127, "" }, { "curve", "Curve", 0, -1, 1, 0, "" } };
+        case arpeggiator:return { { "bpm", "Tempo", 0, 40, 240, 120, " bpm" }, { "div", "Rate", 1, 0, 3, 2, "", 0, "1/4|1/8|1/16|1/32" },
+                                  { "pattern", "Pattern", 1, 0, 4, 0, "", 0, "Up|Down|Up and down|Random|As played" },
+                                  { "octaves", "Octaves", 3, 1, 4, 1, "" }, { "gate", "Gate", 0, 0.1f, 1, 0.6f, "" } };
+        default: break;
+    }
+
+    return {};
+}
+
+ModuleProcessor::ModuleProcessor (Type t)
+    : BuiltInProcessor ([t]
+      {
+          BusesProperties b;
+
+          if (audioIns (t) > 0)
+              b = b.withInput ("Input", audioIns (t) == 2 ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::discreteChannels (audioIns (t)), true);
+
+          if (audioOuts (t) > 0)
+              b = b.withOutput ("Output", juce::AudioChannelSet::stereo(), true);
+
+          return b;
+      }()),
+      type (t)
+{
+    for (const auto& d : defs (t))
+    {
+        const juce::ParameterID id { d.id, 1 };
+        const juce::String unit (d.unit);
+        juce::RangedAudioParameter* p = nullptr;
+
+        if (d.kind == 1)
+            p = new juce::AudioParameterChoice (id, d.name, juce::StringArray::fromTokens (d.choices, "|", ""), (int) d.def);
+        else if (d.kind == 2)
+            p = new juce::AudioParameterBool (id, d.name, d.def > 0.5f);
+        else if (d.kind == 3)
+            p = new juce::AudioParameterInt (id, d.name, (int) d.lo, (int) d.hi, (int) d.def, juce::AudioParameterIntAttributes().withLabel (unit.trim()));
+        else
+        {
+            juce::NormalisableRange<float> range (d.lo, d.hi);
+
+            if (d.centre > 0.0f)
+                range.setSkewForCentre (d.centre);
+
+            p = new juce::AudioParameterFloat (id, d.name, range, d.def,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction ([unit] (float v, int)
+                {
+                    return juce::String (v, std::abs (v) >= 100.0f ? 0 : std::abs (v) >= 10.0f ? 1 : 2) + unit;
+                }));
+        }
+
+        addParameter (p);
+        params.push_back (p);
+    }
+}
+
+bool ModuleProcessor::isBusesLayoutSupported (const BusesLayout& l) const
+{
+    return l.getMainInputChannelSet().size() == audioIns (type) && l.getMainOutputChannelSet().size() == audioOuts (type);
+}
+
+void ModuleProcessor::prepareToPlay (double rate, int)
+{
+    sampleRate = rate;
+    first = true;
+    std::fill (std::begin (z1), std::end (z1), 0.0f);
+    std::fill (std::begin (z2), std::end (z2), 0.0f);
+    envState = envState2 = 0.0f;
+    phase = 0.0;
+    heldNote = -1;
+    oscAmp = 0.0f;
+    holdCount = 0;
+    heldNotes.clear();
+    nextStep = offAt = 0.0;
+    arpSounding = -1;
+    std::memset (sounding, 0, sizeof (sounding));
+
+    if (type == delay)
+    {
+        line.setSize (2, (int) (rate * 2.2) + 8);
+        line.clear();
+        writePos = 0;
+        smoothedTime = value (0);
+    }
+}
+
+void ModuleProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    juce::XmlElement xml ("MODULE");
+
+    for (auto* p : params)
+        xml.setAttribute (p->paramID, (double) p->getValue());
+
+    copyXmlToBinary (xml, dest);
+}
+
+void ModuleProcessor::setStateInformation (const void* data, int size)
+{
+    if (auto xml = getXmlFromBinary (data, size))
+        for (auto* p : params)
+            if (xml->hasAttribute (p->paramID))
+                p->setValueNotifyingHost ((float) xml->getDoubleAttribute (p->paramID));
+}
+
+//==============================================================================
+void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+
+    if (isMidiModule())
+    {
+        doMidi (midi, buffer.getNumSamples());
+        return;
+    }
+
+    if (buffer.getNumChannels() < 2)
+        return;
+
+    switch (type)
+    {
+        case gain:       doGain (buffer); break;
+        case pan:        doPan (buffer); break;
+        case channel:    doChannel (buffer); break;
+        case width:      doWidth (buffer); break;
+        case crossfade:
+        case select:     doCrossfade (buffer); break;
+        case dcBlock:    doDcBlock (buffer); break;
+        case filter:     doFilter (buffer); break;
+        case compressor: doCompressor (buffer); break;
+        case limiter:    doLimiter (buffer); break;
+        case gate:       doGate (buffer); break;
+        case saturator:  doSaturator (buffer); break;
+        case delay:      doDelay (buffer); break;
+        case oscillator: doOscillator (buffer, midi); break;
+        case noise:      doNoise (buffer); break;
+        case bitcrusher: doBitcrusher (buffer); break;
+        default: break;
+    }
+
+    first = false;
+}
+
+void ModuleProcessor::doGain (juce::AudioBuffer<float>& b)
+{
+    const float target = value (1) > 0.5f ? 0.0f : dbToGain (value (0)) * (value (2) > 0.5f ? -1.0f : 1.0f);
+
+    if (first)
+        lastA = target;
+
+    for (int ch = 0; ch < 2; ++ch)
+        b.applyGainRamp (ch, 0, b.getNumSamples(), lastA, target);
+
+    lastA = target;
+}
+
+void ModuleProcessor::doPan (juce::AudioBuffer<float>& b)
+{
+    const float p = value (0);
+    float l, r;
+
+    if (value (1) < 0.5f)   // constant power, unity at the centre
+    {
+        const float angle = (p + 1.0f) * kPi * 0.25f;
+        l = std::cos (angle) * 1.41421356f;
+        r = std::sin (angle) * 1.41421356f;
+    }
+    else                    // balance: turn down the far side only
+    {
+        l = juce::jmin (1.0f, 1.0f - p);
+        r = juce::jmin (1.0f, 1.0f + p);
+    }
+
+    if (first) { lastA = l; lastB = r; }
+
+    b.applyGainRamp (0, 0, b.getNumSamples(), lastA, l);
+    b.applyGainRamp (1, 0, b.getNumSamples(), lastB, r);
+    lastA = l;
+    lastB = r;
+}
+
+void ModuleProcessor::doChannel (juce::AudioBuffer<float>& b)
+{
+    const int mode = (int) value (0);
+    const float il = value (1) > 0.5f ? -1.0f : 1.0f, ir = value (2) > 0.5f ? -1.0f : 1.0f;
+    auto* l = b.getWritePointer (0);
+    auto* r = b.getWritePointer (1);
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const float a = l[i] * il, c = r[i] * ir;
+
+        switch (mode)
+        {
+            case 1:  l[i] = r[i] = (a + c) * 0.5f; break;
+            case 2:  l[i] = r[i] = a; break;
+            case 3:  l[i] = r[i] = c; break;
+            case 4:  l[i] = c; r[i] = a; break;
+            default: l[i] = a; r[i] = c; break;
+        }
+    }
+}
+
+void ModuleProcessor::doWidth (juce::AudioBuffer<float>& b)
+{
+    const float w = value (0) * 0.01f, mid = dbToGain (value (1)), side = dbToGain (value (2));
+    auto* l = b.getWritePointer (0);
+    auto* r = b.getWritePointer (1);
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const float m = (l[i] + r[i]) * 0.5f * mid, s = (l[i] - r[i]) * 0.5f * side * w;
+        l[i] = m + s;
+        r[i] = m - s;
+    }
+}
+
+void ModuleProcessor::doCrossfade (juce::AudioBuffer<float>& b)
+{
+    if (b.getNumChannels() < 4)
+        return;
+
+    const bool isSelect = type == select;
+    const float m = isSelect ? (value (0) > 0.5f ? 1.0f : 0.0f) : value (0);
+    const bool linear = isSelect || value (1) > 0.5f;
+
+    if (first)
+        lastA = m;
+
+    const int n = b.getNumSamples();
+
+    for (int i = 0; i < n; ++i)
+    {
+        const float x = lastA + (m - lastA) * (float) (i + 1) / (float) n;
+        const float ga = linear ? 1.0f - x : std::cos (x * kPi * 0.5f);
+        const float gb = linear ? x : std::sin (x * kPi * 0.5f);
+
+        for (int ch = 0; ch < 2; ++ch)
+            b.getWritePointer (ch)[i] = b.getReadPointer (ch)[i] * ga + b.getReadPointer (ch + 2)[i] * gb;
+    }
+
+    lastA = m;
+}
+
+void ModuleProcessor::doDcBlock (juce::AudioBuffer<float>& b)
+{
+    const float R = 1.0f - 2.0f * kPi * value (0) / (float) sampleRate;
+
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        auto* d = b.getWritePointer (ch);
+        float x1 = z1[ch], y1 = z2[ch];
+
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const float x = d[i];
+            y1 = x - x1 + R * y1;
+            x1 = x;
+            d[i] = y1;
+        }
+
+        z1[ch] = x1;
+        z2[ch] = y1;
+    }
+}
+
+void ModuleProcessor::doFilter (juce::AudioBuffer<float>& b)
+{
+    // RBJ cookbook biquad, direct form II transposed
+    const int kindOf = (int) value (0);
+    const float f = juce::jlimit (10.0f, (float) sampleRate * 0.49f, value (1));
+    const float q = juce::jmax (0.05f, value (2)), gdb = value (3);
+    const float w0 = 2.0f * kPi * f / (float) sampleRate, cw = std::cos (w0), sw = std::sin (w0);
+    const float alpha = sw / (2.0f * q), A = std::pow (10.0f, gdb / 40.0f);
+    float b0 = 1, b1 = 0, b2 = 0, a0 = 1, a1 = 0, a2 = 0;
+
+    switch (kindOf)
+    {
+        case 0: b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = b0; a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha; break;
+        case 1: b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = b0; a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha; break;
+        case 2: b0 = alpha; b1 = 0; b2 = -alpha; a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha; break;
+        case 3: b0 = 1; b1 = -2 * cw; b2 = 1; a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha; break;
+        case 4:
+        {
+            const float s = 2.0f * std::sqrt (A) * alpha;
+            b0 = A * ((A + 1) - (A - 1) * cw + s); b1 = 2 * A * ((A - 1) - (A + 1) * cw); b2 = A * ((A + 1) - (A - 1) * cw - s);
+            a0 = (A + 1) + (A - 1) * cw + s; a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - s;
+            break;
+        }
+        case 5:
+        {
+            const float s = 2.0f * std::sqrt (A) * alpha;
+            b0 = A * ((A + 1) + (A - 1) * cw + s); b1 = -2 * A * ((A - 1) + (A + 1) * cw); b2 = A * ((A + 1) + (A - 1) * cw - s);
+            a0 = (A + 1) - (A - 1) * cw + s; a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - s;
+            break;
+        }
+        default:
+            b0 = 1 + alpha * A; b1 = -2 * cw; b2 = 1 - alpha * A; a0 = 1 + alpha / A; a1 = -2 * cw; a2 = 1 - alpha / A;
+            break;
+    }
+
+    b0 /= a0; b1 /= a0; b2 /= a0; a1 /= a0; a2 /= a0;
+
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        auto* d = b.getWritePointer (ch);
+        float s1 = z1[ch], s2 = z2[ch];
+
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const float x = d[i];
+            const float y = b0 * x + s1;
+            s1 = b1 * x - a1 * y + s2;
+            s2 = b2 * x - a2 * y;
+            d[i] = y;
+        }
+
+        z1[ch] = s1;
+        z2[ch] = s2;
+    }
+}
+
+void ModuleProcessor::doCompressor (juce::AudioBuffer<float>& b)
+{
+    const float th = value (0), ratio = value (1), makeup = value (4);
+    const float att = msToCoef (value (2), sampleRate), rel = msToCoef (value (3), sampleRate);
+    auto* l = b.getWritePointer (0);
+    auto* r = b.getWritePointer (1);
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const float level = juce::Decibels::gainToDecibels (juce::jmax (std::abs (l[i]), std::abs (r[i])), -120.0f);
+        const float over = level - th;
+        const float target = over > 0.0f ? over * (1.0f - 1.0f / ratio) : 0.0f;   // dB of reduction
+        envState += (target - envState) * (target > envState ? att : rel);
+        const float g = dbToGain (makeup - envState);
+        l[i] *= g;
+        r[i] *= g;
+    }
+}
+
+void ModuleProcessor::doLimiter (juce::AudioBuffer<float>& b)
+{
+    const float ceiling = dbToGain (value (0)), rel = msToCoef (value (1), sampleRate);
+    auto* l = b.getWritePointer (0);
+    auto* r = b.getWritePointer (1);
+
+    if (first)
+        envState = 1.0f;
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const float peak = juce::jmax (std::abs (l[i]), std::abs (r[i]));
+        const float want = peak > ceiling ? ceiling / peak : 1.0f;
+
+        if (want < envState)
+            envState = want;                       // instant attack, so nothing gets over
+        else
+            envState += (1.0f - envState) * rel;
+
+        l[i] *= envState;
+        r[i] *= envState;
+    }
+}
+
+void ModuleProcessor::doGate (juce::AudioBuffer<float>& b)
+{
+    const float th = dbToGain (value (0)), range = dbToGain (value (3));
+    const float att = msToCoef (value (1), sampleRate), rel = msToCoef (value (2), sampleRate), det = msToCoef (30.0f, sampleRate);
+    auto* l = b.getWritePointer (0);
+    auto* r = b.getWritePointer (1);
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const float level = juce::jmax (std::abs (l[i]), std::abs (r[i]));
+        envState2 = level > envState2 ? level : envState2 + (level - envState2) * det;
+        const float target = envState2 >= th ? 1.0f : range;
+        envState += (target - envState) * (target > envState ? att : rel);
+        l[i] *= envState;
+        r[i] *= envState;
+    }
+}
+
+void ModuleProcessor::doSaturator (juce::AudioBuffer<float>& b)
+{
+    const float drive = dbToGain (value (0)), mix = value (2), out = dbToGain (value (3));
+    const int shape = (int) value (1);
+
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        auto* d = b.getWritePointer (ch);
+
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const float x = d[i], v = x * drive;
+            const float y = shape == 0 ? std::tanh (v)
+                          : shape == 1 ? juce::jlimit (-1.0f, 1.0f, v)
+                                       : std::asin (std::sin (v * kPi * 0.5f)) * 2.0f / kPi;
+            d[i] = (x + (y - x) * mix) * out;
+        }
+    }
+}
+
+void ModuleProcessor::doDelay (juce::AudioBuffer<float>& b)
+{
+    const int size = line.getNumSamples();
+
+    if (size < 16)
+        return;
+
+    const float fb = value (1), mix = value (2);
+    const bool ping = value (3) > 0.5f;
+    const float target = value (0);
+    const float glide = msToCoef (60.0f, sampleRate);
+    float* ring[2] = { line.getWritePointer (0), line.getWritePointer (1) };
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        smoothedTime += (target - smoothedTime) * glide;
+        const float delaySamples = juce::jlimit (1.0f, (float) size - 4.0f, smoothedTime * 0.001f * (float) sampleRate);
+        float read = (float) writePos - delaySamples;
+
+        if (read < 0.0f)
+            read += (float) size;
+
+        const int i0 = (int) read, i1 = (i0 + 1) % size;
+        const float frac = read - (float) i0;
+        float wet[2];
+
+        for (int ch = 0; ch < 2; ++ch)
+            wet[ch] = ring[ch][i0] * (1.0f - frac) + ring[ch][i1] * frac;
+
+        const float in[2] = { b.getReadPointer (0)[i], b.getReadPointer (1)[i] };
+
+        if (ping)   // each side feeds the other; the input enters on the left
+        {
+            ring[0][writePos] = (in[0] + in[1]) * 0.5f + wet[1] * fb;
+            ring[1][writePos] = wet[0] * fb;
+        }
+        else
+        {
+            ring[0][writePos] = in[0] + wet[0] * fb;
+            ring[1][writePos] = in[1] + wet[1] * fb;
+        }
+
+        for (int ch = 0; ch < 2; ++ch)
+            b.getWritePointer (ch)[i] = in[ch] * (1.0f - mix * 0.5f) + wet[ch] * mix;
+
+        writePos = (writePos + 1) % size;
+    }
+}
+
+namespace
+{
+    float polyBlep (double t, double dt)
+    {
+        if (t < dt)       { t /= dt;           return (float) (t + t - t * t - 1.0); }
+        if (t > 1.0 - dt) { t = (t - 1.0) / dt; return (float) (t * t + t + t + 1.0); }
+        return 0.0f;
+    }
+}
+
+void ModuleProcessor::doOscillator (juce::AudioBuffer<float>& b, juce::MidiBuffer& midi)
+{
+    // MIDI arrives at the start of the block: close enough for a basic voice
+    for (const auto meta : midi)
+    {
+        const auto m = meta.getMessage();
+
+        if (m.isNoteOn())
+            heldNote = m.getNoteNumber();
+        else if (m.isNoteOff() && m.getNoteNumber() == heldNote)
+            heldNote = -1;
+        else if (m.isAllNotesOff() || m.isAllSoundOff())
+            heldNote = -1;
+    }
+
+    const bool follow = value (3) > 0.5f;
+    const double freq = follow && heldNote >= 0 ? juce::MidiMessage::getMidiNoteInHertz (heldNote) : (double) value (1);
+    const double dt = freq / sampleRate;
+    const float level = dbToGain (value (2));
+    const int wave = (int) value (0);
+    const float target = follow ? (heldNote >= 0 ? 1.0f : 0.0f) : 1.0f;
+    auto* l = b.getWritePointer (0);
+    auto* r = b.getWritePointer (1);
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        oscAmp += (target - oscAmp) * 0.01f;
+        float y = 0.0f;
+
+        switch (wave)
+        {
+            case 0: y = std::sin ((float) (phase * 2.0 * juce::MathConstants<double>::pi)); break;
+            case 1: y = (float) (4.0 * std::abs (phase - 0.5) - 1.0); break;
+            case 2: y = (float) (2.0 * phase - 1.0) - polyBlep (phase, dt); break;
+            default:
+                y = phase < 0.5 ? 1.0f : -1.0f;
+                y += polyBlep (phase, dt);
+                y -= polyBlep (std::fmod (phase + 0.5, 1.0), dt);
+                break;
+        }
+
+        l[i] = r[i] = y * level * oscAmp;
+        phase += dt;
+
+        if (phase >= 1.0)
+            phase -= 1.0;
+    }
+}
+
+void ModuleProcessor::doNoise (juce::AudioBuffer<float>& b)
+{
+    const float level = dbToGain (value (1));
+    const bool pinkNoise = value (0) > 0.5f;
+    auto* l = b.getWritePointer (0);
+    auto* r = b.getWritePointer (1);
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const float w = rng.nextFloat() * 2.0f - 1.0f;
+        float y = w;
+
+        if (pinkNoise)   // Paul Kellet's economy filter
+        {
+            pink[0] = 0.99886f * pink[0] + w * 0.0555179f;
+            pink[1] = 0.99332f * pink[1] + w * 0.0750759f;
+            pink[2] = 0.96900f * pink[2] + w * 0.1538520f;
+            pink[3] = 0.86650f * pink[3] + w * 0.3104856f;
+            pink[4] = 0.55000f * pink[4] + w * 0.5329522f;
+            pink[5] = -0.7616f * pink[5] - w * 0.0168980f;
+            y = (pink[0] + pink[1] + pink[2] + pink[3] + pink[4] + pink[5] + pink[6] + w * 0.5362f) * 0.11f;
+            pink[6] = w * 0.115926f;
+        }
+
+        l[i] = y * level;
+        r[i] = (pinkNoise ? y : rng.nextFloat() * 2.0f - 1.0f) * level;
+    }
+}
+
+void ModuleProcessor::doBitcrusher (juce::AudioBuffer<float>& b)
+{
+    const float steps = std::pow (2.0f, value (0) - 1.0f);
+    const int down = juce::jmax (1, (int) value (1));
+    const float mix = value (2);
+    auto* d0 = b.getWritePointer (0);
+    auto* d1 = b.getWritePointer (1);
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        if (holdCount <= 0)
+        {
+            held[0] = std::round (d0[i] * steps) / steps;
+            held[1] = std::round (d1[i] * steps) / steps;
+            holdCount = down;
+        }
+
+        --holdCount;
+        d0[i] += (held[0] - d0[i]) * mix;
+        d1[i] += (held[1] - d1[i]) * mix;
+    }
+}
+
+//==============================================================================
+void ModuleProcessor::doMidi (juce::MidiBuffer& midi, int numSamples)
+{
+    juce::MidiBuffer out;
+
+    switch (type)
+    {
+        case transpose:
+        {
+            const int semi = (int) value (0);
+
+            for (const auto meta : midi)
+            {
+                auto m = meta.getMessage();
+
+                if (m.isNoteOn())
+                {
+                    const int note = juce::jlimit (0, 127, m.getNoteNumber() + semi);
+                    sounding[m.getChannel() - 1][m.getNoteNumber()] = note - m.getNoteNumber();
+                    m.setNoteNumber (note);
+                }
+                else if (m.isNoteOff())
+                {
+                    const int note = juce::jlimit (0, 127, m.getNoteNumber() + sounding[m.getChannel() - 1][m.getNoteNumber()]);
+                    m.setNoteNumber (note);
+                }
+
+                out.addEvent (m, meta.samplePosition);
+            }
+
+            break;
+        }
+
+        case channelMap:
+        {
+            const int from = (int) value (0), to = (int) value (1);
+
+            for (const auto meta : midi)
+            {
+                auto m = meta.getMessage();
+
+                if (m.getChannel() > 0 && (from == 0 || m.getChannel() == from))
+                    m.setChannel (to);
+
+                out.addEvent (m, meta.samplePosition);
+            }
+
+            break;
+        }
+
+        case keyRange:
+        {
+            const int lo = juce::jmin ((int) value (0), (int) value (1)), hi = juce::jmax ((int) value (0), (int) value (1));
+            const bool inside = value (2) < 0.5f;
+
+            for (const auto meta : midi)
+            {
+                const auto m = meta.getMessage();
+
+                if (m.isNoteOnOrOff() && ((m.getNoteNumber() >= lo && m.getNoteNumber() <= hi) != inside))
+                    continue;
+
+                out.addEvent (m, meta.samplePosition);
+            }
+
+            break;
+        }
+
+        case velocity:
+        {
+            const int lo = juce::jmin ((int) value (0), (int) value (1)), hi = juce::jmax ((int) value (0), (int) value (1));
+            const float curve = value (2);
+            const float exponent = std::pow (2.0f, -curve * 2.0f);   // above 0 raises soft notes
+
+            for (const auto meta : midi)
+            {
+                auto m = meta.getMessage();
+
+                if (m.isNoteOn())
+                {
+                    const float x = std::pow (m.getFloatVelocity(), exponent);
+                    m = juce::MidiMessage::noteOn (m.getChannel(), m.getNoteNumber(), (juce::uint8) juce::jlimit (1, 127, juce::roundToInt ((float) lo + x * (float) (hi - lo))));
+                }
+
+                out.addEvent (m, meta.samplePosition);
+            }
+
+            break;
+        }
+
+        case arpeggiator:
+        {
+            for (const auto meta : midi)
+            {
+                const auto m = meta.getMessage();
+
+                if (m.isNoteOn())
+                {
+                    heldNotes.erase (std::remove (heldNotes.begin(), heldNotes.end(), m.getNoteNumber()), heldNotes.end());
+                    heldNotes.push_back (m.getNoteNumber());
+                    lastVelocity = m.getVelocity();
+                }
+                else if (m.isNoteOff())
+                {
+                    heldNotes.erase (std::remove (heldNotes.begin(), heldNotes.end(), m.getNoteNumber()), heldNotes.end());
+                }
+                else if (m.isAllNotesOff() || m.isAllSoundOff())
+                {
+                    heldNotes.clear();
+                }
+                else
+                {
+                    out.addEvent (m, meta.samplePosition);
+                }
+            }
+
+            static const double divisions[] = { 1.0, 2.0, 4.0, 8.0 };   // steps per quarter note
+            const double stepLength = sampleRate * 60.0 / (double) value (0) / divisions[(int) value (1)];
+            const int pattern = (int) value (2), octaves = (int) value (3);
+            const double gate = (double) value (4);
+
+            for (;;)
+            {
+                const double tOff = arpSounding >= 0 ? offAt : 1.0e18;
+                const double t = juce::jmin (nextStep, tOff);
+
+                if (t >= (double) numSamples)
+                    break;
+
+                const int pos = juce::jlimit (0, juce::jmax (0, numSamples - 1), (int) t);
+
+                if (tOff <= nextStep)
+                {
+                    out.addEvent (juce::MidiMessage::noteOff (1, arpSounding), pos);
+                    arpSounding = -1;
+                    continue;
+                }
+
+                // a step
+                nextStep += stepLength;
+
+                if (heldNotes.empty())
+                {
+                    arpIndex = 0;
+                    arpDirection = 1;
+                    continue;
+                }
+
+                auto notes = heldNotes;
+
+                if (pattern != 4)
+                    std::sort (notes.begin(), notes.end());
+
+                std::vector<int> seq;
+
+                for (int o = 0; o < octaves; ++o)
+                    for (int n : notes)
+                        seq.push_back (juce::jmin (127, n + 12 * o));
+
+                const int size = (int) seq.size();
+                int pick = 0;
+
+                switch (pattern)
+                {
+                    case 1:  arpIndex = (arpIndex + size - 1) % size; pick = arpIndex; break;
+                    case 2:
+                        if (size == 1) { pick = 0; break; }
+                        arpIndex = juce::jlimit (0, size - 1, arpIndex + arpDirection);
+                        if (arpIndex >= size - 1) arpDirection = -1;
+                        if (arpIndex <= 0)        arpDirection = 1;
+                        pick = arpIndex;
+                        break;
+                    case 3:  pick = rng.nextInt (size); break;
+                    default: arpIndex = (arpIndex + 1) % size; pick = arpIndex; break;
+                }
+
+                if (arpSounding >= 0)
+                    out.addEvent (juce::MidiMessage::noteOff (1, arpSounding), pos);
+
+                arpSounding = seq[(size_t) juce::jlimit (0, size - 1, pick)];
+                out.addEvent (juce::MidiMessage::noteOn (1, arpSounding, (juce::uint8) lastVelocity), pos);
+                offAt = t + stepLength * gate;
+            }
+
+            nextStep -= numSamples;
+
+            if (arpSounding >= 0)
+                offAt -= numSamples;
+
+            if (heldNotes.empty() && arpSounding < 0)
+                nextStep = juce::jmax (0.0, nextStep);
+
+            break;
+        }
+
+        default:
+            return;
+    }
+
+    midi.swapWith (out);
+}
+
+//==============================================================================
+// The editor: one control per parameter, laid out in rows.
+namespace
+{
+    class ModuleEditor : public juce::AudioProcessorEditor
+    {
+    public:
+        explicit ModuleEditor (ModuleProcessor& m) : juce::AudioProcessorEditor (m), module (m)
+        {
+            blurb.setText (ModuleProcessor::info (m.getType()).blurb, juce::dontSendNotification);
+            blurb.setFont (juce::FontOptions (12.5f));
+            blurb.setColour (juce::Label::textColourId, theme::muted());
+            addAndMakeVisible (blurb);
+
+            for (int i = 0; i < m.numParams(); ++i)
+            {
+                auto& p = *m.param (i);
+                auto* cell = cells.add (new Cell());
+                cell->label.setText (p.getName (64), juce::dontSendNotification);
+                cell->label.setJustificationType (juce::Justification::centred);
+                cell->label.setFont (juce::FontOptions (12.0f));
+                addAndMakeVisible (cell->label);
+
+                if (dynamic_cast<juce::AudioParameterChoice*> (&p) != nullptr)
+                {
+                    cell->kind = Cell::comboKind;
+                    cell->combo.addItemList (static_cast<juce::AudioParameterChoice&> (p).choices, 1);
+                    cell->comboAttachment = std::make_unique<juce::ComboBoxParameterAttachment> (p, cell->combo);
+                    addAndMakeVisible (cell->combo);
+                }
+                else if (dynamic_cast<juce::AudioParameterBool*> (&p) != nullptr)
+                {
+                    cell->kind = Cell::toggleKind;
+                    cell->toggle.setButtonText (p.getName (64));
+                    cell->label.setVisible (false);
+                    cell->buttonAttachment = std::make_unique<juce::ButtonParameterAttachment> (p, cell->toggle);
+                    addAndMakeVisible (cell->toggle);
+                }
+                else
+                {
+                    cell->kind = Cell::knobKind;
+                    cell->knob.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+                    cell->knob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 78, 16);
+                    cell->sliderAttachment = std::make_unique<juce::SliderParameterAttachment> (p, cell->knob);
+                    addAndMakeVisible (cell->knob);
+                }
+            }
+
+            layout (440);
+        }
+
+        void paint (juce::Graphics& g) override { g.fillAll (theme::pal().face); }
+
+        void resized() override { place(); }
+
+    private:
+        struct Cell
+        {
+            enum Kind { knobKind, comboKind, toggleKind } kind = knobKind;
+            juce::Label label;
+            juce::Slider knob;
+            juce::ComboBox combo;
+            juce::ToggleButton toggle;
+            std::unique_ptr<juce::SliderParameterAttachment> sliderAttachment;
+            std::unique_ptr<juce::ComboBoxParameterAttachment> comboAttachment;
+            std::unique_ptr<juce::ButtonParameterAttachment> buttonAttachment;
+            juce::Rectangle<int> bounds;
+        };
+
+        static juce::Point<int> sizeOf (const Cell& c)
+        {
+            return c.kind == Cell::knobKind ? juce::Point<int> (92, 108) : c.kind == Cell::comboKind ? juce::Point<int> (170, 52) : juce::Point<int> (170, 28);
+        }
+
+        void layout (int width)
+        {
+            int x = 8, y = 36, rowHeight = 0;
+
+            for (auto* c : cells)
+            {
+                const auto s = sizeOf (*c);
+
+                if (x + s.x > width - 8 && x > 8)
+                {
+                    x = 8;
+                    y += rowHeight + 6;
+                    rowHeight = 0;
+                }
+
+                c->bounds = { x, y, s.x, s.y };
+                x += s.x + 6;
+                rowHeight = juce::jmax (rowHeight, s.y);
+            }
+
+            setSize (width, y + rowHeight + 12);
+        }
+
+        void place()
+        {
+            blurb.setBounds (8, 8, getWidth() - 16, 22);
+
+            for (auto* c : cells)
+            {
+                auto r = c->bounds;
+
+                if (c->kind == Cell::knobKind)
+                {
+                    c->label.setBounds (r.removeFromTop (16));
+                    c->knob.setBounds (r);
+                }
+                else if (c->kind == Cell::comboKind)
+                {
+                    c->label.setBounds (r.removeFromTop (18));
+                    c->combo.setBounds (r.reduced (2, 2));
+                }
+                else
+                {
+                    c->toggle.setBounds (r);
+                }
+            }
+        }
+
+        ModuleProcessor& module;
+        juce::Label blurb;
+        juce::OwnedArray<Cell> cells;
+    };
+}
+
+juce::AudioProcessorEditor* ModuleProcessor::createEditor() { return new ModuleEditor (*this); }
