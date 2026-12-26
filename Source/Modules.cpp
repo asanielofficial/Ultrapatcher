@@ -912,12 +912,48 @@ namespace
                 }
             }
 
-            layout (440);
+            addAndMakeVisible (content);
+
+            for (auto* c : cells)
+                for (auto* part : c->parts())
+                    content.addAndMakeVisible (*part);
+
+            content.addAndMakeVisible (blurb);
+
+            for (auto* c : cells)
+                if (c->kind == Cell::toggleKind)
+                    c->label.setVisible (false);
+
+            getProperties().set ("flexible", true);   // a panel's plugin GUI box resizes this editor instead of scaling it
+            setResizable (true, false);
+            setResizeLimits (200, 90, 1600, 1200);
+            setSize (440, 270);
         }
 
-        void paint (juce::Graphics& g) override { g.fillAll (theme::pal().face); }
+        void paint (juce::Graphics& g) override
+        {
+            if (! (bool) getProperties().getWithDefault ("inPanel", false))
+                g.fillAll (theme::pal().face);
+        }
 
-        void resized() override { place(); }
+        // The controls flow to the width given; when that is too tall for the height, everything is
+        // drawn smaller (and so wider) until it fits.
+        void resized() override
+        {
+            float scale = 1.0f;
+            int contentWidth = getWidth(), contentHeight = flow (contentWidth);
+
+            for (int i = 0; i < 6 && (float) contentHeight * scale > (float) getHeight() + 1.0f && scale > 0.35f; ++i)
+            {
+                scale = juce::jmax (0.35f, (float) getHeight() / (float) contentHeight);
+                contentWidth = juce::roundToInt ((float) getWidth() / scale);
+                contentHeight = flow (contentWidth);
+            }
+
+            content.setBounds (0, 0, contentWidth, contentHeight);
+            content.setTransform (juce::AffineTransform::scale (scale));
+            place();
+        }
 
     private:
         struct Cell
@@ -931,6 +967,12 @@ namespace
             std::unique_ptr<juce::ComboBoxParameterAttachment> comboAttachment;
             std::unique_ptr<juce::ButtonParameterAttachment> buttonAttachment;
             juce::Rectangle<int> bounds;
+
+            std::vector<juce::Component*> parts()
+            {
+                return { &label, kind == knobKind ? static_cast<juce::Component*> (&knob) : kind == comboKind ? static_cast<juce::Component*> (&combo)
+                                                                                                           : static_cast<juce::Component*> (&toggle) };
+            }
         };
 
         static juce::Point<int> sizeOf (const Cell& c)
@@ -938,7 +980,7 @@ namespace
             return c.kind == Cell::knobKind ? juce::Point<int> (92, 108) : c.kind == Cell::comboKind ? juce::Point<int> (170, 52) : juce::Point<int> (170, 28);
         }
 
-        void layout (int width)
+        int flow (int width)
         {
             int x = 8, y = 36, rowHeight = 0;
 
@@ -958,12 +1000,12 @@ namespace
                 rowHeight = juce::jmax (rowHeight, s.y);
             }
 
-            setSize (width, y + rowHeight + 12);
+            return y + rowHeight + 12;
         }
 
         void place()
         {
-            blurb.setBounds (8, 8, getWidth() - 16, 22);
+            blurb.setBounds (8, 8, content.getWidth() - 16, 22);
 
             for (auto* c : cells)
             {
@@ -988,6 +1030,7 @@ namespace
 
         ModuleProcessor& module;
         juce::Label blurb;
+        juce::Component content;
         juce::OwnedArray<Cell> cells;
     };
 }

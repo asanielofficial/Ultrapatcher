@@ -437,14 +437,26 @@ void ParameterBrowser::paint (juce::Graphics& g)
     theme::frame (g, listBox);
 }
 
+void ParameterBrowser::setEmbedded (bool shouldEmbed)
+{
+    embedded = shouldEmbed;
+    nodeBox.setVisible (! embedded);
+    resized();
+}
+
 void ParameterBrowser::resized()
 {
     auto area = getLocalBounds();
-    auto head = area.removeFromTop (26);
+    auto head = area.removeFromTop (embedded ? 0 : 26);
     title.setBounds (head.removeFromRight (60));
     nodeBox.setBounds (head);
-    area.removeFromTop (4);
-    searchBox.setBounds (area.removeFromTop (28));
+    area.removeFromTop (embedded ? 0 : 4);
+    auto searchRow = area.removeFromTop (28);
+
+    if (embedded)
+        title.setBounds (searchRow.removeFromRight (64));
+
+    searchBox.setBounds (searchRow);
     area.removeFromTop (6);
     listBox.setBounds (area.reduced (2));
 }

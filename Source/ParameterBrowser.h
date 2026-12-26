@@ -25,6 +25,7 @@ public:
     int getNumShown() const { return (int) shown.size(); }
     int getNumTotal() const { return (int) all.size(); }
     void setSearchText (const juce::String&);
+    void setEmbedded (bool);         // inside a node window: no node picker, the node is fixed
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
@@ -48,6 +49,7 @@ private:
     void timerCallback() override;
 
     UltrapatcherProcessor& proc;
+    bool embedded = false;
     NodeUid node = 0;
     int builtForGeneration = -1, builtForCount = -1;
 

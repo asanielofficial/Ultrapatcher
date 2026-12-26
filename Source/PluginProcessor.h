@@ -428,6 +428,8 @@ public:
     void removeScanFolder (int index);
     bool isWindowAlwaysOnTop() const { return settings.windowAlwaysOnTop; }
     void setWindowAlwaysOnTop (bool);
+    bool isParameterStripShown() const { return settings.parameterStrip; }
+    void setParameterStripShown (bool);
     bool getCheckUpdates() const { return settings.checkUpdates; }
     void setCheckUpdates (bool);
     juce::String getSkippedVersion() const { return settings.skippedVersion; }

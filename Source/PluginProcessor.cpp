@@ -397,6 +397,16 @@ void UltrapatcherProcessor::setWindowAlwaysOnTop (bool shouldBeOnTop)
     sendChangeMessage();
 }
 
+void UltrapatcherProcessor::setParameterStripShown (bool shown)
+{
+    if (settings.parameterStrip == shown)
+        return;
+
+    settings.parameterStrip = shown;
+    saveSettings();
+    sendChangeMessage();
+}
+
 // Loads a plugin from a file path. The file is probed through the same JUCE
 
 //==============================================================================

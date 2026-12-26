@@ -12,11 +12,99 @@ static juce::Font makeFont (float height, int styleFlags = juce::Font::plain)
 }
 
 //==============================================================================
+// A node's own editor with a small searchable parameter list under it (the setting turns it off).
+// The list shows a few rows and scrolls; the header folds it away.
+class NodeFrame : public juce::Component,
+                  private juce::Timer
+{
+public:
+    NodeFrame (UltrapatcherProcessor& p, NodeUid uid, juce::AudioProcessorEditor* editorToOwn, bool withStrip)
+        : editor (editorToOwn), hasStrip (withStrip)
+    {
+        addAndMakeVisible (*editor);
+        editorWidth = editor->getWidth();
+        editorHeight = editor->getHeight();
+
+        if (hasStrip)
+        {
+            browser = std::make_unique<ParameterBrowser> (p);
+            browser->setEmbedded (true);
+            browser->setNode (uid);
+            addAndMakeVisible (*browser);
+            addAndMakeVisible (fold);
+            fold.setClickingTogglesState (true);
+            fold.setToggleState (lastOpen(), juce::dontSendNotification);
+            fold.onClick = [this] { lastOpen() = fold.getToggleState(); updateFoldText(); fitToContent(); };
+            updateFoldText();
+            startTimer (500);
+        }
+
+        fitToContent();
+    }
+
+    bool isResizable() const { return editor->isResizable(); }
+
+    void resized() override
+    {
+        auto area = getLocalBounds();
+
+        if (hasStrip)
+        {
+            auto strip = area.removeFromBottom (stripHeight());
+            auto head = strip.removeFromTop (kHeader);
+            fold.setBounds (head.reduced (2, 1));
+            browser->setVisible (fold.getToggleState());
+
+            if (fold.getToggleState())
+                browser->setBounds (strip.reduced (2, 0));
+        }
+
+        editor->setBounds (area);
+    }
+
+    void childBoundsChanged (juce::Component* child) override
+    {
+        if (child == editor.get() && (editor->getWidth() != editorWidth || editor->getHeight() != editorHeight)
+            && editor->getHeight() != getHeight() - stripHeight())
+        {
+            editorWidth = editor->getWidth();
+            editorHeight = editor->getHeight();
+            fitToContent();
+        }
+    }
+
+    void paint (juce::Graphics& g) override { g.fillAll (theme::pal().face); }
+
+private:
+    static constexpr int kHeader = 26, kList = 3 * 52 + 34;   // search row and three parameter rows
+
+    static bool& lastOpen() { static bool open = true; return open; }
+
+    int stripHeight() const { return ! hasStrip ? 0 : kHeader + (fold.getToggleState() ? kList + 6 : 0); }
+
+    void updateFoldText() { fold.setButtonText (fold.getToggleState() ? "Parameters (hide)" : "Parameters (show)"); }
+
+    void fitToContent()
+    {
+        const int width = juce::jmax (editorWidth, hasStrip ? 380 : 0);
+        setSize (width, editorHeight + stripHeight());
+    }
+
+    void timerCallback() override { if (browser != nullptr && fold.getToggleState()) browser->refresh(); }
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor;
+    std::unique_ptr<ParameterBrowser> browser;
+    juce::TextButton fold;
+    bool hasStrip = false;
+    int editorWidth = 0, editorHeight = 0;
+};
+
+//==============================================================================
 // Floating window that owns a hosted plugin's editor component.
 class HostedPluginWindow : public juce::DocumentWindow
 {
 public:
-    HostedPluginWindow (juce::AudioProcessorEditor* editor, const juce::String& name,
+    HostedPluginWindow (NodeFrame* editor, const juce::String& name,
                         bool alwaysOnTop, std::function<void()> onClose)
         : juce::DocumentWindow (name, theme::pal().face, juce::DocumentWindow::closeButton),
           onCloseFn (std::move (onClose))
@@ -50,7 +138,7 @@ public:
     {
         for (auto* c : std::initializer_list<juce::Component*> { &foldersTitle, &folderList, &addButton,
                                                                   &removeButton, &scanNowButton, &hint,
-                                                                  &windowTitle, &pinToggle, &presetTitle, &presetPath,
+                                                                  &windowTitle, &pinToggle, &stripToggle, &presetTitle, &presetPath,
                                                                   &presetChange, &presetDefault })
             addAndMakeVisible (c);
 
@@ -91,6 +179,7 @@ public:
 
         scanNowButton.onClick = [this] { proc.startScan (true); };
         pinToggle.onClick = [this] { proc.setWindowAlwaysOnTop (pinToggle.getToggleState()); };
+        stripToggle.onClick = [this] { proc.setParameterStripShown (stripToggle.getToggleState()); };
 
         proc.addChangeListener (this);
         refresh();
@@ -112,7 +201,7 @@ public:
         foldersTitle.setBounds (area.removeFromTop (22));
         area.removeFromTop (4);
 
-        auto bottom = area.removeFromBottom (134 + 10 + 22 + 4 + 28);
+        auto bottom = area.removeFromBottom (134 + 10 + 22 + 4 + 28 + 30);
         folderList.setBounds (area.withTrimmedBottom (8));
 
         auto row = bottom.removeFromTop (28);
@@ -128,6 +217,7 @@ public:
         windowTitle.setBounds (bottom.removeFromTop (22));
         bottom.removeFromTop (4);
         pinToggle.setBounds (bottom.removeFromTop (26));
+        stripToggle.setBounds (bottom.removeFromTop (26));
 
         bottom.removeFromTop (10);
         presetTitle.setBounds (bottom.removeFromTop (22));
@@ -151,6 +241,7 @@ private:
         removeButton.setEnabled (folderList.getSelectedRow() >= 0);
         scanNowButton.setEnabled (! proc.isScanning() && folders.size() > 0);
         pinToggle.setToggleState (proc.isWindowAlwaysOnTop(), juce::dontSendNotification);
+        stripToggle.setToggleState (proc.isParameterStripShown(), juce::dontSendNotification);
         presetPath.setText (proc.getPresetFolder().getFullPathName(), juce::dontSendNotification);
     }
 
@@ -214,6 +305,7 @@ private:
     juce::TextButton removeButton { "Remove" };
     juce::TextButton scanNowButton { "Scan Now" };
     juce::ToggleButton pinToggle { "Keep plugin window on top (pinned)" };
+    juce::ToggleButton stripToggle { "Show a searchable parameter list under module and plugin windows" };
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
@@ -801,7 +893,7 @@ public:
         tabs->addTab ("Options", theme::pal().face, new OptionsPage (p), true);
         tabs->addTab ("Themes", theme::pal().face, new ThemesPage (p), true);
         tabs->addTab ("Colours", theme::pal().face, new TweaksPage (p), true);
-        tabs->setSize (500, 540);
+        tabs->setSize (500, 570);
 
         // Sized before it goes on screen: added at zero size, a window with its
         // own caption bar can stay collapsed on some window managers.
@@ -1851,7 +1943,9 @@ void UltrapatcherEditor::openNodeWindow (NodeUid uid)
 
     juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
 
-    pluginWindows[uid] = std::make_unique<HostedPluginWindow> (hostedEditor, proc.getNodeName (uid),
+    auto* frame = new NodeFrame (proc, uid, hostedEditor, proc.isParameterStripShown());
+
+    pluginWindows[uid] = std::make_unique<HostedPluginWindow> (frame, proc.getNodeName (uid),
                                                                proc.isWindowAlwaysOnTop(), [safeThis, uid]
     {
         // Defer: this runs inside the window's own button handler.

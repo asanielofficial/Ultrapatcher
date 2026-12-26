@@ -863,6 +863,7 @@ public:
 
             if (editor != nullptr)
             {
+                editor->getProperties().set ("inPanel", true);
                 nativeW = juce::jmax (1, editor->getWidth());
                 nativeH = juce::jmax (1, editor->getHeight());
                 addAndMakeVisible (*editor);
@@ -883,6 +884,14 @@ private:
     {
         if (editor == nullptr || getWidth() <= 0 || getHeight() <= 0)
             return;
+
+        // a flexible editor (the native modules) lays itself out to the box, at full size
+        if ((bool) editor->getProperties().getWithDefault ("flexible", false))
+        {
+            editor->setScaleFactor (1.0f);
+            editor->setBounds (getLocalBounds());
+            return;
+        }
 
         // never larger than the plugin draws itself: a bigger box just has margin
         const float scale = juce::jlimit (0.1f, 4.0f, juce::jmin ((float) getWidth() / (float) nativeW,

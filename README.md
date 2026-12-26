@@ -149,6 +149,11 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### What is new in 0.22.2
+
+- **Parameter list in node windows.** Every node window (modules, mixer, keyboard, nested modules, and plugins) gets a small searchable parameter list under it in both patcher and rack mode. It shows three rows and scrolls; the header folds it away. Rows work as in the Parameters tab: drag a macro onto one, or right-click to map it. Turn it off in *Settings* with *Show a searchable parameter list under module and plugin windows*.
+- **Modules in the Plugin GUI control.** A module's editor now fills the control's box, laying its knobs out to the box's shape (or shrinking them to fit) and drawing over the panel's own background instead of a solid block. Module windows can be resized too.
+
 ### What is new in 0.22.1
 
 - **Modules can have several inputs and outputs.** Grouping now gives the module one stereo input for each different signal coming in and one stereo output for each different signal going out (up to four of each). *Module ports...* in the node menu changes the count later. Cords to ports that no longer exist are dropped.
