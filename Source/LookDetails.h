@@ -3,6 +3,7 @@
 #include "PanelModel.h"
 #include "Dialogs.h"
 #include "Theme.h"
+#include "SkinEditor.h"
 
 // Saved control looks ("style presets"): a name and the look fields of a control, kept in the data folder
 // so every preset can use them.
@@ -90,6 +91,19 @@ public:
             s.setRange (lo, hi, step);
             s.setTextValueSuffix (suffix);
         };
+
+        // ---- image skin
+        heading ("Image skin (knobs, sliders, buttons)");
+        skinEditor = std::make_unique<SkinEditor> (dataFolder,
+                                                   [this] { return provider().skin; },
+                                                   [this] (const SkinSpec& spec) { apply ("skin", [spec] (PanelWidget& w) { w.skin = spec; }); });
+        {
+            auto* r = rows.add (new Row());
+            r->full = true;
+            r->height = skinEditor->getHeight();
+            r->controls.push_back (skinEditor.get());
+            inner.addAndMakeVisible (*skinEditor);
+        }
 
         // ---- look
         heading ("Look");
@@ -182,6 +196,13 @@ public:
                 continue;
             }
 
+            if (r->full)
+            {
+                r->controls[0]->setBounds (4, y, w - 8, r->height);
+                y += r->height + 6;
+                continue;
+            }
+
             r->label.setBounds (4, y, 150, 24);
             auto area = juce::Rectangle<int> (160, y, w - 164, 24);
             const int n = (int) r->controls.size();
@@ -201,6 +222,8 @@ private:
         juce::Label label;
         std::vector<juce::Component*> controls;
         bool heading = false;
+        bool full = false;       // one component across the whole width
+        int height = 24;
     };
 
     void timerCallback() override { pull (false); }
@@ -316,6 +339,7 @@ private:
             return;
 
         seen = w;
+        skinEditor->load (w.skin);
         const bool valueType = w.type == WidgetType::knob || w.type == WidgetType::sliderV || w.type == WidgetType::sliderH;
 
         const int fontIndex = w.fontName.isEmpty() ? 0 : fonts.indexOf (w.fontName) + 1;
@@ -366,6 +390,7 @@ private:
 
     juce::ComboBox fontBox, bgBox, borderBox, trackBox, thumbBox, formatBox, presetBox;
     juce::ToggleButton boldButton, italicButton, shadowButton, lockButton, hideButton;
+    std::unique_ptr<SkinEditor> skinEditor;
     juce::Slider rotationSlider, radiusSlider, borderSlider, opacitySlider, lowSlider, highSlider, curveSlider;
     juce::TextEditor unitEdit, nameEdit, presetName;
     juce::TextButton applyPresetButton, deletePresetButton, savePresetButton;

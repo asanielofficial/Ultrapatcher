@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Skin.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <classic_look/classic_look.h>
@@ -193,6 +195,15 @@ namespace theme
         void drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,
                                juce::Slider::SliderStyle style, juce::Slider& s) override
         {
+            if (const auto skin = skins::find (s))
+            {
+                const bool vertical = style == juce::Slider::LinearVertical || style == juce::Slider::LinearBarVertical;
+                const float p = (float) s.valueToProportionOfLength (s.getValue());
+                g.setOpacity (s.isEnabled() ? 1.0f : 0.4f);
+                skins::drawThumb (g, juce::Rectangle<int> (x, y, w, h).toFloat(), *skin, p, vertical);
+                return;
+            }
+
             const auto fill = s.findColour (juce::Slider::trackColourId)
                                   .withMultipliedAlpha (s.isEnabled() ? 1.0f : 0.4f);
 
@@ -282,6 +293,13 @@ namespace theme
         void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float proportion,
                                float startAngle, float endAngle, juce::Slider& s) override
         {
+            if (const auto skin = skins::find (s))
+            {
+                g.setOpacity (s.isEnabled() ? 1.0f : 0.4f);
+                skins::draw (g, juce::Rectangle<int> (x, y, w, h).toFloat(), *skin, proportion);
+                return;
+            }
+
             const auto& p = pal();
             const int variant = s.getProperties().getWithDefault ("knobStyle", 0);   // 0 classic, 1 arc, 2 dot, then PanelLooks
             const auto area = juce::Rectangle<int> (x, y, w, h).toFloat();

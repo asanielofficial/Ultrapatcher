@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "Dialogs.h"
 #include "Theme.h"
+#include "SkinEditor.h"
 
 // Sets how a macro is drawn on the Surface: its control type, style, colours and the shared options.
 // With `pickMacro` it also has a menu of the eight macros, for use from the Panel.
@@ -49,7 +50,11 @@ public:
         for (auto* c : std::initializer_list<juce::Component*> { &ticks, &glow, &rounded, &reset })
             addAndMakeVisible (c);
 
-        setSize (380, pickMacro ? 364 : 334);
+        skinEditor = std::make_unique<SkinEditor> (proc.getDataFolder(),
+                                                   [this] { return proc.getSlotLook (slot).skin; },
+                                                   [this] (const SkinSpec& spec) { edit ([&spec] (MacroLook& l) { l.skin = spec; }); });
+        addAndMakeVisible (*skinEditor);
+        setSize (380, (pickMacro ? 364 : 334) + skinEditor->getHeight() + 8);
         load();
     }
 
@@ -81,6 +86,8 @@ public:
         rounded.setBounds (toggles);
         area.removeFromTop (6);
         reset.setBounds (area.removeFromTop (26).removeFromLeft (150));
+        area.removeFromTop (8);
+        skinEditor->setBounds (area);
     }
 
 private:
@@ -119,6 +126,7 @@ private:
         glow.setEnabled (opts.glow);
         rounded.setEnabled (opts.rounded);
         thickBox.setEnabled (opts.thickness);
+        skinEditor->load (look.skin);
     }
 
     UltrapatcherProcessor& proc;
@@ -128,4 +136,5 @@ private:
     juce::Label macroLabel, typeLabel, styleLabel, colourLabel, textLabel, thickLabel, themeLabel;
     juce::ToggleButton ticks { "Ticks" }, glow { "Glow" }, rounded { "Rounded" };
     juce::TextButton reset { "Back to a knob" };
+    std::unique_ptr<SkinEditor> skinEditor;
 };

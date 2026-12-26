@@ -149,6 +149,14 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### What is new in 0.21.1
+
+- **Image skins for knobs, sliders, buttons and switches.** Select a control, open *Fonts, border, value format...* and use the *Image skin* section (macros have the same section under *Macro look*). Two kinds of picture work:
+  - a **filmstrip**: one PNG with every position as an equal frame, stacked vertically or side by side (the KnobMan / JUCE format). The frame count and direction are worked out from the picture's shape (square frames), and can be set by hand. Sliders use the frame for the current value; buttons and switches use frame 1 for off and 2 for on, then pressed and on-and-pressed if there are 3 or 4 frames.
+  - a **rotating picture**: a single image turned by the value over a range you choose (270 degrees by default). On a slider it becomes a cap that moves along the track.
+- *Library...* has five generated sample skins, your own skins (PNG files in the `skins` folder of the data folder), and *Save this picture to My skins*. Drag across the preview to scrub through the frames.
+- The picture is stored inside the preset, so shared presets and `.upbundle` files keep their knob art.
+
 ### What is new in 0.21
 
 - **MIDI learn.** Right-click a macro, choose *MIDI learn*, and move a controller or press a key. Each binding has a channel, a CC or note, a range, an invert switch and a mode (absolute, relative, toggle or momentary). Mapped CCs are used up; notes still pass through. Bindings are saved with the preset. There is no MIDI feedback to controllers yet.

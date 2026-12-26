@@ -120,12 +120,32 @@ namespace
         IconSpec icon;
         int look = 0;               // 0 switch, 1 pill, 2 checkbox, 3 radio, 5 rocker, 6 flat
         LookState state;
+        juce::String skinKey;       // a picture skin: frame 0 off, 1 on
 
-        void paintButton (juce::Graphics& g, bool over, bool) override
+        void paintButton (juce::Graphics& g, bool over, bool down) override
         {
             const auto& p = theme::pal();
             const float alpha = isEnabled() ? 1.0f : 0.5f;
             const bool on = getToggleState();
+
+            if (const auto skin = skins::find (skinKey))
+            {
+                auto picture = getLocalBounds().toFloat();
+                const bool hasText = getButtonText().isNotEmpty();
+                auto caption = hasText ? picture.removeFromBottom (juce::jmin (18.0f, picture.getHeight() * 0.3f)) : juce::Rectangle<float>();
+                g.setOpacity (alpha);
+                skins::drawState (g, picture, *skin, on, down);
+
+                if (hasText)
+                {
+                    g.setColour (p.text.withMultipliedAlpha (alpha));
+                    g.setFont (fontOf (textSize));
+                    g.drawText (getButtonText(), caption.toNearestInt(), juce::Justification::centred, true);
+                }
+
+                return;
+            }
+
             const auto accent = onColour.withMultipliedAlpha (alpha);
             auto area = getLocalBounds().reduced (2);
             const bool hasText = getButtonText().isNotEmpty() || icon.isSet();
@@ -291,9 +311,25 @@ namespace
         float textSize = 13.0f;
         int look = 0;               // 0 the theme's button, 1 flat, 2 pill, 3 outline, 4 lamp
         LookState state;
+        juce::String skinKey;       // a picture skin (frames: off, on, pressed, on and pressed)
 
         void paintButton (juce::Graphics& g, bool over, bool down) override
         {
+            if (const auto skin = skins::find (skinKey))
+            {
+                g.setOpacity (isEnabled() ? 1.0f : 0.5f);
+                skins::drawState (g, getLocalBounds().toFloat(), *skin, getToggleState(), down);
+
+                if (text.isNotEmpty() && ! icon.isSet())
+                {
+                    g.setColour (findColour (getToggleState() ? textColourOnId : textColourOffId));
+                    g.setFont (fontOf (textSize));
+                    g.drawText (text, getLocalBounds().reduced (4, 2), juce::Justification::centred, true);
+                }
+
+                return;
+            }
+
             if (look == 0)
             {
                 if (! icon.isSet())
@@ -1857,6 +1893,9 @@ private:
                                         : widget.type == WidgetType::sliderV ? (bar ? juce::Slider::LinearBarVertical : juce::Slider::LinearVertical)
                                                                              : (bar ? juce::Slider::LinearBar : juce::Slider::LinearHorizontal));
 
+                if (const auto key = skins::keyFor (widget.skin); key.isNotEmpty())
+                    slider->getProperties().set ("skin", key);
+
                 if (widget.type == WidgetType::knob)
                     slider->getProperties().set ("knobStyle", widget.style);
                 else
@@ -1894,6 +1933,7 @@ private:
                 made->text = ! widget.showLabel ? juce::String()
                              : widget.caption.isNotEmpty() || widget.icon.isSet() ? widget.caption : juce::String ("Button");
                 made->icon = widget.icon;
+                made->skinKey = skins::keyFor (widget.skin);
                 made->textSize = buttonText();
                 static const int buttonLooks[] = { 0, 1, 2, 4, 3 };   // classic, flat, pill, lamp, outline
                 made->look = buttonLooks[juce::jlimit (0, 4, widget.style)];
@@ -1940,6 +1980,7 @@ private:
             {
                 auto made = std::make_unique<SwitchButton>();
                 made->icon = widget.icon;
+                made->skinKey = skins::keyFor (widget.skin);
                 static const int switchLooks[] = { 0, 1, 2, 3, 5, 6 };   // switch, pill, checkbox, radio, rocker, flat
                 made->look = switchLooks[juce::jlimit (0, 5, widget.style)];
                 made->setButtonText (! widget.showLabel ? juce::String()

@@ -2,6 +2,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Icons.h"
+#include "Skin.h"
 
 // The front panel: controls you place wherever you like and bind to the
 // instance's sources. The patch lives on its own screen; the panel is what you
@@ -53,6 +54,7 @@ struct PanelWidget
     int borderWidth = 0;
     bool shadow = false;
     int opacity = 100;                 // percent
+    SkinSpec skin;                     // a picture for a knob, slider or button: see Skin.h
     int rotation = 0;                  // degrees, -180..180, turning the whole control around its centre
     juce::uint32 trackColour = 0;      // sliders and knobs: the groove or ring
     juce::uint32 thumbColour = 0;      // sliders and knobs: the handle
@@ -112,7 +114,7 @@ struct PanelWidget
             && keyLink == o.keyLink && keyBar == o.keyBar && meterMode == o.meterMode && meterHold == o.meterHold
             && guiNode == o.guiNode && fontStyle == o.fontStyle && fontName == o.fontName && radius == o.radius
             && bgColour == o.bgColour && borderColour == o.borderColour && borderWidth == o.borderWidth && shadow == o.shadow
-            && opacity == o.opacity && rotation == o.rotation && trackColour == o.trackColour && thumbColour == o.thumbColour
+            && opacity == o.opacity && rotation == o.rotation && skin == o.skin && trackColour == o.trackColour && thumbColour == o.thumbColour
             && valueFormat == o.valueFormat && unit == o.unit && rangeLow == o.rangeLow && rangeHigh == o.rangeHigh && valueCurve == o.valueCurve
             && name == o.name && locked == o.locked && hidden == o.hidden && group == o.group
             && layerColour == o.layerColour && page == o.page && gotoPage == o.gotoPage && condMode == o.condMode && condSlot == o.condSlot && condLevel == o.condLevel;
@@ -124,7 +126,7 @@ struct PanelWidget
         colour = o.colour; textColour = o.textColour; textSize = o.textSize; ticks = o.ticks; glow = o.glow; rounded = o.rounded;
         thickness = o.thickness; theme = o.theme; fontStyle = o.fontStyle; fontName = o.fontName; radius = o.radius;
         bgColour = o.bgColour; borderColour = o.borderColour; borderWidth = o.borderWidth; shadow = o.shadow; opacity = o.opacity;
-        trackColour = o.trackColour; thumbColour = o.thumbColour;
+        trackColour = o.trackColour; thumbColour = o.thumbColour; skin = o.skin;
 
         if (type == o.type)
             style = o.style;
@@ -441,16 +443,17 @@ struct MacroLook
     bool ticks = false, glow = false, rounded = false;
     int thickness = 0;
     juce::String theme;           // empty follows the preset's theme
+    SkinSpec skin;
 
     bool isDefault() const
     {
-        return theme.isEmpty() && type == 0 && style == 0 && colour == 0 && textColour == 0 && ! ticks && ! glow && ! rounded && thickness == 0;
+        return ! skin.isSet() && theme.isEmpty() && type == 0 && style == 0 && colour == 0 && textColour == 0 && ! ticks && ! glow && ! rounded && thickness == 0;
     }
 
     bool operator== (const MacroLook& o) const
     {
         return type == o.type && style == o.style && colour == o.colour && textColour == o.textColour
-            && ticks == o.ticks && glow == o.glow && rounded == o.rounded && thickness == o.thickness && theme == o.theme;
+            && ticks == o.ticks && glow == o.glow && rounded == o.rounded && thickness == o.thickness && theme == o.theme && skin == o.skin;
     }
 
     void toXml (juce::XmlElement& e) const
@@ -464,6 +467,7 @@ struct MacroLook
         if (rounded)    e.setAttribute ("lookRounded", true);
         if (thickness)  e.setAttribute ("lookThick", thickness);
         if (theme.isNotEmpty()) e.setAttribute ("lookTheme", theme);
+        skin.toXml (e);
         e.setAttribute ("lookSv", kStyleVersion);
     }
 
@@ -479,6 +483,7 @@ struct MacroLook
         l.rounded = e.getBoolAttribute ("lookRounded", false);
         l.thickness = juce::jlimit (0, 3, e.getIntAttribute ("lookThick", 0));
         l.theme = e.getStringAttribute ("lookTheme");
+        l.skin = SkinSpec::fromXml (e);
 
         if (! e.hasAttribute ("lookSv") && l.style > 0)   // saved before some style lists were trimmed
         {
@@ -519,6 +524,7 @@ inline PanelWidget macroAsWidget (int slot, const MacroLook& look, int steps, co
     w.rounded = look.rounded;
     w.thickness = look.thickness;
     w.theme = look.theme;
+    w.skin = look.skin;
     w.showLabel = look.type == 3;     // the name sits under the macro; a button still needs a word on it
     w.caption = look.type == 3 ? "On" : juce::String();
     w.showValue = true;
@@ -650,6 +656,7 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         if (w.shadow)                  we->setAttribute ("shadow", true);
         if (w.opacity != 100)          we->setAttribute ("opacity", w.opacity);
         if (w.rotation != 0)           we->setAttribute ("rotation", w.rotation);
+        w.skin.toXml (*we);
         if (w.trackColour)             we->setAttribute ("track", juce::String ((juce::int64) w.trackColour));
         if (w.thumbColour)             we->setAttribute ("thumb", juce::String ((juce::int64) w.thumbColour));
         if (w.valueFormat)             we->setAttribute ("valueFormat", w.valueFormat);
@@ -817,6 +824,7 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.shadow = we->getBoolAttribute ("shadow", false);
         w.opacity = juce::jlimit (10, 100, we->getIntAttribute ("opacity", 100));
         w.rotation = juce::jlimit (-180, 180, we->getIntAttribute ("rotation", 0));
+        w.skin = SkinSpec::fromXml (*we);
         w.trackColour = (juce::uint32) we->getStringAttribute ("track", "0").getLargeIntValue();
         w.thumbColour = (juce::uint32) we->getStringAttribute ("thumb", "0").getLargeIntValue();
         w.valueFormat = juce::jlimit (0, 5, we->getIntAttribute ("valueFormat", 0));
