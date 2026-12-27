@@ -24,6 +24,8 @@ namespace
         { "noise",       "Noise",         "Time and generators",   "White or pink noise." },
         { "bitcrusher",  "Bitcrusher",    "Time and generators",   "Reduces bit depth and sample rate." },
         { "sidechain",   "Sidechain compressor", "Filters and dynamics",  "Turns the sound down when the side input (the key) is loud. Good for ducking." },
+        { "envfilter",   "Envelope filter", "Filters and dynamics", "A filter that opens when the sound is loud (auto-wah)." },
+        { "sampler",     "Sampler",       "Time and generators",   "Plays a sound file from MIDI notes, pitched across the keyboard." },
         { "transpose",   "Transpose",     "MIDI and control",      "Shifts notes by semitones." },
         { "channelmap",  "Channel map",   "MIDI and control",      "Moves MIDI from one channel to another." },
         { "keyrange",    "Key range",     "MIDI and control",      "Keeps or drops notes by key range." },
@@ -38,7 +40,7 @@ namespace
     {
         using T = ModuleProcessor;
         if (t == T::crossfade || t == T::select || t == T::sidechain) return 4;
-        if (t == T::oscillator || t == T::noise || t >= T::transpose) return 0;
+        if (t == T::oscillator || t == T::noise || t == T::sampler || t >= T::transpose) return 0;
         return 2;
     }
 
@@ -115,6 +117,13 @@ std::vector<ModuleProcessor::Def> ModuleProcessor::defs (Type t)
         case sidechain:  return { { "thresh", "Threshold", 0, -60, 0, -30, " dB" }, { "ratio", "Ratio", 0, 1, 20, 6, ":1", 6 },
                                   { "attack", "Attack", 0, 0.1f, 200, 5, " ms", 5 }, { "release", "Release", 0, 5, 1000, 150, " ms", 150 },
                                   { "range", "Max reduction", 0, 0, 60, 24, " dB" } };
+        case envFilter:  return { { "type", "Type", 1, 0, 1, 0, "", 0, "Low pass|Band pass" }, { "low", "Closed at", 0, 40, 4000, 200, " Hz", 400 },
+                                  { "high", "Open at", 0, 200, 16000, 4000, " Hz", 2000 }, { "sens", "Sensitivity", 0, -40, 20, 0, " dB" },
+                                  { "attack", "Attack", 0, 0.5f, 100, 5, " ms", 10 }, { "release", "Release", 0, 5, 1000, 150, " ms", 150 },
+                                  { "q", "Resonance", 0, 0.5f, 10, 3, "" } };
+        case sampler:    return { { "root", "Root note", 3, 0, 127, 60, "" }, { "gain", "Level", 0, -36, 12, 0, " dB" },
+                                  { "loop", "Loop", 2, 0, 1, 0, "" }, { "release", "Release", 0, 5, 2000, 150, " ms", 200 },
+                                  { "pitch", "Follow the key", 2, 0, 1, 1, "" } };
         case bitcrusher: return { { "bits", "Bits", 0, 1, 16, 8, " bit" }, { "down", "Downsample", 3, 1, 64, 1, "x" }, { "mix", "Mix", 0, 0, 1, 1, "" } };
         case transpose:  return { { "semi", "Semitones", 3, -48, 48, 0, " st" } };
         case channelMap: return { { "from", "From channel", 1, 0, 16, 0, "", 0, "Any|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16" },
@@ -205,6 +214,20 @@ void ModuleProcessor::prepareToPlay (double rate, int)
     arpSounding = -1;
     std::memset (sounding, 0, sizeof (sounding));
 
+    if (type == envFilter)
+    {
+        for (auto& fl : efFilter)
+        {
+            fl.prepare ({ rate, 512, 1 });
+            fl.reset();
+        }
+
+        efEnv = 0.0f;
+    }
+
+    for (auto& v : voices)
+        v = {};
+
     if (type == delay)
     {
         line.setSize (2, (int) (rate * 2.2) + 8);
@@ -218,6 +241,9 @@ void ModuleProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     juce::XmlElement xml ("MODULE");
 
+    if (type == sampler && samplePath.isNotEmpty())
+        xml.setAttribute ("file", samplePath);
+
     for (auto* p : params)
         xml.setAttribute (p->paramID, (double) p->getValue());
 
@@ -226,6 +252,10 @@ void ModuleProcessor::getStateInformation (juce::MemoryBlock& dest)
 
 void ModuleProcessor::setStateInformation (const void* data, int size)
 {
+    if (auto xml = getXmlFromBinary (data, size))
+        if (type == sampler && xml->getStringAttribute ("file").isNotEmpty())
+            loadSample (juce::File (xml->getStringAttribute ("file")));
+
     if (auto xml = getXmlFromBinary (data, size))
         for (auto* p : params)
             if (xml->hasAttribute (p->paramID))
@@ -266,6 +296,8 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         case noise:      doNoise (buffer); break;
         case bitcrusher: doBitcrusher (buffer); break;
         case sidechain:  doSidechain (buffer); break;
+        case envFilter:  doEnvFilter (buffer); break;
+        case sampler:    doSampler (buffer, midi); break;
         default: break;
     }
 
@@ -492,6 +524,169 @@ void ModuleProcessor::doSidechain (juce::AudioBuffer<float>& b)
         l[i] *= g;
         r[i] *= g;
     }
+}
+
+void ModuleProcessor::doEnvFilter (juce::AudioBuffer<float>& b)
+{
+    const bool band = value (0) > 0.5f;
+    const float lo = value (1), hi = juce::jmax (lo + 1.0f, value (2)), sens = dbToGain (value (3));
+    const float att = msToCoef (value (4), sampleRate), rel = msToCoef (value (5), sampleRate), q = value (6);
+    auto* l = b.getWritePointer (0);
+    auto* r = b.getWritePointer (1);
+
+    for (auto& fl : efFilter)
+    {
+        fl.setType (band ? juce::dsp::StateVariableTPTFilterType::bandpass : juce::dsp::StateVariableTPTFilterType::lowpass);
+        fl.setResonance (q);
+    }
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const float level = juce::jlimit (0.0f, 1.0f, juce::jmax (std::abs (l[i]), std::abs (r[i])) * sens);
+        efEnv += (level - efEnv) * (level > efEnv ? att : rel);
+        // the cutoff moves along the envelope on a pitch-like (exponential) scale
+        const float freq = lo * std::pow (hi / lo, efEnv);
+
+        if ((i & 15) == 0)
+            for (auto& fl : efFilter)
+                fl.setCutoffFrequency (juce::jlimit (20.0f, (float) sampleRate * 0.45f, freq));
+
+        l[i] = efFilter[0].processSample (0, l[i]);
+        r[i] = efFilter[1].processSample (0, r[i]);
+    }
+}
+
+bool ModuleProcessor::loadSample (const juce::File& file)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+
+    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->lengthInSamples > 44100 * 600)
+        return false;
+
+    auto data = std::make_shared<juce::AudioBuffer<float>> (2, (int) reader->lengthInSamples);
+    reader->read (data.get(), 0, (int) reader->lengthInSamples, 0, true, true);
+
+    if (reader->numChannels < 2)
+        data->copyFrom (1, 0, *data, 0, 0, data->getNumSamples());
+
+    {
+        const juce::SpinLock::ScopedLockType lock (sampleLock);
+        sampleData = data;
+        sampleRateOfFile = reader->sampleRate;
+    }
+
+    samplePath = file.getFullPathName();
+    return true;
+}
+
+void ModuleProcessor::doSampler (juce::AudioBuffer<float>& b, juce::MidiBuffer& midi)
+{
+    std::shared_ptr<juce::AudioBuffer<float>> data;
+    double fileRate;
+
+    {
+        const juce::SpinLock::ScopedTryLockType lock (sampleLock);
+
+        if (lock.isLocked())
+        {
+            data = sampleData;
+            fileRate = sampleRateOfFile;
+        }
+        else
+            return;
+    }
+
+    if (data == nullptr)
+        return;
+
+    const int root = (int) value (0);
+    const float level = dbToGain (value (1));
+    const bool loop = value (2) > 0.5f, follow = value (4) > 0.5f;
+    const float relCoef = msToCoef (value (3), sampleRate);
+    const int len = data->getNumSamples();
+    int next = 0;
+
+    auto startVoice = [&] (int note, float vel)
+    {
+        SampleVoice* pick = &voices[0];
+
+        for (auto& v : voices)
+        {
+            if (v.note < 0) { pick = &v; break; }
+            if (v.env < pick->env) pick = &v;
+        }
+
+        *pick = { note, 0.0, vel, true, 0.0f };
+    };
+
+    auto handle = [&] (const juce::MidiMessage& m)
+    {
+        if (m.isNoteOn())
+            startVoice (m.getNoteNumber(), m.getFloatVelocity());
+        else if (m.isNoteOff())
+        {
+            for (auto& v : voices)
+                if (v.note == m.getNoteNumber() && v.held)
+                    v.held = false;
+        }
+        else if (m.isAllNotesOff() || m.isAllSoundOff())
+            for (auto& v : voices)
+                v.held = false;
+    };
+
+    auto* l = b.getWritePointer (0);
+    auto* r = b.getWritePointer (1);
+    const int n = b.getNumSamples();
+    auto it = midi.begin();
+
+    for (int i = 0; i < n; ++i)
+    {
+        while (it != midi.end() && (*it).samplePosition <= i)
+        {
+            handle ((*it).getMessage());
+            ++it;
+        }
+
+        float sl = 0.0f, sr = 0.0f;
+
+        for (auto& v : voices)
+        {
+            if (v.note < 0)
+                continue;
+
+            v.env += ((v.held ? 1.0f : 0.0f) - v.env) * (v.held ? 0.02f : relCoef);
+
+            if (! v.held && v.env < 0.0005f)
+            {
+                v.note = -1;
+                continue;
+            }
+
+            const int p0 = (int) v.pos;
+
+            if (p0 >= len - 1)
+            {
+                if (loop) v.pos = 0.0;
+                else      { v.note = -1; continue; }
+            }
+
+            const int p = (int) v.pos;
+            const float frac = (float) (v.pos - p);
+            const float a0 = data->getSample (0, p), a1 = data->getSample (0, juce::jmin (len - 1, p + 1));
+            const float c0 = data->getSample (1, p), c1 = data->getSample (1, juce::jmin (len - 1, p + 1));
+            const float g = v.gain * v.env * level;
+            sl += (a0 + (a1 - a0) * frac) * g;
+            sr += (c0 + (c1 - c0) * frac) * g;
+            v.pos += (fileRate / sampleRate) * (follow ? std::pow (2.0, (v.note - root) / 12.0) : 1.0);
+        }
+
+        l[i] = sl;
+        r[i] = sr;
+    }
+
+    (void) next;
 }
 
 void ModuleProcessor::doLimiter (juce::AudioBuffer<float>& b)
@@ -1088,6 +1283,22 @@ namespace
 
             content.addAndMakeVisible (blurb);
             content.addAndMakeVisible (presetsButton);
+            content.addAndMakeVisible (sampleButton);
+            sampleButton.onClick = [this]
+            {
+                chooser = std::make_shared<juce::FileChooser> ("Choose a sound file", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+                juce::Component::SafePointer<ModuleEditor> safe (this);
+                chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc)
+                {
+                    if (safe == nullptr || fc.getResult() == juce::File())
+                        return;
+
+                    if (safe->module.loadSample (fc.getResult()))
+                        safe->blurb.setText (fc.getResult().getFileName(), juce::dontSendNotification);
+                    else
+                        safe->blurb.setText ("Could not read that file", juce::dontSendNotification);
+                });
+            };
             presetsButton.onClick = [this] { showPresets(); };
 
             for (auto* c : cells)
@@ -1245,7 +1456,10 @@ namespace
         void place()
         {
             presetsButton.setBounds (content.getWidth() - 88, 8, 80, 22);
-            blurb.setBounds (8, 8, content.getWidth() - 100, 22);
+            const bool sampler = module.getType() == ModuleProcessor::sampler;
+            sampleButton.setVisible (sampler);
+            sampleButton.setBounds (content.getWidth() - 208, 8, 112, 22);
+            blurb.setBounds (8, 8, content.getWidth() - (sampler ? 220 : 100), 22);
 
             for (auto* c : cells)
             {
@@ -1270,7 +1484,8 @@ namespace
 
         ModuleProcessor& module;
         juce::Label blurb;
-        juce::TextButton presetsButton { "Presets" };
+        juce::TextButton presetsButton { "Presets" }, sampleButton { "Load sample..." };
+        std::shared_ptr<juce::FileChooser> chooser;
         juce::Component content;
         juce::OwnedArray<Cell> cells;
     };

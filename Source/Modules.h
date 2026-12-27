@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BuiltIns.h"
+#include <juce_dsp/juce_dsp.h>
 #include "CpuMeter.h"
 
 // The native modules: small, single-purpose nodes (gain, filter, delay, arpeggiator...) meant to be wired
@@ -13,7 +14,7 @@ public:
     {
         gain, pan, channel, width, crossfade, select, dcBlock,                 // audio utilities
         filter, compressor, limiter, gate, saturator,                          // filters and dynamics
-        delay, oscillator, noise, bitcrusher, sidechain,                                // time and generators
+        delay, oscillator, noise, bitcrusher, sidechain, envFilter, sampler,                                // time and generators
         transpose, channelMap, keyRange, velocity, arpeggiator,                // MIDI and control
         chord, scaleLock, randomise,
         numTypes
@@ -39,6 +40,10 @@ public:
     struct Composite { const char* name; const char* blurb; const char* xml; };
     static const Composite* composites (int& count);
 
+    // sampler: the file to play (a WAV, AIFF, FLAC or MP3), kept in the module's state
+    bool loadSample (const juce::File&);
+    juce::String getSamplePath() const { return samplePath; }
+
     static int typeFromKind (const juce::String& kind);   // -1 when it is not a module
     static std::unique_ptr<ModuleProcessor> create (const juce::String& kind);
 
@@ -47,7 +52,7 @@ public:
     Type getType() const { return type; }
     juce::String kind() const override { return juce::String ("mod.") + info (type).id; }
     const juce::String getName() const override { return info (type).name; }
-    bool acceptsMidi() const override { return isMidiModule(); }
+    bool acceptsMidi() const override { return isMidiModule() || type == sampler; }
     bool producesMidi() const override { return isMidiModule(); }
     double getTailLengthSeconds() const override { return type == delay ? 2.0 : 0.0; }
     bool isBusesLayoutSupported (const BusesLayout&) const override;
@@ -109,6 +114,20 @@ private:
     float pink[7] {};
 
     void doSidechain (juce::AudioBuffer<float>&);
+    void doEnvFilter (juce::AudioBuffer<float>&);
+    void doSampler (juce::AudioBuffer<float>&, juce::MidiBuffer&);
+
+    // envelope filter
+    juce::dsp::StateVariableTPTFilter<float> efFilter[2];
+    float efEnv = 0.0f;
+
+    // sampler
+    struct SampleVoice { int note = -1; double pos = 0.0; float gain = 0.0f; bool held = false; float env = 0.0f; };
+    SampleVoice voices[8];
+    std::shared_ptr<juce::AudioBuffer<float>> sampleData;
+    double sampleRateOfFile = 44100.0;
+    juce::String samplePath;
+    juce::SpinLock sampleLock;
     // bitcrusher
     float held[2] {};
     int holdCount = 0;

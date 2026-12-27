@@ -149,6 +149,13 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### What is new in 0.23.2
+
+- **Sampler module.** Load a WAV, AIFF, FLAC or OGG file (button in the module window) and play it from MIDI notes, pitched across the keyboard from a root note, with eight voices, loop, level and release. The file is remembered by its path in the patch, so keep it where it is.
+- **Envelope filter module.** A low-pass or band-pass filter whose cutoff opens as the sound gets louder (auto-wah), with closed and open frequencies, sensitivity, attack, release and resonance.
+
+Still not done: hover and active looks per state, ungrouping in rack mode, module GUI layouts, and macro control of the LFO speed inside the built-in effects. Sampler files are not bundled into presets yet.
+
 ### What is new in 0.23.1
 
 - **Sidechain compressor module.** Turns the sound down when its side input (the key) is loud, for ducking. The first input is the sound and the side input is the key.
