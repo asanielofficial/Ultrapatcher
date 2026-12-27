@@ -149,6 +149,13 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### What is new in 0.23.1
+
+- **Sidechain compressor module.** Turns the sound down when its side input (the key) is loud, for ducking. The first input is the sound and the side input is the key.
+- **Reset a single setting.** In the control look details, right-click the name of a setting (radius, colours, opacity, rotation, number format, range, curve and so on) to put just that one back to its default.
+
+Still not done: hover and active looks per state, envelope follower, sampler, ungrouping in rack mode, module GUI layouts, and macro control of the LFO speed inside the built-in effects.
+
 ### What is new in 0.23
 
 - **Effects built from modules.** *Modules > Effects built from modules* (and the Installed tab) adds Chorus, Flanger, Phaser, Tremolo, Auto pan, EQ and Reverb. Each is a nested patch of the small native modules, with named macros (Mix, Size, Decay, Mid freq...) you can map and automate. Open one to see how it is built, then change or ungroup it. The LFO speed inside Chorus, Flanger, Phaser, Tremolo and Auto pan is set inside the patch rather than by a macro.

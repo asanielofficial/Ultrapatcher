@@ -23,6 +23,7 @@ namespace
         { "oscillator",  "Oscillator",    "Time and generators",   "Sine, triangle, saw or square. Can follow MIDI notes." },
         { "noise",       "Noise",         "Time and generators",   "White or pink noise." },
         { "bitcrusher",  "Bitcrusher",    "Time and generators",   "Reduces bit depth and sample rate." },
+        { "sidechain",   "Sidechain compressor", "Filters and dynamics",  "Turns the sound down when the side input (the key) is loud. Good for ducking." },
         { "transpose",   "Transpose",     "MIDI and control",      "Shifts notes by semitones." },
         { "channelmap",  "Channel map",   "MIDI and control",      "Moves MIDI from one channel to another." },
         { "keyrange",    "Key range",     "MIDI and control",      "Keeps or drops notes by key range." },
@@ -36,7 +37,7 @@ namespace
     int audioIns (ModuleProcessor::Type t)
     {
         using T = ModuleProcessor;
-        if (t == T::crossfade || t == T::select) return 4;
+        if (t == T::crossfade || t == T::select || t == T::sidechain) return 4;
         if (t == T::oscillator || t == T::noise || t >= T::transpose) return 0;
         return 2;
     }
@@ -111,6 +112,9 @@ std::vector<ModuleProcessor::Def> ModuleProcessor::defs (Type t)
         case oscillator: return { { "wave", "Waveform", 1, 0, 3, 0, "", 0, "Sine|Triangle|Saw|Square" }, { "freq", "Frequency", 0, 20, 20000, 220, " Hz", 1000 },
                                   { "level", "Level", 0, -60, 0, -12, " dB" }, { "midi", "Follow MIDI notes", 2, 0, 1, 0, "" } };
         case noise:      return { { "colour", "Colour", 1, 0, 1, 0, "", 0, "White|Pink" }, { "level", "Level", 0, -80, 0, -24, " dB" } };
+        case sidechain:  return { { "thresh", "Threshold", 0, -60, 0, -30, " dB" }, { "ratio", "Ratio", 0, 1, 20, 6, ":1", 6 },
+                                  { "attack", "Attack", 0, 0.1f, 200, 5, " ms", 5 }, { "release", "Release", 0, 5, 1000, 150, " ms", 150 },
+                                  { "range", "Max reduction", 0, 0, 60, 24, " dB" } };
         case bitcrusher: return { { "bits", "Bits", 0, 1, 16, 8, " bit" }, { "down", "Downsample", 3, 1, 64, 1, "x" }, { "mix", "Mix", 0, 0, 1, 1, "" } };
         case transpose:  return { { "semi", "Semitones", 3, -48, 48, 0, " st" } };
         case channelMap: return { { "from", "From channel", 1, 0, 16, 0, "", 0, "Any|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16" },
@@ -261,6 +265,7 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         case oscillator: doOscillator (buffer, midi); break;
         case noise:      doNoise (buffer); break;
         case bitcrusher: doBitcrusher (buffer); break;
+        case sidechain:  doSidechain (buffer); break;
         default: break;
     }
 
@@ -460,6 +465,30 @@ void ModuleProcessor::doCompressor (juce::AudioBuffer<float>& b)
         const float target = over > 0.0f ? over * (1.0f - 1.0f / ratio) : 0.0f;   // dB of reduction
         envState += (target - envState) * (target > envState ? att : rel);
         const float g = dbToGain (makeup - envState);
+        l[i] *= g;
+        r[i] *= g;
+    }
+}
+
+void ModuleProcessor::doSidechain (juce::AudioBuffer<float>& b)
+{
+    if (b.getNumChannels() < 4)
+        return;
+
+    const float th = value (0), ratio = value (1), maxCut = value (4);
+    const float att = msToCoef (value (2), sampleRate), rel = msToCoef (value (3), sampleRate);
+    auto* l = b.getWritePointer (0);
+    auto* r = b.getWritePointer (1);
+    auto* kl = b.getReadPointer (2);
+    auto* kr = b.getReadPointer (3);
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const float level = juce::Decibels::gainToDecibels (juce::jmax (std::abs (kl[i]), std::abs (kr[i])), -120.0f);
+        const float over = level - th;
+        const float target = juce::jmin (maxCut, over > 0.0f ? over * (1.0f - 1.0f / ratio) : 0.0f);
+        envState += (target - envState) * (target > envState ? att : rel);
+        const float g = dbToGain (-envState);
         l[i] *= g;
         r[i] *= g;
     }

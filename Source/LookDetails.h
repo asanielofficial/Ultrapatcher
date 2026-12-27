@@ -159,6 +159,40 @@ public:
         hideButton.setButtonText ("Hidden");
         addRow ("State", { &lockButton, &hideButton });
 
+        // Right-click the name of a setting to put it back to its default.
+        {
+            const PanelWidget d;
+            struct Item { const char* label; std::function<void (PanelWidget&)> fn; };
+            const Item items[] = {
+                { "Font",                          [d] (PanelWidget& w) { w.fontName = d.fontName; } },
+                { "Weight",                        [d] (PanelWidget& w) { w.fontStyle = d.fontStyle; } },
+                { "Corner radius (0 is automatic)", [d] (PanelWidget& w) { w.radius = d.radius; } },
+                { "Background",                    [d] (PanelWidget& w) { w.bgColour = d.bgColour; } },
+                { "Border colour",                 [d] (PanelWidget& w) { w.borderColour = d.borderColour; } },
+                { "Border width",                  [d] (PanelWidget& w) { w.borderWidth = d.borderWidth; } },
+                { "Shadow",                        [d] (PanelWidget& w) { w.shadow = d.shadow; } },
+                { "Opacity",                       [d] (PanelWidget& w) { w.opacity = d.opacity; } },
+                { "Rotation",                      [d] (PanelWidget& w) { w.rotation = d.rotation; } },
+                { "Track / groove colour",         [d] (PanelWidget& w) { w.trackColour = d.trackColour; } },
+                { "Handle colour",                 [d] (PanelWidget& w) { w.thumbColour = d.thumbColour; } },
+                { "Number format",                 [d] (PanelWidget& w) { w.valueFormat = d.valueFormat; } },
+                { "Unit text",                     [d] (PanelWidget& w) { w.unit = d.unit; } },
+                { "Lowest reachable",              [d] (PanelWidget& w) { w.rangeLow = d.rangeLow; } },
+                { "Highest reachable",             [d] (PanelWidget& w) { w.rangeHigh = d.rangeHigh; } },
+                { "Response curve",                [d] (PanelWidget& w) { w.valueCurve = d.valueCurve; } },
+            };
+
+            for (const auto& item : items)
+                for (auto* r : rows)
+                    if (! r->heading && r->label.getText() == item.label)
+                    {
+                        auto fn = item.fn;
+                        reverters.add (new Reverter ([this, fn] { apply ("revert", fn); pull (true); }));
+                        r->label.addMouseListener (reverters.getLast(), false);
+                        r->label.setTooltip ("Right-click to reset to the default");
+                    }
+        }
+
         // ---- presets
         heading ("Style presets");
         addRow ("Saved styles", { &presetBox });
@@ -386,6 +420,24 @@ private:
 
     juce::Viewport viewport;
     juce::Component inner;
+    struct Reverter : juce::MouseListener
+    {
+        explicit Reverter (std::function<void()> f) : run (std::move (f)) {}
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (! e.mods.isPopupMenu())
+                return;
+
+            juce::PopupMenu m;
+            m.addItem ("Reset to default", run);
+            m.showMenuAsync ({});
+        }
+
+        std::function<void()> run;
+    };
+
+    juce::OwnedArray<Reverter> reverters;
     juce::OwnedArray<Row> rows;
 
     juce::ComboBox fontBox, bgBox, borderBox, trackBox, thumbBox, formatBox, presetBox;

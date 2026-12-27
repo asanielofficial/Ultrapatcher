@@ -13,7 +13,7 @@ public:
     {
         gain, pan, channel, width, crossfade, select, dcBlock,                 // audio utilities
         filter, compressor, limiter, gate, saturator,                          // filters and dynamics
-        delay, oscillator, noise, bitcrusher,                                  // time and generators
+        delay, oscillator, noise, bitcrusher, sidechain,                                // time and generators
         transpose, channelMap, keyRange, velocity, arpeggiator,                // MIDI and control
         chord, scaleLock, randomise,
         numTypes
@@ -108,6 +108,7 @@ private:
     juce::Random rng;
     float pink[7] {};
 
+    void doSidechain (juce::AudioBuffer<float>&);
     // bitcrusher
     float held[2] {};
     int holdCount = 0;
