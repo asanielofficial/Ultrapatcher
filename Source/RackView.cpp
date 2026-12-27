@@ -717,11 +717,28 @@ void RackView::showDeviceMenu (NodeUid uid)
     menu.addSeparator();
     menu.addItem (4, "Duplicate  (Ctrl+D)");
     menu.addItem (3, "Remove");
+    menu.addSeparator();
+
+    // Devices of one chain can be folded into a single nested device.
+    std::vector<NodeUid> chainDevices;
+    int myIndex = -1;
+
+    for (const auto& c : proc.getChains())
+        for (int i = 0; i < (int) c.devices.size(); ++i)
+            if (c.devices[(size_t) i] == uid)
+            {
+                chainDevices = c.devices;
+                myIndex = i;
+            }
+
+    const bool hasNext = myIndex >= 0 && myIndex + 1 < (int) chainDevices.size();
+    menu.addItem (5, "Group with the next device", hasNext);
+    menu.addItem (6, "Group the whole chain into one device", chainDevices.size() > 1);
 
     juce::Component::SafePointer<RackView> safeThis (this);
     const bool bypassed = info->bypassed;
 
-    menu.showMenuAsync (juce::PopupMenu::Options(), [safeThis, uid, bypassed] (int result)
+    menu.showMenuAsync (juce::PopupMenu::Options(), [safeThis, uid, bypassed, chainDevices, myIndex] (int result)
     {
         if (safeThis == nullptr)
             return;
@@ -730,5 +747,7 @@ void RackView::showDeviceMenu (NodeUid uid)
         else if (result == 2)                        safeThis->proc.setNodeBypassed (uid, ! bypassed);
         else if (result == 3)                        safeThis->proc.removeNode (uid);
         else if (result == 4)                        safeThis->duplicateSelected();
+        else if (result == 5 && myIndex >= 0)        safeThis->proc.groupRackDevices ({ uid, chainDevices[(size_t) myIndex + 1] }, "Group");
+        else if (result == 6)                        safeThis->proc.groupRackDevices (chainDevices, "Chain");
     });
 }

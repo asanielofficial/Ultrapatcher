@@ -1954,6 +1954,153 @@ NodeUid UltrapatcherProcessor::groupNodes (std::vector<NodeUid> uids, const juce
     return group;
 }
 
+NodeUid UltrapatcherProcessor::groupRackDevices (std::vector<NodeUid> uids, const juce::String& name)
+{
+    if (mode != RackMode::rack)
+        return 0;
+
+    const ChainRecord* found = nullptr;
+
+    for (const auto& c : chains)
+        if (std::find (c.devices.begin(), c.devices.end(), uids.empty() ? 0 : uids.front()) != c.devices.end())
+            found = &c;
+
+    if (found == nullptr)
+        return 0;
+
+    const int chainId = found->id;
+    std::vector<NodeUid> ordered;
+    int firstIndex = -1;
+
+    for (int i = 0; i < (int) found->devices.size(); ++i)
+        if (std::find (uids.begin(), uids.end(), found->devices[(size_t) i]) != uids.end())
+        {
+            if (firstIndex < 0) firstIndex = i;
+            ordered.push_back (found->devices[(size_t) i]);
+        }
+
+    if (ordered.empty())
+        return 0;
+
+    const std::set<NodeUid> chosen (ordered.begin(), ordered.end());
+    const auto whole = createStateXml (true);
+    auto inner = std::make_unique<juce::XmlElement> ("Ultrapatcher");
+
+    for (int i = 0; i < whole->getNumAttributes(); ++i)
+        inner->setAttribute (whole->getAttributeName (i), whole->getAttributeValue (i));
+
+    inner->setAttribute ("mode", "patcher");
+    inner->removeAttribute ("inPairs");
+    inner->removeAttribute ("outPairs");
+    auto* innerNodes = inner->createNewChildElement ("NODES");
+    float x = 200.0f;
+
+    if (auto* nodesXml = whole->getChildByName ("NODES"))
+        for (auto uid : ordered)
+            for (auto* e : nodesXml->getChildWithTagNameIterator ("NODE"))
+                if ((NodeUid) e->getIntAttribute ("uid") == uid)
+                {
+                    auto* copy = new juce::XmlElement (*e);
+                    copy->setAttribute ("x", (double) x);
+                    copy->setAttribute ("y", 160.0);
+                    x += 190.0f;
+                    innerNodes->addChildElement (copy);
+                }
+
+    auto* innerCords = inner->createNewChildElement ("CORDS");
+    auto cord = [innerCords] (NodeUid a, NodeUid b, bool midi)
+    {
+        auto* e = innerCords->createNewChildElement ("CORD");
+        e->setAttribute ("src", (int) a);
+        e->setAttribute ("dst", (int) b);
+        e->setAttribute ("midi", midi);
+    };
+
+    for (size_t i = 0; i <= ordered.size(); ++i)
+    {
+        const NodeUid a = i == 0 ? kInputUid : ordered[i - 1];
+        const NodeUid b = i == ordered.size() ? kOutputUid : ordered[i];
+        const bool aAudio = a == kInputUid || audioOutputsOf (a) > 0, bAudio = b == kOutputUid || audioInputsOf (b) > 0;
+        const bool aMidi = a == kInputUid || midiOutOf (a), bMidi = b == kOutputUid || midiInOf (b);
+
+        if (aAudio && bAudio) cord (a, b, false);
+        if (aMidi && bMidi)   cord (a, b, true);
+    }
+
+    // macros that drove these devices drive a macro inside the new device instead
+    struct Rerouted { int slot, innerSlot; float value; std::vector<MapTarget> moved; };
+    std::vector<Rerouted> rerouted;
+    auto* surface = inner->getChildByName ("SURFACE");
+
+    if (surface != nullptr)
+        surface->deleteAllChildElements();
+    else
+        surface = inner->createNewChildElement ("SURFACE");
+
+    for (int slot = 0; slot < kMaxMacros && (int) rerouted.size() < kPoolSize; ++slot)
+    {
+        Rerouted r { slot, (int) rerouted.size(), pool[(size_t) slot]->get(), {} };
+
+        for (const auto& t : knobs[(size_t) slot].targets)
+            if (chosen.count (t.uid) > 0)
+                r.moved.push_back (t);
+
+        if (r.moved.empty())
+            continue;
+
+        auto* e = surface->createNewChildElement ("KNOB");
+        e->setAttribute ("slot", slotToStored (r.innerSlot));
+        e->setAttribute ("name", knobs[(size_t) slot].customName.isNotEmpty() ? knobs[(size_t) slot].customName : r.moved.front().paramName);
+        e->setAttribute ("value", (double) r.value);
+
+        for (const auto& t : r.moved)
+        {
+            auto* te = e->createNewChildElement ("TARGET");
+            te->setAttribute ("uid", (int) t.uid);
+            te->setAttribute ("index", t.paramIndex);
+            te->setAttribute ("name", t.paramName);
+            te->setAttribute ("min", (double) t.rangeMin);
+            te->setAttribute ("max", (double) t.rangeMax);
+
+            if (! juce::approximatelyEqual (t.curve, 0.0f))
+                te->setAttribute ("curve", (double) t.curve);
+        }
+
+        rerouted.push_back (std::move (r));
+    }
+
+    juce::MemoryBlock state;
+    juce::AudioProcessor::copyXmlToBinary (*inner, state);
+
+    const int savedActive = activeChainId;
+    activeChainId = chainId;
+    beginStructureChange (0);
+
+    for (auto uid : ordered)
+    {
+        if (auto* chain = chainOfDevice (uid))
+            chain->devices.erase (std::remove (chain->devices.begin(), chain->devices.end(), uid), chain->devices.end());
+
+        removeNodeCore (uid);
+    }
+
+    const auto group = installContainer (RackMode::patcher, name, state, 0, { 0.0f, 0.0f }, false, true, false);
+    endStructureChange();
+    activeChainId = savedActive;
+
+    if (group == 0)
+        return 0;
+
+    moveDevice (group, chainId, firstIndex);
+
+    for (const auto& r : rerouted)
+        if (addTarget (r.slot, group, r.innerSlot))
+            pool[(size_t) r.slot]->setValueNotifyingHost (r.value);
+
+    patchChanged();
+    return group;
+}
+
 bool UltrapatcherProcessor::ungroupNode (NodeUid group)
 {
     auto* rec = findNode (group);

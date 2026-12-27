@@ -121,6 +121,7 @@ void UltrapatcherProcessor::learnMidi (juce::MidiBuffer& midi)
                 }
 
                 p->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, target));
+                feedbackLast[(size_t) b.slot] = p->get();   // no echo back to the controller that moved it
                 used = isCC;   // notes still play the patch
             }
         }
@@ -177,4 +178,102 @@ void UltrapatcherProcessor::readMidiMap (const juce::XmlElement& xml, std::vecto
             if (isMacroSlot (b.slot))
                 out.push_back (b);
         }
+}
+
+// Audio thread: tell controllers (motorised faders, LED rings) where a mapped macro now is.
+void UltrapatcherProcessor::sendMidiFeedback (juce::MidiBuffer& midi)
+{
+    if (! settings.midiFeedback)
+        return;
+
+    const juce::SpinLock::ScopedTryLockType lock (midiLock);
+
+    if (! lock.isLocked())
+        return;
+
+    for (const auto& b : midiBindings)
+    {
+        if (b.kind != 0 || b.mode == 1 || ! isMacroSlot (b.slot))
+            continue;
+
+        const float v = pool[(size_t) b.slot]->get();
+        auto& last = feedbackLast[(size_t) b.slot];
+
+        if (std::abs (v - last) < 0.004f)
+            continue;
+
+        last = v;
+        float x = b.mode == 2 ? (v > 0.5f ? 1.0f : 0.0f) : (v - b.low) / juce::jmax (0.0001f, b.high - b.low);
+        x = juce::jlimit (0.0f, 1.0f, b.invert ? 1.0f - x : x);
+        midi.addEvent (juce::MidiMessage::controllerEvent (b.channel > 0 ? b.channel : 1, b.number, juce::roundToInt (x * 127.0f)), 0);
+    }
+}
+
+void UltrapatcherProcessor::setMidiFeedback (bool on)
+{
+    if (settings.midiFeedback == on)
+        return;
+
+    settings.midiFeedback = on;
+    feedbackLast.fill (-1.0f);
+    saveSettings();
+    sendChangeMessage();
+}
+
+// OSC: /macro/N takes 0 to 1 (N counts from 1); /macro/N/toggle flips it.
+void UltrapatcherProcessor::oscMessageReceived (const juce::OSCMessage& message)
+{
+    const auto address = message.getAddressPattern().toString();
+    lastOscText = address;
+    auto parts = juce::StringArray::fromTokens (address, "/", "");
+    parts.removeEmptyStrings();
+
+    if (parts.size() < 2 || parts[0] != "macro" || ! parts[1].containsOnly ("0123456789"))
+        return;
+
+    const int slot = parts[1].getIntValue() - 1;
+
+    if (! isMacroSlot (slot) || pool[(size_t) slot] == nullptr)
+        return;
+
+    auto* p = pool[(size_t) slot];
+
+    if (parts.size() > 2 && parts[2] == "toggle")
+    {
+        p->setValueNotifyingHost (p->get() > 0.5f ? 0.0f : 1.0f);
+        return;
+    }
+
+    if (message.isEmpty())
+        return;
+
+    const auto& a = message[0];
+    float v = a.isFloat32() ? a.getFloat32() : a.isInt32() ? (float) a.getInt32() : 0.0f;
+    p->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, v));
+}
+
+bool UltrapatcherProcessor::setOscPort (int port)
+{
+    oscReceiver.removeListener (this);
+    oscReceiver.disconnect();
+    settings.oscPort = juce::jlimit (0, 65535, port);
+    saveSettings();
+    bool ok = true;
+
+    if (settings.oscPort > 0)
+    {
+        ok = oscReceiver.connect (settings.oscPort);
+
+        if (ok)
+            oscReceiver.addListener (this);
+    }
+
+    sendChangeMessage();
+    return ok;
+}
+
+void UltrapatcherProcessor::startOscFromSettings()
+{
+    if (settings.oscPort > 0)
+        setOscPort (settings.oscPort);
 }

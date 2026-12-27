@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Ultrapatcher VERSION 0.22.2)
+project(Ultrapatcher VERSION 0.23.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -100,6 +100,7 @@ target_link_libraries(Ultrapatcher
         juce::juce_audio_utils
         juce::juce_cryptography
         juce::juce_dsp
+        juce::juce_osc
         classic::classic_look
     PUBLIC
         juce::juce_recommended_config_flags

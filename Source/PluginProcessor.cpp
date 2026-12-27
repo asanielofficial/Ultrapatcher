@@ -238,6 +238,8 @@ UltrapatcherProcessor::UltrapatcherProcessor (int inputPairs, int outputPairs)
 
 UltrapatcherProcessor::~UltrapatcherProcessor()
 {
+    oscReceiver.removeListener (this);
+    oscReceiver.disconnect();
     stopTimer();
     removeListener (paramWatcher.get());
     scanThread.reset();
@@ -307,6 +309,7 @@ void UltrapatcherProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         inputTap.push (buffer, getMainBusNumInputChannels());
 
     graph.processBlock (buffer, midi);
+    sendMidiFeedback (midi);
 
     if (watched)
         outputTap.push (buffer, getMainBusNumOutputChannels());
@@ -423,5 +426,7 @@ void UltrapatcherProcessor::setParameterStripShown (bool shown)
 //==============================================================================
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new UltrapatcherProcessor();
+    auto* p = new UltrapatcherProcessor();
+    p->startOscFromSettings();
+    return p;
 }

@@ -1058,6 +1058,8 @@ namespace
                     content.addAndMakeVisible (*part);
 
             content.addAndMakeVisible (blurb);
+            content.addAndMakeVisible (presetsButton);
+            presetsButton.onClick = [this] { showPresets(); };
 
             for (auto* c : cells)
                 if (c->kind == Cell::toggleKind)
@@ -1095,6 +1097,75 @@ namespace
         }
 
     private:
+        // Presets: the knob settings of this kind of module, kept by name in the data folder.
+        juce::File presetFolder() const
+        {
+            return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Ultrapatcher").getChildFile ("module-presets").getChildFile (ModuleProcessor::info (module.getType()).id);
+        }
+
+        void showPresets()
+        {
+            juce::PopupMenu menu, remove;
+            juce::Component::SafePointer<ModuleEditor> safe (this);
+            const auto files = presetFolder().findChildFiles (juce::File::findFiles, false, "*.xml");
+
+            menu.addItem ("Reset to defaults", [safe]
+            {
+                if (safe == nullptr) return;
+                for (int i = 0; i < safe->module.numParams(); ++i)
+                    if (auto* p = safe->module.param (i)) p->setValueNotifyingHost (p->getDefaultValue());
+            });
+            menu.addSeparator();
+
+            for (const auto& f : files)
+            {
+                menu.addItem (f.getFileNameWithoutExtension(), [safe, f] { if (safe != nullptr) safe->loadPreset (f); });
+                remove.addItem (f.getFileNameWithoutExtension(), [f] { f.deleteFile(); });
+            }
+
+            if (files.isEmpty())
+                menu.addItem ("(no presets saved yet)", false, false, nullptr);
+
+            menu.addSeparator();
+            menu.addItem ("Save these settings as a preset...", [safe]
+            {
+                if (safe == nullptr) return;
+                auto* w = new juce::AlertWindow ("Save preset", "Name this preset", juce::MessageBoxIconType::NoIcon);
+                w->addTextEditor ("name", {}, "Name");
+                w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+                w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int r)
+                {
+                    const auto name = juce::File::createLegalFileName (w->getTextEditorContents ("name").trim());
+
+                    if (r == 1 && name.isNotEmpty() && safe != nullptr)
+                        safe->savePreset (name);
+                }), true);
+            });
+            menu.addSubMenu ("Delete a preset", remove, ! files.isEmpty());
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetsButton));
+        }
+
+        void savePreset (const juce::String& name)
+        {
+            juce::XmlElement xml ("ModulePreset");
+
+            for (int i = 0; i < module.numParams(); ++i)
+                if (auto* p = module.param (i))
+                    xml.setAttribute (p->paramID, (double) p->getValue());
+
+            presetFolder().createDirectory();
+            xml.writeTo (presetFolder().getChildFile (name + ".xml"));
+        }
+
+        void loadPreset (const juce::File& f)
+        {
+            if (auto xml = juce::parseXML (f))
+                for (int i = 0; i < module.numParams(); ++i)
+                    if (auto* p = module.param (i); p != nullptr && xml->hasAttribute (p->paramID))
+                        p->setValueNotifyingHost ((float) xml->getDoubleAttribute (p->paramID));
+        }
+
         struct Cell
         {
             enum Kind { knobKind, comboKind, toggleKind } kind = knobKind;
@@ -1144,7 +1215,8 @@ namespace
 
         void place()
         {
-            blurb.setBounds (8, 8, content.getWidth() - 16, 22);
+            presetsButton.setBounds (content.getWidth() - 88, 8, 80, 22);
+            blurb.setBounds (8, 8, content.getWidth() - 100, 22);
 
             for (auto* c : cells)
             {
@@ -1169,6 +1241,7 @@ namespace
 
         ModuleProcessor& module;
         juce::Label blurb;
+        juce::TextButton presetsButton { "Presets" };
         juce::Component content;
         juce::OwnedArray<Cell> cells;
     };

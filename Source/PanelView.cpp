@@ -9,6 +9,7 @@
 #include "LinkEditor.h"
 #include "Theme.h"
 #include "MacroLookEditor.h"
+#include "MidiLearnUi.h"
 
 namespace
 {
@@ -922,6 +923,27 @@ public:
         rebuildChildren();
         setBounds (w.bounds);
         applyFade();
+        addMouseListener (this, true);   // right-click on a finished panel control: MIDI learn
+    }
+
+    // A control bound to a macro offers MIDI learn from the finished panel too.
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (editing || ! e.mods.isPopupMenu() || ! UltrapatcherProcessor::isMacroSlot (widget.slot))
+            return;
+
+        juce::PopupMenu menu;
+        const int slot = widget.slot;
+        addMidiMenuItems (menu, proc, slot, 20);
+        juce::Component::SafePointer<WidgetView> safe (this);
+        auto& p = proc;
+        const auto anchor = getScreenBounds();
+
+        menu.showMenuAsync (juce::PopupMenu::Options(), [safe, &p, slot, anchor] (int result)
+        {
+            if (safe != nullptr && result >= 20 && result <= 22)
+                handleMidiMenu (p, slot, result, 20, anchor);
+        });
     }
 
     void update (const PanelWidget& w)
@@ -2942,6 +2964,8 @@ public:
         return out;
     }
 
+    static constexpr int kRuler = 14;
+
     void addGuide (bool vertical, int at)
     {
         auto lay = proc.getPanel();
@@ -3054,6 +3078,32 @@ public:
         menu.addSeparator();
         menu.addSubMenu ("Arrange", arrangeMenu(), any);
         menu.addSubMenu ("Group, lock and style", layerMenu(), any);
+
+        if (selection.size() == 1)
+        {
+            PanelWidget w;
+
+            for (const auto& x : proc.getPanel().widgets)
+                if (x.id == *selection.begin())
+                    w = x;
+
+            if (UltrapatcherProcessor::isMacroSlot (w.slot))
+            {
+                menu.addSeparator();
+                juce::PopupMenu midi;
+                addMidiMenuItems (midi, proc, w.slot, 20);
+                menu.addSubMenu ("MIDI", midi);
+                const int slot = w.slot;
+                const auto anchor = juce::Rectangle<int> (localPointToGlobal (position), localPointToGlobal (position)).expanded (2);
+                menu.showMenuAsync (juce::PopupMenu::Options(), [safe, slot, anchor] (int result)
+                {
+                    if (safe != nullptr && result >= 20 && result <= 22)
+                        handleMidiMenu (safe->proc, slot, result, 20, anchor);
+                });
+                return;
+            }
+        }
+
         menu.showMenuAsync (juce::PopupMenu::Options());
     }
 
@@ -3090,6 +3140,39 @@ public:
 
             for (int x : lay.guidesX) g.fillRect (x, 0, 1, getHeight());
             for (int y : lay.guidesY) g.fillRect (0, y, getWidth(), 1);
+        }
+
+        if (editing)
+        {
+            // Rulers along the top and left edges in panel pixels; a click on one drops a guide.
+            const auto ink = theme::blackOrWhiteOn (behind);
+            g.setColour (behind.overlaidWith (ink.withAlpha (0.12f)));
+            g.fillRect (0, 0, getWidth(), kRuler);
+            g.fillRect (0, 0, kRuler, getHeight());
+            g.setColour (ink.withAlpha (0.6f));
+            g.setFont (juce::FontOptions (9.0f));
+
+            for (int x = 0; x < getWidth(); x += 10)
+            {
+                const bool major = x % 100 == 0;
+                g.fillRect (x, major ? 0 : kRuler - (x % 50 == 0 ? 7 : 4), 1, major ? kRuler : (x % 50 == 0 ? 7 : 4));
+
+                if (major && x > 0)
+                    g.drawText (juce::String (x), x + 2, 0, 30, 10, juce::Justification::topLeft, false);
+            }
+
+            for (int y = 0; y < getHeight(); y += 10)
+            {
+                const bool major = y % 100 == 0;
+                g.fillRect (major ? 0 : kRuler - (y % 50 == 0 ? 7 : 4), y, major ? kRuler : (y % 50 == 0 ? 7 : 4), 1);
+
+                if (major && y > 0)
+                {
+                    const juce::Graphics::ScopedSaveState save (g);
+                    g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi, 0.0f, (float) y));
+                    g.drawText (juce::String (y), 2, y - 10, 30, 10, juce::Justification::topLeft, false);
+                }
+            }
         }
 
         if (editing && showGrid)
@@ -3187,6 +3270,12 @@ public:
             grabKeyboardFocus();
 
         const auto p = e.getPosition();
+
+        if (! e.mods.isPopupMenu() && (p.y < kRuler || p.x < kRuler) && hitWidget (p) == nullptr)
+        {
+            addGuide (p.y < kRuler, p.y < kRuler ? p.x : p.y);
+            return;
+        }
 
         if (e.mods.isPopupMenu())
         {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_osc/juce_osc.h>
 #include "Settings.h"
 #include "ChainStrip.h"
 #include "CpuMeter.h"
@@ -82,7 +83,8 @@ enum class RackMode { patcher, rack };
 
 class UltrapatcherProcessor : public juce::AudioProcessor,
                               public juce::ChangeBroadcaster,
-                              private juce::Timer
+                              private juce::Timer,
+                              private juce::OSCReceiver::Listener<juce::OSCReceiver::MessageLoopCallback>
 {
 public:
     // Macros: the first kPoolSize are parameters the host can automate; the rest work everywhere inside the
@@ -192,6 +194,7 @@ public:
     // Turns the chosen nodes into one Patcher node: they and the cords between them move inside, the
     // cords that crossed the edge now reach the new node, and macros mapped to them are dropped.
     // Returns the new node, or 0 when nothing could be grouped (patcher mode only).
+    NodeUid groupRackDevices (std::vector<NodeUid> devices, const juce::String& name);   // rack mode: devices of one chain become one nested patch device
     NodeUid groupNodes (std::vector<NodeUid>, const juce::String& name = "Module");
 
     // The reverse: the module's nodes and cords come back into this patch, and macros that went through
@@ -432,6 +435,12 @@ public:
     bool isWindowAlwaysOnTop() const { return settings.windowAlwaysOnTop; }
     void setWindowAlwaysOnTop (bool);
     bool isParameterStripShown() const { return settings.parameterStrip; }
+    bool isMidiFeedback() const { return settings.midiFeedback; }
+    void setMidiFeedback (bool on);
+    int getOscPort() const { return settings.oscPort; }
+    bool setOscPort (int port);               // false when the port could not be opened
+    void startOscFromSettings();              // the top-level plugin only: nested patches never listen
+    juce::String getLastOscText() const { return lastOscText; }
     bool isCpuShown() const { return settings.showCpu; }
     void setCpuShown (bool);
     const CpuMeter& getCpuMeter() const { return cpuMeter; }
@@ -666,6 +675,11 @@ private:
     juce::SpinLock mappingLock;
 
     void learnMidi (juce::MidiBuffer&);
+    void sendMidiFeedback (juce::MidiBuffer&);
+    void oscMessageReceived (const juce::OSCMessage&) override;
+    juce::OSCReceiver oscReceiver;
+    juce::String lastOscText;
+    std::array<float, kMaxMacros> feedbackLast = [] { std::array<float, kMaxMacros> a; a.fill (-1.0f); return a; }();
     void writeMidiMap (juce::XmlElement&) const;
     static void readMidiMap (const juce::XmlElement&, std::vector<MidiBinding>&);
     mutable juce::SpinLock midiLock;

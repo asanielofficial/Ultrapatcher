@@ -149,6 +149,21 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### What is new in 0.23
+
+- **Effects built from modules.** *Modules > Effects built from modules* (and the Installed tab) adds Chorus, Flanger, Phaser, Tremolo, Auto pan, EQ and Reverb. Each is a nested patch of the small native modules, with named macros (Mix, Size, Decay, Mid freq...) you can map and automate. Open one to see how it is built, then change or ungroup it. The LFO speed inside Chorus, Flanger, Phaser, Tremolo and Auto pan is set inside the patch rather than by a macro.
+- **Three MIDI modules.** *Chord* (ten chord types, inversion, spread), *Scale lock* (moves notes to a scale) and *Randomiser* (drops notes by chance, varies pitch and velocity).
+- **CPU meters.** The patch shows its total load in the corner, and every module and nested patch shows its own share on its card. Turn it off in *Settings*.
+- **MIDI learn on panel controls.** Right-click a control bound to a macro, in edit mode or in the finished panel, for *MIDI learn*, settings and clear.
+- **Mappings page.** *Settings > Mappings* lists every MIDI binding with edit and clear, shows the last MIDI and OSC message, and holds the next two items.
+- **MIDI feedback.** Turn on *MIDI feedback* and mapped macros send their value back out as CC, for motorised faders and LED rings. Moves that came from the controller are not echoed.
+- **OSC input.** Set a UDP port (0 is off). `/macro/N` takes 0 to 1 (N counts from 1) and `/macro/N/toggle` flips a macro.
+- **Rulers and click-to-guide.** The panel editor draws rulers along the top and left; click one to drop a guide.
+- **Module presets.** Each module window has a *Presets* button: save, load, delete and reset the settings of that kind of module.
+- **Group rack devices.** In rack mode, right-click a device: *Group with the next device* or *Group the whole chain into one device*. The devices become one nested patch in the chain; macros that drove them keep working.
+
+Not in 0.23: hover and active looks per state, per-property revert, a sidechain compressor, envelope follower, sampler, ungrouping in rack mode, and sample-accurate oscillator timing. Saving a selection as a reusable piece already exists as *Components*.
+
 ### What is new in 0.22.2
 
 - **Parameter list in node windows.** Every node window (modules, mixer, keyboard, nested modules, and plugins) gets a small searchable parameter list under it in both patcher and rack mode. It shows three rows and scrolls; the header folds it away. Rows work as in the Parameters tab: drag a macro onto one, or right-click to map it. Turn it off in *Settings* with *Show a searchable parameter list under module and plugin windows*.

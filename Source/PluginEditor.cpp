@@ -5,6 +5,7 @@
 #include "UpdateWindow.h"
 #include "PluginSearch.h"
 #include "PoolParameter.h"
+#include "MappingsPage.h"
 
 static juce::Font makeFont (float height, int styleFlags = juce::Font::plain)
 {
@@ -895,6 +896,7 @@ public:
         tabs->setTabBarDepth (26);
         tabs->addTab ("General", theme::pal().face, new SettingsComponent (p), true);
         tabs->addTab ("Options", theme::pal().face, new OptionsPage (p), true);
+        tabs->addTab ("Mappings", theme::pal().face, new MappingsPage (p), true);
         tabs->addTab ("Themes", theme::pal().face, new ThemesPage (p), true);
         tabs->addTab ("Colours", theme::pal().face, new TweaksPage (p), true);
         tabs->setSize (500, 596);
