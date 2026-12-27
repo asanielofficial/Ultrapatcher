@@ -2105,7 +2105,7 @@ bool UltrapatcherProcessor::ungroupNode (NodeUid group)
 {
     auto* rec = findNode (group);
 
-    if (rec == nullptr || ! rec->isContainer || mode != RackMode::patcher)
+    if (rec == nullptr || ! rec->isContainer)
         return false;
 
     juce::MemoryBlock innerState;
@@ -2156,6 +2156,45 @@ bool UltrapatcherProcessor::ungroupNode (NodeUid group)
         }
 
     outerNodes->removeChildElement (groupNodeXml, true);
+
+    // rack mode: the module's slot in its chain is taken by the devices, left to right as they sat inside
+    if (mode == RackMode::rack)
+    {
+        std::vector<std::pair<double, NodeUid>> inOrder;
+
+        if (auto* innerNodesXml = innerXml->getChildByName ("NODES"))
+            for (auto* e : innerNodesXml->getChildWithTagNameIterator ("NODE"))
+                inOrder.push_back ({ e->getDoubleAttribute ("x"), renamed[(NodeUid) e->getIntAttribute ("uid")] });
+
+        std::sort (inOrder.begin(), inOrder.end());
+
+        if (auto* rackXml = whole->getChildByName ("RACK"))
+            for (auto* ce : rackXml->getChildWithTagNameIterator ("CHAIN"))
+                for (auto* de : ce->getChildWithTagNameIterator ("DEVICE"))
+                    if ((NodeUid) de->getIntAttribute ("uid") == group)
+                    {
+                        // rebuild the chain's list with the devices in place of the module
+                        std::vector<NodeUid> order;
+
+                        for (auto* d : ce->getChildWithTagNameIterator ("DEVICE"))
+                        {
+                            const auto u = (NodeUid) d->getIntAttribute ("uid");
+
+                            if (u == group)
+                                for (const auto& item : inOrder)
+                                    order.push_back (item.second);
+                            else
+                                order.push_back (u);
+                        }
+
+                        ce->deleteAllChildElements();
+
+                        for (auto u : order)
+                            ce->createNewChildElement ("DEVICE")->setAttribute ("uid", (int) u);
+
+                        break;
+                    }
+    }
 
     // cords
     struct C { NodeUid src, dst; bool midi; int port, srcPort; };

@@ -244,6 +244,9 @@ void ModuleProcessor::getStateInformation (juce::MemoryBlock& dest)
     if (type == sampler && samplePath.isNotEmpty())
         xml.setAttribute ("file", samplePath);
 
+    if (layoutMode != 0)
+        xml.setAttribute ("layout", layoutMode);
+
     for (auto* p : params)
         xml.setAttribute (p->paramID, (double) p->getValue());
 
@@ -255,6 +258,9 @@ void ModuleProcessor::setStateInformation (const void* data, int size)
     if (auto xml = getXmlFromBinary (data, size))
         if (type == sampler && xml->getStringAttribute ("file").isNotEmpty())
             loadSample (juce::File (xml->getStringAttribute ("file")));
+
+    if (auto xml = getXmlFromBinary (data, size))
+        layoutMode = juce::jlimit (0, 2, xml->getIntAttribute ("layout", 0));
 
     if (auto xml = getXmlFromBinary (data, size))
         for (auto* p : params)
@@ -1324,6 +1330,13 @@ namespace
             float scale = 1.0f;
             int contentWidth = getWidth(), contentHeight = flow (contentWidth);
 
+            if (neededWidth > getWidth())   // a single row is wider than the window: draw it smaller
+            {
+                scale = juce::jmax (0.35f, (float) getWidth() / (float) neededWidth);
+                contentWidth = juce::roundToInt ((float) getWidth() / scale);
+                contentHeight = flow (contentWidth);
+            }
+
             for (int i = 0; i < 6 && (float) contentHeight * scale > (float) getHeight() + 1.0f && scale > 0.35f; ++i)
             {
                 scale = juce::jmax (0.35f, (float) getHeight() / (float) contentHeight);
@@ -1355,6 +1368,17 @@ namespace
                 for (int i = 0; i < safe->module.numParams(); ++i)
                     if (auto* p = safe->module.param (i)) p->setValueNotifyingHost (p->getDefaultValue());
             });
+            juce::PopupMenu layout;
+
+            for (int i = 0; i < 3; ++i)
+                layout.addItem (i == 0 ? "Wrap to the window" : i == 1 ? "One row" : "One column", true, module.layoutMode == i, [safe, i]
+                {
+                    if (safe == nullptr) return;
+                    safe->module.layoutMode = i;
+                    safe->resized();
+                });
+
+            menu.addSubMenu ("Layout", layout);
             menu.addSeparator();
 
             for (const auto& f : files)
@@ -1430,15 +1454,19 @@ namespace
             return c.kind == Cell::knobKind ? juce::Point<int> (92, 108) : c.kind == Cell::comboKind ? juce::Point<int> (170, 52) : juce::Point<int> (170, 28);
         }
 
+        int neededWidth = 0;
+
         int flow (int width)
         {
             int x = 8, y = 36, rowHeight = 0;
+            const int mode = module.layoutMode;
+            neededWidth = 0;
 
             for (auto* c : cells)
             {
                 const auto s = sizeOf (*c);
 
-                if (x + s.x > width - 8 && x > 8)
+                if (mode != 1 && (mode == 2 || x + s.x > width - 8) && x > 8)
                 {
                     x = 8;
                     y += rowHeight + 6;
@@ -1447,6 +1475,7 @@ namespace
 
                 c->bounds = { x, y, s.x, s.y };
                 x += s.x + 6;
+                neededWidth = juce::jmax (neededWidth, x + 2);
                 rowHeight = juce::jmax (rowHeight, s.y);
             }
 

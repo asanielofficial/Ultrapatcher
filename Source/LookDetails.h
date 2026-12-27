@@ -136,6 +136,10 @@ public:
         addRow ("Track / groove colour", { &trackBox });
         swatches::setUp (thumbBox, "Auto", [this] (juce::uint32 c) { apply ("thumb", [c] (PanelWidget& w) { w.thumbColour = c; }); });
         addRow ("Handle colour", { &thumbBox });
+        swatches::setUp (hoverBox, "None", [this] (juce::uint32 c) { apply ("hover", [c] (PanelWidget& w) { w.hoverColour = c; }); });
+        addRow ("Hover tint (buttons, switches)", { &hoverBox });
+        swatches::setUp (activeBox, "None", [this] (juce::uint32 c) { apply ("active", [c] (PanelWidget& w) { w.activeColour = c; }); });
+        addRow ("Active tint (buttons, switches)", { &activeBox });
 
         // ---- value
         heading ("Value (knobs and sliders)");
@@ -174,6 +178,8 @@ public:
                 { "Opacity",                       [d] (PanelWidget& w) { w.opacity = d.opacity; } },
                 { "Rotation",                      [d] (PanelWidget& w) { w.rotation = d.rotation; } },
                 { "Track / groove colour",         [d] (PanelWidget& w) { w.trackColour = d.trackColour; } },
+                { "Hover tint (buttons, switches)", [d] (PanelWidget& w) { w.hoverColour = d.hoverColour; } },
+                { "Active tint (buttons, switches)", [d] (PanelWidget& w) { w.activeColour = d.activeColour; } },
                 { "Handle colour",                 [d] (PanelWidget& w) { w.thumbColour = d.thumbColour; } },
                 { "Number format",                 [d] (PanelWidget& w) { w.valueFormat = d.valueFormat; } },
                 { "Unit text",                     [d] (PanelWidget& w) { w.unit = d.unit; } },
@@ -389,6 +395,8 @@ private:
         rotationSlider.setValue (w.rotation, juce::dontSendNotification);
         swatches::show (trackBox, w.trackColour);
         swatches::show (thumbBox, w.thumbColour);
+        swatches::show (hoverBox, w.hoverColour);
+        swatches::show (activeBox, w.activeColour);
         formatBox.setSelectedId (w.valueFormat + 1, juce::dontSendNotification);
 
         if (unitEdit.getText() != w.unit)
@@ -440,7 +448,7 @@ private:
     juce::OwnedArray<Reverter> reverters;
     juce::OwnedArray<Row> rows;
 
-    juce::ComboBox fontBox, bgBox, borderBox, trackBox, thumbBox, formatBox, presetBox;
+    juce::ComboBox fontBox, bgBox, borderBox, trackBox, thumbBox, hoverBox, activeBox, formatBox, presetBox;
     juce::ToggleButton boldButton, italicButton, shadowButton, lockButton, hideButton;
     std::unique_ptr<SkinEditor> skinEditor;
     juce::Slider rotationSlider, radiusSlider, borderSlider, opacitySlider, lowSlider, highSlider, curveSlider;

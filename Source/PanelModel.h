@@ -58,6 +58,8 @@ struct PanelWidget
     int rotation = 0;                  // degrees, -180..180, turning the whole control around its centre
     juce::uint32 trackColour = 0;      // sliders and knobs: the groove or ring
     juce::uint32 thumbColour = 0;      // sliders and knobs: the handle
+    juce::uint32 hoverColour = 0;      // buttons and switches: a tint while the pointer is over them
+    juce::uint32 activeColour = 0;     // buttons and switches: a tint while on or pressed
 
     // Value display (knobs and sliders)
     int valueFormat = 0;               // 0 automatic, 1 whole numbers, 2..4 one to three decimals, 5 percent of the range
@@ -114,7 +116,7 @@ struct PanelWidget
             && keyLink == o.keyLink && keyBar == o.keyBar && meterMode == o.meterMode && meterHold == o.meterHold
             && guiNode == o.guiNode && fontStyle == o.fontStyle && fontName == o.fontName && radius == o.radius
             && bgColour == o.bgColour && borderColour == o.borderColour && borderWidth == o.borderWidth && shadow == o.shadow
-            && opacity == o.opacity && rotation == o.rotation && skin == o.skin && trackColour == o.trackColour && thumbColour == o.thumbColour
+            && opacity == o.opacity && rotation == o.rotation && skin == o.skin && trackColour == o.trackColour && thumbColour == o.thumbColour && hoverColour == o.hoverColour && activeColour == o.activeColour
             && valueFormat == o.valueFormat && unit == o.unit && rangeLow == o.rangeLow && rangeHigh == o.rangeHigh && valueCurve == o.valueCurve
             && name == o.name && locked == o.locked && hidden == o.hidden && group == o.group
             && layerColour == o.layerColour && page == o.page && gotoPage == o.gotoPage && condMode == o.condMode && condSlot == o.condSlot && condLevel == o.condLevel;
@@ -126,7 +128,7 @@ struct PanelWidget
         colour = o.colour; textColour = o.textColour; textSize = o.textSize; ticks = o.ticks; glow = o.glow; rounded = o.rounded;
         thickness = o.thickness; theme = o.theme; fontStyle = o.fontStyle; fontName = o.fontName; radius = o.radius;
         bgColour = o.bgColour; borderColour = o.borderColour; borderWidth = o.borderWidth; shadow = o.shadow; opacity = o.opacity;
-        trackColour = o.trackColour; thumbColour = o.thumbColour; skin = o.skin;
+        trackColour = o.trackColour; thumbColour = o.thumbColour; hoverColour = o.hoverColour; activeColour = o.activeColour; skin = o.skin;
 
         if (type == o.type)
             style = o.style;
@@ -152,6 +154,8 @@ struct PanelWidget
         e.setAttribute ("opacity", opacity);
         e.setAttribute ("track", juce::String ((juce::int64) trackColour));
         e.setAttribute ("thumb", juce::String ((juce::int64) thumbColour));
+        e.setAttribute ("hover", juce::String ((juce::int64) hoverColour));
+        e.setAttribute ("active", juce::String ((juce::int64) activeColour));
     }
 
     void readLook (const juce::XmlElement& e)
@@ -174,6 +178,8 @@ struct PanelWidget
         opacity = juce::jlimit (10, 100, e.getIntAttribute ("opacity", 100));
         trackColour = (juce::uint32) e.getStringAttribute ("track", "0").getLargeIntValue();
         thumbColour = (juce::uint32) e.getStringAttribute ("thumb", "0").getLargeIntValue();
+        hoverColour = (juce::uint32) e.getStringAttribute ("hover", "0").getLargeIntValue();
+        activeColour = (juce::uint32) e.getStringAttribute ("active", "0").getLargeIntValue();
     }
 };
 
@@ -659,6 +665,8 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         w.skin.toXml (*we);
         if (w.trackColour)             we->setAttribute ("track", juce::String ((juce::int64) w.trackColour));
         if (w.thumbColour)             we->setAttribute ("thumb", juce::String ((juce::int64) w.thumbColour));
+        if (w.hoverColour)             we->setAttribute ("hover", juce::String ((juce::int64) w.hoverColour));
+        if (w.activeColour)            we->setAttribute ("active", juce::String ((juce::int64) w.activeColour));
         if (w.valueFormat)             we->setAttribute ("valueFormat", w.valueFormat);
         if (w.unit.isNotEmpty())       we->setAttribute ("unit", w.unit);
         if (w.rangeLow != 0)           we->setAttribute ("rangeLow", w.rangeLow);
@@ -827,6 +835,8 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.skin = SkinSpec::fromXml (*we);
         w.trackColour = (juce::uint32) we->getStringAttribute ("track", "0").getLargeIntValue();
         w.thumbColour = (juce::uint32) we->getStringAttribute ("thumb", "0").getLargeIntValue();
+        w.hoverColour = (juce::uint32) we->getStringAttribute ("hover", "0").getLargeIntValue();
+        w.activeColour = (juce::uint32) we->getStringAttribute ("active", "0").getLargeIntValue();
         w.valueFormat = juce::jlimit (0, 5, we->getIntAttribute ("valueFormat", 0));
         w.unit = we->getStringAttribute ("unit");
         w.rangeLow = juce::jlimit (0, 99, we->getIntAttribute ("rangeLow", 0));

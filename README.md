@@ -149,6 +149,15 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### What is new in 0.23.3
+
+- **Speed macros in the built-in effects.** Chorus, Flanger, Phaser, Tremolo and Auto pan now have a *Rate* macro that sets the LFO speed.
+- **Hover and active tints.** Buttons and switches have *Hover tint* and *Active tint* in the look details: a colour wash while the pointer is over them, and while they are on or pressed. Right-click the name to reset.
+- **Module layouts.** In a module window, *Presets > Layout* chooses wrapped, one row or one column. It is saved with the module.
+- **Ungroup in rack mode.** Right-click a nested device in the rack and choose *Ungroup this device*; its devices go back into the chain in order.
+
+This finishes the checklist. Not built: sampler files are not bundled into presets.
+
 ### What is new in 0.23.2
 
 - **Sampler module.** Load a WAV, AIFF, FLAC or OGG file (button in the module window) and play it from MIDI notes, pitched across the keyboard from a root note, with eight voices, loop, level and release. The file is remembered by its path in the patch, so keep it where it is.

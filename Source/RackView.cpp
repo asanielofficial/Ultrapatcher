@@ -734,6 +734,7 @@ void RackView::showDeviceMenu (NodeUid uid)
     const bool hasNext = myIndex >= 0 && myIndex + 1 < (int) chainDevices.size();
     menu.addItem (5, "Group with the next device", hasNext);
     menu.addItem (6, "Group the whole chain into one device", chainDevices.size() > 1);
+    menu.addItem (7, "Ungroup this device", proc.isContainerNode (uid));
 
     juce::Component::SafePointer<RackView> safeThis (this);
     const bool bypassed = info->bypassed;
@@ -749,5 +750,6 @@ void RackView::showDeviceMenu (NodeUid uid)
         else if (result == 4)                        safeThis->duplicateSelected();
         else if (result == 5 && myIndex >= 0)        safeThis->proc.groupRackDevices ({ uid, chainDevices[(size_t) myIndex + 1] }, "Group");
         else if (result == 6)                        safeThis->proc.groupRackDevices (chainDevices, "Chain");
+        else if (result == 7)                        safeThis->proc.ungroupNode (uid);
     });
 }

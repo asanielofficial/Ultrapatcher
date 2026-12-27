@@ -125,6 +125,28 @@ namespace
 
         void paintButton (juce::Graphics& g, bool over, bool down) override
         {
+            paintBody (g, over, down);
+
+            // optional tints for the pointer being over the control, and for it being on or pressed
+            const auto hover = juce::Colour ((juce::uint32) (int) getProperties().getWithDefault ("hoverTint", 0));
+            const auto active = juce::Colour ((juce::uint32) (int) getProperties().getWithDefault ("activeTint", 0));
+            const auto bounds = getLocalBounds().toFloat().reduced (1.0f);
+
+            if (! active.isTransparent() && (getToggleState() || down))
+            {
+                g.setColour (active.withAlpha (0.35f));
+                g.fillRoundedRectangle (bounds, 6.0f);
+            }
+
+            if (! hover.isTransparent() && over && ! down)
+            {
+                g.setColour (hover.withAlpha (0.3f));
+                g.fillRoundedRectangle (bounds, 6.0f);
+            }
+        }
+
+        void paintBody (juce::Graphics& g, bool over, bool down)
+        {
             const auto& p = theme::pal();
             const float alpha = isEnabled() ? 1.0f : 0.5f;
             const bool on = getToggleState();
@@ -315,6 +337,28 @@ namespace
         juce::String skinKey;       // a picture skin (frames: off, on, pressed, on and pressed)
 
         void paintButton (juce::Graphics& g, bool over, bool down) override
+        {
+            paintBody (g, over, down);
+
+            // optional tints for the pointer being over the control, and for it being on or pressed
+            const auto hover = juce::Colour ((juce::uint32) (int) getProperties().getWithDefault ("hoverTint", 0));
+            const auto active = juce::Colour ((juce::uint32) (int) getProperties().getWithDefault ("activeTint", 0));
+            const auto bounds = getLocalBounds().toFloat().reduced (1.0f);
+
+            if (! active.isTransparent() && (getToggleState() || down))
+            {
+                g.setColour (active.withAlpha (0.35f));
+                g.fillRoundedRectangle (bounds, 6.0f);
+            }
+
+            if (! hover.isTransparent() && over && ! down)
+            {
+                g.setColour (hover.withAlpha (0.3f));
+                g.fillRoundedRectangle (bounds, 6.0f);
+            }
+        }
+
+        void paintBody (juce::Graphics& g, bool over, bool down)
         {
             if (const auto skin = skins::find (skinKey))
             {
@@ -1965,6 +2009,8 @@ private:
                              : widget.caption.isNotEmpty() || widget.icon.isSet() ? widget.caption : juce::String ("Button");
                 made->icon = widget.icon;
                 made->skinKey = skins::keyFor (widget.skin);
+                made->getProperties().set ("hoverTint", (int) widget.hoverColour);
+                made->getProperties().set ("activeTint", (int) widget.activeColour);
                 made->textSize = buttonText();
                 static const int buttonLooks[] = { 0, 1, 2, 4, 3 };   // classic, flat, pill, lamp, outline
                 made->look = buttonLooks[juce::jlimit (0, 4, widget.style)];
@@ -2012,6 +2058,8 @@ private:
                 auto made = std::make_unique<SwitchButton>();
                 made->icon = widget.icon;
                 made->skinKey = skins::keyFor (widget.skin);
+                made->getProperties().set ("hoverTint", (int) widget.hoverColour);
+                made->getProperties().set ("activeTint", (int) widget.activeColour);
                 static const int switchLooks[] = { 0, 1, 2, 3, 5, 6 };   // switch, pill, checkbox, radio, rocker, flat
                 made->look = switchLooks[juce::jlimit (0, 5, widget.style)];
                 made->setButtonText (! widget.showLabel ? juce::String()

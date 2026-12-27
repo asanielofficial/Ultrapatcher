@@ -42,6 +42,9 @@ public:
 
     // sampler: the file to play (a WAV, AIFF, FLAC or MP3), kept in the module's state
     bool loadSample (const juce::File&);
+
+    // how the module window lays its controls out: 0 wrapped, 1 one row, 2 one column
+    int layoutMode = 0;
     juce::String getSamplePath() const { return samplePath; }
 
     static int typeFromKind (const juce::String& kind);   // -1 when it is not a module

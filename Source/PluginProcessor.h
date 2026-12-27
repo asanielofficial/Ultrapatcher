@@ -194,6 +194,7 @@ public:
     // Turns the chosen nodes into one Patcher node: they and the cords between them move inside, the
     // cords that crossed the edge now reach the new node, and macros mapped to them are dropped.
     // Returns the new node, or 0 when nothing could be grouped (patcher mode only).
+    bool isContainerNode (NodeUid uid) const { auto* r = findNode (uid); return r != nullptr && r->isContainer; }
     NodeUid groupRackDevices (std::vector<NodeUid> devices, const juce::String& name);   // rack mode: devices of one chain become one nested patch device
     NodeUid groupNodes (std::vector<NodeUid>, const juce::String& name = "Module");
 
