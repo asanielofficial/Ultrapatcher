@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BuiltIns.h"
+#include "CpuMeter.h"
 
 // The native modules: small, single-purpose nodes (gain, filter, delay, arpeggiator...) meant to be wired
 // together, or grouped into a larger module. They are ordinary processors with ordinary parameters, so
@@ -14,6 +15,7 @@ public:
         filter, compressor, limiter, gate, saturator,                          // filters and dynamics
         delay, oscillator, noise, bitcrusher,                                  // time and generators
         transpose, channelMap, keyRange, velocity, arpeggiator,                // MIDI and control
+        chord, scaleLock, randomise,
         numTypes
     };
 
@@ -33,6 +35,10 @@ public:
 
     static const Info& info (Type);
     static std::vector<Def> defs (Type);
+    // Modules made of modules (Chorus, Reverb, EQ...): a saved group of the small ones, built into the app.
+    struct Composite { const char* name; const char* blurb; const char* xml; };
+    static const Composite* composites (int& count);
+
     static int typeFromKind (const juce::String& kind);   // -1 when it is not a module
     static std::unique_ptr<ModuleProcessor> create (const juce::String& kind);
 
@@ -53,6 +59,7 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
+    const CpuMeter& getCpuMeter() const { return cpuMeter; }
     juce::RangedAudioParameter* param (int i) const { return params[(size_t) i]; }
     int numParams() const { return (int) params.size(); }
 
@@ -106,6 +113,8 @@ private:
     int holdCount = 0;
 
     // MIDI
+    CpuMeter cpuMeter;
+    std::vector<int> chordOut[16][128];
     int sounding[16][128] {};              // transpose: what each note on went out as
     std::vector<int> heldNotes;            // arpeggiator
     double nextStep = 0.0, offAt = 0.0;

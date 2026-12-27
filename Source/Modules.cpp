@@ -28,6 +28,9 @@ namespace
         { "keyrange",    "Key range",     "MIDI and control",      "Keeps or drops notes by key range." },
         { "velocity",    "Velocity",      "MIDI and control",      "Limits and reshapes note velocity." },
         { "arp",         "Arpeggiator",   "MIDI and control",      "Plays held notes one after another." },
+        { "chord",       "Chord",         "MIDI and control",      "Turns each note into a chord." },
+        { "scalelock",   "Scale lock",    "MIDI and control",      "Moves notes onto the nearest note of a scale." },
+        { "randomise",   "Randomiser",    "MIDI and control",      "Drops notes by chance, and varies pitch and velocity." },
     };
 
     int audioIns (ModuleProcessor::Type t)
@@ -42,6 +45,20 @@ namespace
 
     float dbToGain (float db) { return juce::Decibels::decibelsToGain (db, -120.0f); }
     float msToCoef (float ms, double sr) { return 1.0f - std::exp (-1.0f / (juce::jmax (0.01f, ms) * 0.001f * (float) sr)); }
+}
+
+namespace
+{
+    const ModuleProcessor::Composite kComposites[] =
+    {
+#include "Composites.inc"
+    };
+}
+
+const ModuleProcessor::Composite* ModuleProcessor::composites (int& count)
+{
+    count = (int) (sizeof (kComposites) / sizeof (kComposites[0]));
+    return kComposites;
 }
 
 const ModuleProcessor::Info& ModuleProcessor::info (Type t) { return kInfo[(int) t]; }
@@ -104,6 +121,13 @@ std::vector<ModuleProcessor::Def> ModuleProcessor::defs (Type t)
         case arpeggiator:return { { "bpm", "Tempo", 0, 40, 240, 120, " bpm" }, { "div", "Rate", 1, 0, 3, 2, "", 0, "1/4|1/8|1/16|1/32" },
                                   { "pattern", "Pattern", 1, 0, 4, 0, "", 0, "Up|Down|Up and down|Random|As played" },
                                   { "octaves", "Octaves", 3, 1, 4, 1, "" }, { "gate", "Gate", 0, 0.1f, 1, 0.6f, "" } };
+        case chord:      return { { "chord", "Chord", 1, 0, 9, 0, "", 0, "Major|Minor|Seventh|Major 7th|Minor 7th|Sus 4|Sus 2|Power|Diminished|Augmented" },
+                                  { "inversion", "Inversion", 3, 0, 3, 0, "" }, { "spread", "Spread octaves", 2, 0, 1, 0, "" } };
+        case scaleLock:  return { { "root", "Root", 1, 0, 11, 0, "", 0, "C|C#|D|D#|E|F|F#|G|G#|A|A#|B" },
+                                  { "scale", "Scale", 1, 0, 9, 0, "", 0, "Major|Minor|Dorian|Phrygian|Lydian|Mixolydian|Major pentatonic|Minor pentatonic|Blues|Harmonic minor" },
+                                  { "dir", "Move", 1, 0, 2, 0, "", 0, "Nearest|Down|Up" } };
+        case randomise:  return { { "chance", "Chance to play", 0, 0, 1, 1, "" }, { "pitch", "Pitch range", 3, 0, 24, 0, " st" },
+                                  { "vel", "Velocity range", 3, 0, 63, 0, "" } };
         default: break;
     }
 
@@ -208,6 +232,7 @@ void ModuleProcessor::setStateInformation (const void* data, int size)
 void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    const CpuMeter::Scope cpuScope (cpuMeter, sampleRate, buffer.getNumSamples());
 
     if (isMidiModule())
     {
@@ -853,6 +878,120 @@ void ModuleProcessor::doMidi (juce::MidiBuffer& midi, int numSamples)
 
             if (heldNotes.empty() && arpSounding < 0)
                 nextStep = juce::jmax (0.0, nextStep);
+
+            break;
+        }
+
+        case chord:
+        case scaleLock:
+        case randomise:
+        {
+            static const int chords[10][4] = { { 0, 4, 7, 0 }, { 0, 3, 7, 0 }, { 0, 4, 7, 10 }, { 0, 4, 7, 11 }, { 0, 3, 7, 10 },
+                                               { 0, 5, 7, 0 }, { 0, 2, 7, 0 }, { 0, 7, 12, 0 }, { 0, 3, 6, 0 }, { 0, 4, 8, 0 } };
+            static const int counts[10] = { 3, 3, 4, 4, 4, 3, 3, 3, 3, 3 };
+            static const std::vector<std::vector<int>> scales = {
+                { 0, 2, 4, 5, 7, 9, 11 }, { 0, 2, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 9, 10 }, { 0, 1, 3, 5, 7, 8, 10 },
+                { 0, 2, 4, 6, 7, 9, 11 }, { 0, 2, 4, 5, 7, 9, 10 }, { 0, 2, 4, 7, 9 }, { 0, 3, 5, 7, 10 },
+                { 0, 3, 5, 6, 7, 10 }, { 0, 2, 3, 5, 7, 8, 11 } };
+
+            for (const auto meta : midi)
+            {
+                auto m = meta.getMessage();
+                const int ch = juce::jlimit (0, 15, m.getChannel() - 1);
+
+                if (m.isNoteOn())
+                {
+                    const int note = m.getNoteNumber();
+
+                    if (type == chord)
+                    {
+                        const int c = (int) value (0), inv = (int) value (1);
+                        std::vector<int> iv (chords[c], chords[c] + counts[c]);
+
+                        for (int i = 0; i < inv && i < (int) iv.size() - 1; ++i)
+                            iv[(size_t) i] += 12;
+
+                        if (value (2) > 0.5f && iv.size() > 2)
+                            iv[1] += 12;
+
+                        std::sort (iv.begin(), iv.end());
+                        chordOut[ch][note].clear();
+
+                        for (int i : iv)
+                        {
+                            const int n = note + i;
+
+                            if (n > 127) continue;
+                            chordOut[ch][note].push_back (n);
+                            out.addEvent (juce::MidiMessage::noteOn (m.getChannel(), n, m.getVelocity()), meta.samplePosition);
+                        }
+
+                        continue;
+                    }
+
+                    if (type == scaleLock)
+                    {
+                        const auto& sc = scales[(size_t) juce::jlimit (0, 9, (int) value (1))];
+                        const int root = (int) value (0), dir = (int) value (2);
+                        int best = note, bestDist = 1000;
+
+                        for (int d = -6; d <= 6; ++d)
+                        {
+                            const int n = note + d;
+
+                            if (n < 0 || n > 127) continue;
+                            const int degree = ((n - root) % 12 + 12) % 12;
+
+                            if (std::find (sc.begin(), sc.end(), degree) == sc.end()) continue;
+                            if ((dir == 1 && d > 0) || (dir == 2 && d < 0)) continue;
+
+                            const int dist = std::abs (d) * 2 + (d > 0 ? 1 : 0);
+
+                            if (dist < bestDist) { bestDist = dist; best = n; }
+                        }
+
+                        sounding[ch][note] = best - note;
+                        m.setNoteNumber (best);
+                    }
+                    else   // randomise
+                    {
+                        if (rng.nextFloat() > value (0))
+                        {
+                            sounding[ch][note] = -1000;
+                            continue;
+                        }
+
+                        const int pr = (int) value (1), vr = (int) value (2);
+                        const int shift = pr > 0 ? rng.nextInt (pr * 2 + 1) - pr : 0;
+                        const int n = juce::jlimit (0, 127, note + shift);
+                        const int v = juce::jlimit (1, 127, (int) m.getVelocity() + (vr > 0 ? rng.nextInt (vr * 2 + 1) - vr : 0));
+                        sounding[ch][note] = n - note;
+                        m = juce::MidiMessage::noteOn (m.getChannel(), n, (juce::uint8) v);
+                    }
+                }
+                else if (m.isNoteOff())
+                {
+                    const int note = m.getNoteNumber();
+
+                    if (type == chord)
+                    {
+                        for (int n : chordOut[ch][note])
+                            out.addEvent (juce::MidiMessage::noteOff (m.getChannel(), n), meta.samplePosition);
+
+                        chordOut[ch][note].clear();
+                        continue;
+                    }
+
+                    const int off = sounding[ch][note];
+
+                    if (off == -1000) { sounding[ch][note] = 0; continue; }
+
+                    m.setNoteNumber (juce::jlimit (0, 127, note + off));
+                    sounding[ch][note] = 0;
+                }
+
+                out.addEvent (m, meta.samplePosition);
+            }
 
             break;
         }

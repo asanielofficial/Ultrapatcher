@@ -109,7 +109,7 @@ private:
     void addModule (int type);
 
     // presets
-    void timerCallback() override { updatePresetLabel(); }
+    void timerCallback() override { updatePresetLabel(); if (proc.isCpuShown()) canvas.repaint(); }
     void updatePresetLabel();
     void showPresetBrowser();
     void showPresetMenu();

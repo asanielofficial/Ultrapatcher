@@ -281,6 +281,7 @@ bool UltrapatcherProcessor::isBusesLayoutSupported (const BusesLayout& layouts) 
 void UltrapatcherProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    const CpuMeter::Scope cpuScope (cpuMeter, getSampleRate(), buffer.getNumSamples());
     panelKeys.processNextMidiBuffer (midi, 0, buffer.getNumSamples(), true);
 
     // notes held count as the gate for ADSR modulators
@@ -393,6 +394,16 @@ void UltrapatcherProcessor::setWindowAlwaysOnTop (bool shouldBeOnTop)
         return;
 
     settings.windowAlwaysOnTop = shouldBeOnTop;
+    saveSettings();
+    sendChangeMessage();
+}
+
+void UltrapatcherProcessor::setCpuShown (bool shown)
+{
+    if (settings.showCpu == shown)
+        return;
+
+    settings.showCpu = shown;
     saveSettings();
     sendChangeMessage();
 }

@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Settings.h"
 #include "ChainStrip.h"
+#include "CpuMeter.h"
 #include "ModulatorProcessor.h"
 #include "PanelModel.h"
 #include "AudioTap.h"
@@ -23,6 +24,7 @@ constexpr NodeUid kModUidBase = 1000000;
 // What the canvas needs to draw one node.
 struct PatchNodeInfo
 {
+    float cpu = -1.0f;        // share of the block time this node used (modules and nested patches); below 0 when not measured
     NodeUid uid = 0;
     juce::String name, subtitle;
     bool isIO = false, bypassed = false;
@@ -205,6 +207,7 @@ public:
     juce::File getModulesFolder() const { return getDataFolder().getChildFile ("modules"); }
     bool saveNodeAsModule (NodeUid, const juce::String& name);
     NodeUid addSavedModule (const juce::File&);
+    NodeUid addFactoryModule (int index);   // one of ModuleProcessor::composites
 
     juce::AudioProcessor* getNodeProcessor (NodeUid) const;  // null for Input/Output
     juce::String getNodeName (NodeUid) const;
@@ -429,6 +432,9 @@ public:
     bool isWindowAlwaysOnTop() const { return settings.windowAlwaysOnTop; }
     void setWindowAlwaysOnTop (bool);
     bool isParameterStripShown() const { return settings.parameterStrip; }
+    bool isCpuShown() const { return settings.showCpu; }
+    void setCpuShown (bool);
+    const CpuMeter& getCpuMeter() const { return cpuMeter; }
     void setParameterStripShown (bool);
     bool getCheckUpdates() const { return settings.checkUpdates; }
     void setCheckUpdates (bool);
@@ -611,6 +617,7 @@ private:
     Node::Ptr audioInNode, audioOutNode, midiInNode, midiOutNode;
     std::vector<NodeRecord> nodes;
     std::vector<Cord> cords;
+    CpuMeter cpuMeter;
     juce::Point<float> inputPos { 24.0f, 40.0f }, outputPos { -1.0f, 40.0f };   // x < 0: right-aligned
     int inPairs = 1, outPairs = 1;   // stereo input and output pairs of this processor's main buses
     NodeUid nextUid = kFirstPluginUid;

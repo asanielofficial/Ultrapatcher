@@ -667,8 +667,18 @@ void PatchCanvas::paint (juce::Graphics& g)
 
         g.setColour (theme::muted());
         g.setFont (juce::Font (juce::FontOptions (11.0f)));
-        g.drawText (i.bypassed ? "bypassed" : i.subtitle, inside.removeFromTop (16).reduced (7, 0),
-                    juce::Justification::centredLeft, true);
+        auto subtitleRow = inside.removeFromTop (16).reduced (7, 0);
+
+        if (i.cpu >= 0.0f && ! i.bypassed && proc.isCpuShown())
+        {
+            const auto text = i.cpu < 0.001f ? juce::String ("<0.1%") : juce::String (i.cpu * 100.0f, i.cpu < 0.1f ? 1 : 0) + "%";
+            const auto cpuArea = subtitleRow.removeFromRight (44);
+            g.setColour (i.cpu > 0.5f ? juce::Colours::red.withAlpha (0.9f) : i.cpu > 0.2f ? juce::Colours::orange : theme::muted());
+            g.drawText (text, cpuArea, juce::Justification::centredRight, false);
+            g.setColour (theme::muted());
+        }
+
+        g.drawText (i.bypassed ? "bypassed" : i.subtitle, subtitleRow, juce::Justification::centredLeft, true);
         g.endTransparencyLayer();
 
         if (isSelected)
@@ -761,6 +771,16 @@ void PatchCanvas::paint (juce::Graphics& g)
     }
 
     classic::bevel (g, getLocalBounds(), true);
+
+    if (proc.isCpuShown() && proc.getMode() == RackMode::patcher)
+    {
+        const float load = proc.getCpuMeter().load();
+        const auto text = "CPU " + juce::String (load * 100.0f, load < 0.1f ? 1 : 0) + "%";
+        const auto area = getLocalBounds().removeFromBottom (22).removeFromRight (110).reduced (6, 2);
+        g.setFont (juce::Font (juce::FontOptions (12.0f)));
+        g.setColour (load > 0.7f ? juce::Colours::red : load > 0.4f ? juce::Colours::orange : theme::muted());
+        g.drawText (text, area, juce::Justification::centredRight, false);
+    }
 }
 
 //==============================================================================

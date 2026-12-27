@@ -481,6 +481,14 @@ private:
                           t == ModuleProcessor::oscillator || t == ModuleProcessor::noise);
         }
 
+        {
+            int count = 0;
+            const auto* list = ModuleProcessor::composites (count);
+
+            for (int i = 0; i < count; ++i)
+                addModuleRow (list[i].name, "Built from modules", list[i].blurb, "comp:" + juce::String (i), false);
+        }
+
         for (const auto& f : proc.getModulesFolder().findChildFiles (juce::File::findFiles, false, "*.upmodule"))
             addModuleRow (f.getFileNameWithoutExtension(), "My modules", "A module you saved from a group of nodes.", "file:" + f.getFullPathName(), false);
 
@@ -758,6 +766,8 @@ private:
         {
             if (r->desc.pluginFormatName != "Module")
                 proc.addPlugin (r->desc);
+            else if (r->desc.fileOrIdentifier.startsWith ("comp:"))
+                proc.addFactoryModule (r->desc.fileOrIdentifier.fromFirstOccurrenceOf ("comp:", false, false).getIntValue());
             else if (r->desc.fileOrIdentifier.startsWith ("file:"))
                 proc.addSavedModule (juce::File (r->desc.fileOrIdentifier.fromFirstOccurrenceOf ("file:", false, false)));
             else

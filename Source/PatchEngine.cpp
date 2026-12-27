@@ -109,6 +109,11 @@ juce::Array<PatchNodeInfo> UltrapatcherProcessor::getPatchNodes() const
         info.missing = n.missing;
         info.isContainer = n.isContainer;
 
+        if (auto* mp = dynamic_cast<ModuleProcessor*> (n.graphNode->getProcessor()))
+            info.cpu = mp->getCpuMeter().load();
+        else if (auto* up = dynamic_cast<UltrapatcherProcessor*> (n.graphNode->getProcessor()))
+            info.cpu = up->getCpuMeter().load();
+
         if (n.isMaster)
             info.subtitle = "Rack master";
         else if (n.isStrip)
@@ -2221,6 +2226,25 @@ NodeUid UltrapatcherProcessor::addSavedModule (const juce::File& file)
     lastError.clear();
     return installContainer (RackMode::patcher, xml->getStringAttribute ("moduleName", file.getFileNameWithoutExtension()),
                              state, 0, { -1.0f, -1.0f }, false, false, true);
+}
+
+NodeUid UltrapatcherProcessor::addFactoryModule (int index)
+{
+    int count = 0;
+    const auto* list = ModuleProcessor::composites (count);
+
+    if (index < 0 || index >= count)
+        return 0;
+
+    auto xml = juce::parseXML (juce::String::fromUTF8 (list[index].xml));
+
+    if (xml == nullptr)
+        return 0;
+
+    juce::MemoryBlock state;
+    juce::AudioProcessor::copyXmlToBinary (*xml, state);
+    lastError.clear();
+    return installContainer (RackMode::patcher, list[index].name, state, 0, { -1.0f, -1.0f }, false, false, true);
 }
 
 void UltrapatcherProcessor::addContainer (RackMode nestedMode)

@@ -138,7 +138,7 @@ public:
     {
         for (auto* c : std::initializer_list<juce::Component*> { &foldersTitle, &folderList, &addButton,
                                                                   &removeButton, &scanNowButton, &hint,
-                                                                  &windowTitle, &pinToggle, &stripToggle, &presetTitle, &presetPath,
+                                                                  &windowTitle, &pinToggle, &stripToggle, &cpuToggle, &presetTitle, &presetPath,
                                                                   &presetChange, &presetDefault })
             addAndMakeVisible (c);
 
@@ -180,6 +180,7 @@ public:
         scanNowButton.onClick = [this] { proc.startScan (true); };
         pinToggle.onClick = [this] { proc.setWindowAlwaysOnTop (pinToggle.getToggleState()); };
         stripToggle.onClick = [this] { proc.setParameterStripShown (stripToggle.getToggleState()); };
+        cpuToggle.onClick = [this] { proc.setCpuShown (cpuToggle.getToggleState()); };
 
         proc.addChangeListener (this);
         refresh();
@@ -218,6 +219,7 @@ public:
         bottom.removeFromTop (4);
         pinToggle.setBounds (bottom.removeFromTop (26));
         stripToggle.setBounds (bottom.removeFromTop (26));
+        cpuToggle.setBounds (bottom.removeFromTop (26));
 
         bottom.removeFromTop (10);
         presetTitle.setBounds (bottom.removeFromTop (22));
@@ -242,6 +244,7 @@ private:
         scanNowButton.setEnabled (! proc.isScanning() && folders.size() > 0);
         pinToggle.setToggleState (proc.isWindowAlwaysOnTop(), juce::dontSendNotification);
         stripToggle.setToggleState (proc.isParameterStripShown(), juce::dontSendNotification);
+        cpuToggle.setToggleState (proc.isCpuShown(), juce::dontSendNotification);
         presetPath.setText (proc.getPresetFolder().getFullPathName(), juce::dontSendNotification);
     }
 
@@ -306,6 +309,7 @@ private:
     juce::TextButton scanNowButton { "Scan Now" };
     juce::ToggleButton pinToggle { "Keep plugin window on top (pinned)" };
     juce::ToggleButton stripToggle { "Show a searchable parameter list under module and plugin windows" };
+    juce::ToggleButton cpuToggle { "Show CPU load on the patch and on modules" };
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
@@ -893,7 +897,7 @@ public:
         tabs->addTab ("Options", theme::pal().face, new OptionsPage (p), true);
         tabs->addTab ("Themes", theme::pal().face, new ThemesPage (p), true);
         tabs->addTab ("Colours", theme::pal().face, new TweaksPage (p), true);
-        tabs->setSize (500, 570);
+        tabs->setSize (500, 596);
 
         // Sized before it goes on screen: added at zero size, a window with its
         // own caption bar can stay collapsed on some window managers.
@@ -1845,11 +1849,30 @@ juce::PopupMenu UltrapatcherEditor::modulesMenu()
     }
 
     menu.addSubMenu (family, current);
+
+    {
+        // Made of the small modules above: open one to see how it is built.
+        juce::PopupMenu made;
+        int count = 0;
+        const auto* list = ModuleProcessor::composites (count);
+
+        for (int i = 0; i < count; ++i)
+            made.addItem (1000 + i, list[i].name);
+
+        menu.addSubMenu ("Effects built from modules", made);
+    }
+
     return menu;
 }
 
 void UltrapatcherEditor::addModule (int type)
 {
+    if (type >= 900)
+    {
+        proc.addFactoryModule (type - 900);
+        return;
+    }
+
     proc.addBuiltIn ("mod." + juce::String (ModuleProcessor::info ((ModuleProcessor::Type) type).id));
 }
 
