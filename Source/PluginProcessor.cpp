@@ -401,6 +401,16 @@ void UltrapatcherProcessor::setWindowAlwaysOnTop (bool shouldBeOnTop)
     sendChangeMessage();
 }
 
+void UltrapatcherProcessor::setCardParamsShown (bool shown)
+{
+    if (settings.cardParams == shown)
+        return;
+
+    settings.cardParams = shown;
+    saveSettings();
+    sendChangeMessage();
+}
+
 void UltrapatcherProcessor::setCpuShown (bool shown)
 {
     if (settings.showCpu == shown)

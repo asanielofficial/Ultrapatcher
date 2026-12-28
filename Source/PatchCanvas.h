@@ -1,5 +1,9 @@
 #pragma once
 
+#include "CardParams.h"
+#include <map>
+#include <set>
+
 #include <map>
 #include <set>
 #include "PluginProcessor.h"
@@ -68,7 +72,7 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
 
-    static constexpr float kNodeW = 150.0f, kNodeH = 80.0f;
+    static constexpr float kNodeW = 150.0f, kNodeH = 80.0f, kParamsH = 96.0f;
 
 private:
     struct PortHit
@@ -86,6 +90,9 @@ private:
     int portsShown (const PatchNodeInfo&, bool output = false) const;   // audio inputs drawn on a node
     int freePort (NodeUid) const;
     float heightOf (const PatchNodeInfo&) const;
+    bool hasCardParams (const PatchNodeInfo&) const;
+    void syncCardParams();
+    std::map<NodeUid, std::unique_ptr<CardParams>> cardParams;
     float baseWidth() const;   // the visible width: where the Output sits until it is moved
     bool hasPort (const PatchNodeInfo&, bool midi, bool output) const;
     PortHit hitPort (juce::Point<float>) const;

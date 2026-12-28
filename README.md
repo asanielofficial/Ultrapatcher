@@ -149,6 +149,15 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### What is new in 0.24
+
+- **Parameters on every card.** Each rack device and each patch node carries a slim, scrollable parameter list with a search box. Drag a bar to change a value, double-click for the default. The card stays short: the list shows three rows and scrolls. Turn it off in *Settings*.
+- **Sampler files travel with the patch.** The sound is stored inside the module (files up to 16 MB), so saved patches, presets and bundles play on another computer without the file.
+- **Better window resizing.** Every node window can be stretched, even ones with a fixed-size plugin editor: the editor stays at the top and the extra room goes to the parameter list. Each node's window size is remembered while the app is open. The main window can be made larger (up to 4000 pixels wide) and the standalone app has a maximize button.
+- **Dividers.** The dividers between the plugin list, the patch or rack, and the bottom pane were already draggable; the maximum window size no longer limits them.
+
+Not built: cards do not offer macro mapping from their parameter bars (use the Parameters tab or the node window for that), and window sizes are not kept after the app is closed.
+
 ### What is new in 0.23.3
 
 - **Speed macros in the built-in effects.** Chorus, Flanger, Phaser, Tremolo and Auto pan now have a *Rate* macro that sets the LFO speed.

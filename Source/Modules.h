@@ -45,6 +45,7 @@ public:
 
     // how the module window lays its controls out: 0 wrapped, 1 one row, 2 one column
     int layoutMode = 0;
+    bool loadSampleFromMemory (const juce::MemoryBlock&, const juce::String& name);
     juce::String getSamplePath() const { return samplePath; }
 
     static int typeFromKind (const juce::String& kind);   // -1 when it is not a module
@@ -130,6 +131,7 @@ private:
     std::shared_ptr<juce::AudioBuffer<float>> sampleData;
     double sampleRateOfFile = 44100.0;
     juce::String samplePath;
+    juce::MemoryBlock sampleFileBytes;   // the file as loaded, kept so the patch and presets carry the sound
     juce::SpinLock sampleLock;
     // bitcrusher
     float held[2] {};

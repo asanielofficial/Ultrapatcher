@@ -442,6 +442,8 @@ public:
     bool setOscPort (int port);               // false when the port could not be opened
     void startOscFromSettings();              // the top-level plugin only: nested patches never listen
     juce::String getLastOscText() const { return lastOscText; }
+    bool isCardParamsShown() const { return settings.cardParams; }
+    void setCardParamsShown (bool);
     bool isCpuShown() const { return settings.showCpu; }
     void setCpuShown (bool);
     const CpuMeter& getCpuMeter() const { return cpuMeter; }

@@ -11,6 +11,7 @@ struct UltrapatcherSettings
     juce::String presetFolder;         // empty: the default folder in the support directory
     bool midiFeedback = false;         // send the value of MIDI-mapped macros back out as CC messages
     int oscPort = 0;                   // listen for OSC on this UDP port; 0 is off
+    bool cardParams = true;            // a searchable parameter list on every rack card and patch node
     bool showCpu = true;               // CPU load on the patch (the whole patch, and each module or nested patch)
     bool parameterStrip = true;        // a searchable parameter list under module and plugin windows
     bool checkUpdates = true;          // look for a newer Ultrapatcher when it starts
@@ -35,6 +36,7 @@ struct UltrapatcherSettings
         checkUpdates = xml->getBoolAttribute ("checkUpdates", true);
         parameterStrip = xml->getBoolAttribute ("parameterStrip", true);
         showCpu = xml->getBoolAttribute ("showCpu", true);
+        cardParams = xml->getBoolAttribute ("cardParams", true);
         midiFeedback = xml->getBoolAttribute ("midiFeedback", false);
         oscPort = xml->getIntAttribute ("oscPort", 0);
         skippedVersion = xml->getStringAttribute ("skippedVersion");
@@ -49,6 +51,7 @@ struct UltrapatcherSettings
         xml.setAttribute ("checkUpdates", checkUpdates);
         xml.setAttribute ("parameterStrip", parameterStrip);
         xml.setAttribute ("showCpu", showCpu);
+        xml.setAttribute ("cardParams", cardParams);
         xml.setAttribute ("midiFeedback", midiFeedback);
         xml.setAttribute ("oscPort", oscPort);
         xml.setAttribute ("skippedVersion", skippedVersion);

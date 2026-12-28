@@ -191,9 +191,47 @@ void RackView::showMixer (bool show)
     refresh();
 }
 
+int RackView::cardH() const { return proc.isCardParamsShown() ? kCardH + kParamsH : kCardH; }
+int RackView::rowH() const { return cardH() + 26; }
+
+// One parameter list per device card, only while the setting is on and the card is on screen.
+void RackView::syncCardParams()
+{
+    std::set<NodeUid> wanted;
+
+    if (proc.isCardParamsShown() && ! isMixerShown())
+        for (int c = 0; c < (int) chains.size(); ++c)
+        {
+            const auto row = rowRect (c);
+
+            if (row.getBottom() < kTopBar || row.getY() > getHeight())
+                continue;
+
+            for (int d = 0; d < (int) chains[(size_t) c].devices.size(); ++d)
+            {
+                const auto uid = chains[(size_t) c].devices[(size_t) d];
+                const auto card = cardRect (c, d);
+                auto& slot = cardParams[uid];
+
+                if (slot == nullptr)
+                {
+                    slot = std::make_unique<CardParams> (proc, uid);
+                    addAndMakeVisible (*slot);
+                }
+
+                slot->setBounds (card.getX() + 5, card.getY() + kCardH - 4, card.getWidth() - 10, kParamsH - 2);
+                wanted.insert (uid);
+            }
+        }
+
+    for (auto it = cardParams.begin(); it != cardParams.end();)
+        it = wanted.count (it->first) > 0 ? std::next (it) : cardParams.erase (it);
+}
+
 void RackView::releaseRows()
 {
     mixer->release();
+    cardParams.clear();
     rows.clear();
     rowIds.clear();
     dragUid = 0;
@@ -250,7 +288,7 @@ void RackView::refresh()
 //==============================================================================
 juce::Rectangle<int> RackView::rowRect (int chainIndex) const
 {
-    return { 0, kTopBar + chainIndex * kRowH - scrollY, getWidth(), kRowH - 4 };
+    return { 0, kTopBar + chainIndex * rowH() - scrollY, getWidth(), rowH() - 4 };
 }
 
 // Cards shrink (down to a floor) so a longer chain still fits its row and
@@ -270,7 +308,7 @@ juce::Rectangle<int> RackView::cardRect (int chainIndex, int deviceIndex) const
 {
     const auto r = rowRect (chainIndex);
     const int w = cardWidth (chainIndex);
-    return { kHeaderW + 14 + deviceIndex * (w + kCardGap), r.getY() + 10, w, kCardH };
+    return { kHeaderW + 14 + deviceIndex * (w + kCardGap), r.getY() + 10, w, cardH() };
 }
 
 juce::Rectangle<int> RackView::plusRect (int chainIndex) const
@@ -285,7 +323,7 @@ int RackView::rowAt (int y) const
     if (chains.empty())
         return -1;
 
-    return juce::jlimit (0, (int) chains.size() - 1, (y - kTopBar + scrollY) / kRowH);
+    return juce::jlimit (0, (int) chains.size() - 1, (y - kTopBar + scrollY) / rowH());
 }
 
 RackView::CardHit RackView::hitCard (juce::Point<int> p) const
@@ -316,7 +354,7 @@ int RackView::hitPlus (juce::Point<int> p) const
 
 void RackView::clampScroll()
 {
-    const int content = kTopBar + (int) chains.size() * kRowH + 8;
+    const int content = kTopBar + (int) chains.size() * rowH() + 8;
     scrollY = juce::jlimit (0, juce::jmax (0, content - getHeight()), scrollY);
 }
 
@@ -330,9 +368,10 @@ void RackView::resized()
                     juce::jmax (260, mixerView.getHeight() - (mixer->idealWidth() > mixerView.getWidth() ? mixerView.getScrollBarThickness() : 0)));
     mixer->resized();   // strips may be new even when the size is not
     clampScroll();
+    syncCardParams();
 
     for (int i = 0; i < rows.size(); ++i)
-        rows[i]->setBounds (0, rowRect (i).getY(), getWidth(), kRowH - 4);
+        rows[i]->setBounds (0, rowRect (i).getY(), getWidth(), rowH() - 4);
 }
 
 //==============================================================================

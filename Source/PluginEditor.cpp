@@ -20,8 +20,9 @@ class NodeFrame : public juce::Component,
 {
 public:
     NodeFrame (UltrapatcherProcessor& p, NodeUid uid, juce::AudioProcessorEditor* editorToOwn, bool withStrip)
-        : editor (editorToOwn), hasStrip (withStrip)
+        : editor (editorToOwn), hasStrip (withStrip), nodeUid (uid)
     {
+        editorFixed = ! editor->isResizable();
         addAndMakeVisible (*editor);
         editorWidth = editor->getWidth();
         editorHeight = editor->getHeight();
@@ -43,7 +44,14 @@ public:
         fitToContent();
     }
 
-    bool isResizable() const { return editor->isResizable(); }
+    // Every node window can be stretched: a fixed-size editor stays put at the top and the extra room goes to the parameter list.
+    bool isResizable() const { return hasStrip || editor->isResizable(); }
+
+    int minimumWidth() const { return hasStrip ? 380 : 200; }
+    int minimumHeight() const { return editorFixed ? editorHeight + stripHeight() : 140 + stripHeight(); }
+    NodeUid getNodeUid() const { return nodeUid; }
+
+    static std::map<NodeUid, juce::Point<int>>& rememberedSizes() { static std::map<NodeUid, juce::Point<int>> sizes; return sizes; }
 
     void resized() override
     {
@@ -51,7 +59,11 @@ public:
 
         if (hasStrip)
         {
-            auto strip = area.removeFromBottom (stripHeight());
+            const bool open = fold.getToggleState();
+            const int wanted = stripHeight();
+            // a fixed editor keeps its size; the parameter list takes everything below it
+            const int strip_h = editorFixed && open ? juce::jmax (wanted, getHeight() - editorHeight) : wanted;
+            auto strip = area.removeFromBottom (strip_h);
             auto head = strip.removeFromTop (kHeader);
             fold.setBounds (head.reduced (2, 1));
             browser->setVisible (fold.getToggleState());
@@ -60,7 +72,10 @@ public:
                 browser->setBounds (strip.reduced (2, 0));
         }
 
-        editor->setBounds (area);
+        if (editorFixed)
+            editor->setBounds (area.withSizeKeepingCentre (juce::jmin (editorWidth, area.getWidth()), area.getHeight()).withHeight (area.getHeight()));
+        else
+            editor->setBounds (area);
     }
 
     void childBoundsChanged (juce::Component* child) override
@@ -96,7 +111,8 @@ private:
     std::unique_ptr<juce::AudioProcessorEditor> editor;
     std::unique_ptr<ParameterBrowser> browser;
     juce::TextButton fold;
-    bool hasStrip = false;
+    bool hasStrip = false, editorFixed = false;
+    NodeUid nodeUid = 0;
     int editorWidth = 0, editorHeight = 0;
 };
 
@@ -111,12 +127,24 @@ public:
           onCloseFn (std::move (onClose))
     {
         setUsingNativeTitleBar (true);
+        frame = editor;
         setContentOwned (editor, true);
-        setResizable (editor->isResizable(), false);
+        setResizable (editor->isResizable(), true);
+        setResizeLimits (editor->minimumWidth(), editor->minimumHeight(), 2400, 1800);
+
+        // reopening a node's window brings back the size it was left at
+        auto& sizes = NodeFrame::rememberedSizes();
+        const auto it = sizes.find (editor->getNodeUid());
+
+        if (editor->isResizable() && it != sizes.end())
+            setSize (juce::jmax (editor->minimumWidth(), it->second.x), juce::jmax (editor->minimumHeight(), it->second.y));
+
         centreWithSize (getWidth(), getHeight());
         setAlwaysOnTop (alwaysOnTop);
         setVisible (true);
     }
+
+    ~HostedPluginWindow() override { frame = nullptr; }
 
     void closeButtonPressed() override
     {
@@ -124,7 +152,16 @@ public:
             onCloseFn();
     }
 
+    void resized() override
+    {
+        juce::DocumentWindow::resized();
+
+        if (frame != nullptr && frame->isResizable() && isShowing())
+            NodeFrame::rememberedSizes()[frame->getNodeUid()] = { getWidth(), getHeight() };
+    }
+
 private:
+    NodeFrame* frame = nullptr;
     std::function<void()> onCloseFn;
 };
 
@@ -139,7 +176,7 @@ public:
     {
         for (auto* c : std::initializer_list<juce::Component*> { &foldersTitle, &folderList, &addButton,
                                                                   &removeButton, &scanNowButton, &hint,
-                                                                  &windowTitle, &pinToggle, &stripToggle, &cpuToggle, &presetTitle, &presetPath,
+                                                                  &windowTitle, &pinToggle, &stripToggle, &cardToggle, &cpuToggle, &presetTitle, &presetPath,
                                                                   &presetChange, &presetDefault })
             addAndMakeVisible (c);
 
@@ -181,6 +218,7 @@ public:
         scanNowButton.onClick = [this] { proc.startScan (true); };
         pinToggle.onClick = [this] { proc.setWindowAlwaysOnTop (pinToggle.getToggleState()); };
         stripToggle.onClick = [this] { proc.setParameterStripShown (stripToggle.getToggleState()); };
+        cardToggle.onClick = [this] { proc.setCardParamsShown (cardToggle.getToggleState()); };
         cpuToggle.onClick = [this] { proc.setCpuShown (cpuToggle.getToggleState()); };
 
         proc.addChangeListener (this);
@@ -220,6 +258,7 @@ public:
         bottom.removeFromTop (4);
         pinToggle.setBounds (bottom.removeFromTop (26));
         stripToggle.setBounds (bottom.removeFromTop (26));
+        cardToggle.setBounds (bottom.removeFromTop (26));
         cpuToggle.setBounds (bottom.removeFromTop (26));
 
         bottom.removeFromTop (10);
@@ -245,6 +284,7 @@ private:
         scanNowButton.setEnabled (! proc.isScanning() && folders.size() > 0);
         pinToggle.setToggleState (proc.isWindowAlwaysOnTop(), juce::dontSendNotification);
         stripToggle.setToggleState (proc.isParameterStripShown(), juce::dontSendNotification);
+        cardToggle.setToggleState (proc.isCardParamsShown(), juce::dontSendNotification);
         cpuToggle.setToggleState (proc.isCpuShown(), juce::dontSendNotification);
         presetPath.setText (proc.getPresetFolder().getFullPathName(), juce::dontSendNotification);
     }
@@ -310,6 +350,7 @@ private:
     juce::TextButton scanNowButton { "Scan Now" };
     juce::ToggleButton pinToggle { "Keep plugin window on top (pinned)" };
     juce::ToggleButton stripToggle { "Show a searchable parameter list under module and plugin windows" };
+    juce::ToggleButton cardToggle { "Show a searchable parameter list on every rack device and patch node" };
     juce::ToggleButton cpuToggle { "Show CPU load on the patch and on modules" };
     std::unique_ptr<juce::FileChooser> chooser;
 };
@@ -899,7 +940,7 @@ public:
         tabs->addTab ("Mappings", theme::pal().face, new MappingsPage (p), true);
         tabs->addTab ("Themes", theme::pal().face, new ThemesPage (p), true);
         tabs->addTab ("Colours", theme::pal().face, new TweaksPage (p), true);
-        tabs->setSize (500, 596);
+        tabs->setSize (500, 622);
 
         // Sized before it goes on screen: added at zero size, a window with its
         // own caption bar can stay collapsed on some window managers.
@@ -2692,6 +2733,16 @@ UltrapatcherShell::~UltrapatcherShell()
     });
 }
 
+void UltrapatcherShell::parentHierarchyChanged()
+{
+    if (! juce::JUCEApplicationBase::isStandaloneApp())
+        return;
+
+    if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
+        window->setTitleBarButtonsRequired (juce::DocumentWindow::minimiseButton | juce::DocumentWindow::maximiseButton
+                                            | juce::DocumentWindow::closeButton, false);
+}
+
 void UltrapatcherShell::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     applyZoom (UiOptions::load (proc.getUiFile()).zoom);
@@ -2716,7 +2767,7 @@ void UltrapatcherShell::applyZoom (int percent)
 
     ready = false;   // the sizes set here are not the user's
     zoom = wanted;
-    setResizeLimits (scaled (1120), scaled (580), scaled (2200), scaled (1400));
+    setResizeLimits (scaled (1120), scaled (560), scaled (4000), scaled (2400));
 
     int newWidth = scaled (width), newHeight = scaled (height);
 

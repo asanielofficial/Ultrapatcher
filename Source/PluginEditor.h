@@ -237,6 +237,7 @@ public:
 
     UltrapatcherEditor& getEditor() { return *editor; }
     void resized() override;
+    void parentHierarchyChanged() override;   // the standalone window gets a maximize button
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;

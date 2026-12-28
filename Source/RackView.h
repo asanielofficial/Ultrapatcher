@@ -1,5 +1,9 @@
 #pragma once
 
+#include "CardParams.h"
+#include <map>
+#include <set>
+
 #include "PluginProcessor.h"
 #include "Theme.h"
 
@@ -40,6 +44,11 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 
     static constexpr int kTopBar = 44, kRowH = 88, kHeaderW = 300;
+    static constexpr int kParamsH = 96;
+    int cardH() const;
+    int rowH() const;
+    void syncCardParams();
+    std::map<NodeUid, std::unique_ptr<CardParams>> cardParams;
     static constexpr int kCardW = 140, kCardH = 62, kCardGap = 8, kPlusW = 44;
 
     // Layout helpers, public so they can be tested.

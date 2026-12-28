@@ -242,7 +242,13 @@ void ModuleProcessor::getStateInformation (juce::MemoryBlock& dest)
     juce::XmlElement xml ("MODULE");
 
     if (type == sampler && samplePath.isNotEmpty())
+    {
         xml.setAttribute ("file", samplePath);
+
+        // the sound travels inside the patch (up to 16 MB of file), so presets and bundles work on other computers
+        if (sampleFileBytes.getSize() > 0 && sampleFileBytes.getSize() <= 16u * 1024u * 1024u)
+            xml.setAttribute ("data", juce::Base64::toBase64 (sampleFileBytes.getData(), sampleFileBytes.getSize()));
+    }
 
     if (layoutMode != 0)
         xml.setAttribute ("layout", layoutMode);
@@ -257,7 +263,17 @@ void ModuleProcessor::setStateInformation (const void* data, int size)
 {
     if (auto xml = getXmlFromBinary (data, size))
         if (type == sampler && xml->getStringAttribute ("file").isNotEmpty())
-            loadSample (juce::File (xml->getStringAttribute ("file")));
+        {
+            const auto path = xml->getStringAttribute ("file");
+            juce::MemoryBlock bytes;
+            juce::MemoryOutputStream decoded (bytes, false);
+
+            if (xml->hasAttribute ("data") && juce::Base64::convertFromBase64 (decoded, xml->getStringAttribute ("data")) && (decoded.flush(), true)
+                && loadSampleFromMemory (bytes, juce::File (path).getFileName()))
+                samplePath = path;
+            else
+                loadSample (juce::File (path));
+        }
 
     if (auto xml = getXmlFromBinary (data, size))
         layoutMode = juce::jlimit (0, 2, xml->getIntAttribute ("layout", 0));
@@ -564,9 +580,21 @@ void ModuleProcessor::doEnvFilter (juce::AudioBuffer<float>& b)
 
 bool ModuleProcessor::loadSample (const juce::File& file)
 {
+    juce::MemoryBlock bytes;
+
+    if (! file.loadFileAsData (bytes) || ! loadSampleFromMemory (bytes, file.getFileName()))
+        return false;
+
+    samplePath = file.getFullPathName();
+    return true;
+}
+
+bool ModuleProcessor::loadSampleFromMemory (const juce::MemoryBlock& bytes, const juce::String& name)
+{
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (std::make_unique<juce::MemoryInputStream> (bytes, false)));
+    juce::ignoreUnused (name);
 
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->lengthInSamples > 44100 * 600)
         return false;
@@ -583,7 +611,7 @@ bool ModuleProcessor::loadSample (const juce::File& file)
         sampleRateOfFile = reader->sampleRate;
     }
 
-    samplePath = file.getFullPathName();
+    sampleFileBytes = bytes;
     return true;
 }
 

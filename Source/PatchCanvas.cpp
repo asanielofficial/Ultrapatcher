@@ -30,6 +30,7 @@ void PatchCanvas::refresh()
         selectedCord = -1;
 
     fitToContent();
+    syncCardParams();
 
     // a loaded patch remembers where the canvas was scrolled to
     if (const int revision = proc.getPatchScrollRevision(); revision != seenScrollRevision)
@@ -129,11 +130,46 @@ int PatchCanvas::freePort (NodeUid uid) const
     return 0;
 }
 
+bool PatchCanvas::hasCardParams (const PatchNodeInfo& i) const
+{
+    if (! proc.isCardParamsShown() || i.uid == kInputUid || i.uid == kOutputUid)
+        return false;
+
+    auto* p = proc.getNodeProcessor (i.uid);
+    return p != nullptr && ! p->getParameters().isEmpty();
+}
+
+// One parameter list per node that has parameters, sitting along the bottom of its card.
+void PatchCanvas::syncCardParams()
+{
+    std::set<NodeUid> wanted;
+
+    for (const auto& i : infos)
+        if (hasCardParams (i))
+        {
+            auto& slot = cardParams[i.uid];
+
+            if (slot == nullptr)
+            {
+                slot = std::make_unique<CardParams> (proc, i.uid);
+                addAndMakeVisible (*slot);
+            }
+
+            const auto b = boundsOf (i);
+            slot->setBounds (juce::Rectangle<int> ((int) b.getX() + 6, (int) (b.getBottom() - kParamsH) + 2, (int) b.getWidth() - 12, (int) kParamsH - 8));
+            wanted.insert (i.uid);
+        }
+
+    for (auto it = cardParams.begin(); it != cardParams.end();)
+        it = wanted.count (it->first) > 0 ? std::next (it) : cardParams.erase (it);
+}
+
 float PatchCanvas::heightOf (const PatchNodeInfo& i) const
 {
     const int rows = juce::jmax (portsShown (i, false), portsShown (i, true));
     const bool midiRow = i.acceptsMidi || i.producesMidi;
-    return juce::jmax (kNodeH, 58.0f + 16.0f * (float) rows + (midiRow && rows > 1 ? 16.0f : 0.0f));
+    const float base = juce::jmax (kNodeH, 58.0f + 16.0f * (float) rows + (midiRow && rows > 1 ? 16.0f : 0.0f));
+    return base + (hasCardParams (i) ? kParamsH : 0.0f);
 }
 
 // A negative x means "right-aligned" (the Output node until it is moved).
@@ -604,6 +640,7 @@ juce::Rectangle<float> PatchCanvas::marqueeRect() const
 //==============================================================================
 void PatchCanvas::paint (juce::Graphics& g)
 {
+    syncCardParams();   // cards move while dragged; their lists follow
     const auto& p = theme::pal();
     g.fillAll (p.window);
     const auto audioColour = theme::readableOn (kAudioColour, p.window);
