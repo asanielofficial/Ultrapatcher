@@ -966,6 +966,16 @@ std::unique_ptr<juce::XmlElement> UltrapatcherProcessor::createStateXml (bool wi
     xml.setAttribute ("modified", isModified());
     xml.setAttribute ("view", panelViewActive ? "panel" : "patch");
     if (patchScroll.x != 0 || patchScroll.y != 0) { xml.setAttribute ("scrollX", patchScroll.x); xml.setAttribute ("scrollY", patchScroll.y); }
+    if (! nodeWindowSizes.empty())
+    {
+        juce::StringArray parts;
+
+        for (auto& [u, sz] : nodeWindowSizes)
+            parts.add (juce::String ((juce::int64) u) + ":" + juce::String (sz.x) + ":" + juce::String (sz.y));
+
+        xml.setAttribute ("winsizes", parts.joinIntoString (","));
+    }
+
     if (presetTheme != nullptr)
         xml.addChildElement (new juce::XmlElement (*presetTheme));
 
@@ -1179,6 +1189,7 @@ UltrapatcherProcessor::SavedPatch UltrapatcherProcessor::parsePatch (const juce:
             p.shownMods.push_back (t.getIntValue());
     p.panelView = xml.getStringAttribute ("view") == "panel";
     p.scroll = { xml.getIntAttribute ("scrollX", 0), xml.getIntAttribute ("scrollY", 0) };
+    p.windowSizes = xml.getStringAttribute ("winsizes");
 
     if (auto* themeXml = xml.getChildByName ("THEME"))
         p.theme = std::make_shared<juce::XmlElement> (*themeXml);
@@ -1439,6 +1450,16 @@ void UltrapatcherProcessor::restorePatch (SavedPatch patch, bool fromHistory)
 
     panelViewActive = patch.panelView;
     patchScroll = patch.scroll;
+    nodeWindowSizes.clear();
+
+    for (auto& part : juce::StringArray::fromTokens (patch.windowSizes, ",", ""))
+    {
+        auto f = juce::StringArray::fromTokens (part, ":", "");
+
+        if (f.size() == 3)
+            nodeWindowSizes[(NodeUid) f[0].getLargeIntValue()] = { f[1].getIntValue(), f[2].getIntValue() };
+    }
+
     ++patchScrollRevision;
 
     if (! fromHistory)

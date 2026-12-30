@@ -2,6 +2,8 @@
 
 #include "PluginProcessor.h"
 #include "Theme.h"
+#include "SourceColours.h"
+#include "MappingEditor.h"
 
 // A small scrollable parameter list with a search box, for sitting on a rack card or a patch node:
 // one slim bar per parameter showing its name and value, drag to change, double-click for the default.
@@ -41,42 +43,48 @@ public:
     static constexpr int kSearch = 22, kRow = 20;
 
 private:
-    class Row : public juce::Component
+    // One slim row: a grip to drag the parameter onto the panel, the value bar, and a dot per source mapped to it.
+    // Drop a macro or modulator on it to map; right-click for the same menu as the Parameters list.
+    class Row : public juce::Component, public juce::DragAndDropTarget
     {
     public:
-        Row()
+        explicit Row (UltrapatcherProcessor& p) : proc (p)
         {
             bar.setSliderStyle (juce::Slider::LinearBar);
             bar.setTextBoxIsEditable (false);
             bar.setRange (0.0, 1.0, 0.0);
             bar.setPopupDisplayEnabled (false, false, nullptr);
-            bar.onDragStart = [this] { if (param != nullptr) param->beginChangeGesture(); };
-            bar.onDragEnd   = [this] { if (param != nullptr) param->endChangeGesture(); };
+            bar.onDragStart = [this] { if (auto* q = param()) q->beginChangeGesture(); };
+            bar.onDragEnd   = [this] { if (auto* q = param()) q->endChangeGesture(); };
             bar.onValueChange = [this]
             {
-                if (param != nullptr && ! pulling)
-                    param->setValueNotifyingHost ((float) bar.getValue());
+                if (auto* q = param(); q != nullptr && ! pulling)
+                    q->setValueNotifyingHost ((float) bar.getValue());
             };
             bar.textFromValueFunction = [this] (double v)
             {
-                if (param == nullptr)
+                auto* q = param();
+
+                if (q == nullptr)
                     return juce::String();
 
-                const auto value = param->getText ((float) v, 14).trim();
-                return param->getName (24) + (value.isEmpty() ? juce::String() : "  " + value);
+                const auto value = q->getText ((float) v, 14).trim();
+                return q->getName (24) + (value.isEmpty() ? juce::String() : "  " + value);
             };
             addAndMakeVisible (bar);
+            bar.addMouseListener (this, false);   // right-click on the bar opens the menu too
         }
 
-        void set (juce::AudioProcessorParameter* p)
+        void set (NodeUid u, int i)
         {
-            param = p;
+            uid = u;
+            index = i;
 
-            if (p != nullptr)
+            if (auto* q = param())
             {
-                const int steps = p->getNumSteps();
-                bar.setRange (0.0, 1.0, p->isDiscrete() && steps > 1 && steps < 1000 ? 1.0 / (steps - 1) : 0.0);
-                bar.setDoubleClickReturnValue (true, p->getDefaultValue());
+                const int steps = q->getNumSteps();
+                bar.setRange (0.0, 1.0, q->isDiscrete() && steps > 1 && steps < 1000 ? 1.0 / (steps - 1) : 0.0);
+                bar.setDoubleClickReturnValue (true, q->getDefaultValue());
             }
 
             pull();
@@ -84,21 +92,162 @@ private:
 
         void pull()
         {
-            if (param == nullptr || bar.isMouseButtonDown())
-                return;
+            if (auto* q = param(); q != nullptr && ! bar.isMouseButtonDown())
+            {
+                pulling = true;
+                bar.setValue (q->getValue(), juce::dontSendNotification);
+                bar.updateText();
+                pulling = false;
+            }
 
-            pulling = true;
-            bar.setValue (param->getValue(), juce::dontSendNotification);
-            bar.updateText();
-            pulling = false;
+            auto now = proc.getMappingsForParam (uid, index);
+
+            if (now.size() != mappings.size())
+                repaint();
+
+            mappings = std::move (now);
         }
 
-        void resized() override { bar.setBounds (getLocalBounds().reduced (1, 1)); }
+        void resized() override { bar.setBounds (getLocalBounds().withTrimmedLeft (kGrip).reduced (1, 1)); }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (dragOver ? theme::pal().selection : theme::muted());
+
+            for (int dy = 0; dy < 3; ++dy)
+                for (int dx = 0; dx < 2; ++dx)
+                    g.fillRect (3 + dx * 4, getHeight() / 2 - 5 + dy * 4, 2, 2);
+        }
+
+        void paintOverChildren (juce::Graphics& g) override
+        {
+            // a dot at the right for each macro or modulator that moves this parameter
+            int x = getWidth() - 6;
+
+            for (const auto& m : mappings)
+            {
+                g.setColour (theme::readableOn (sourceColour (m.slot), theme::pal().window, 2.0f));
+                g.fillEllipse ((float) x - 3.0f, (float) getHeight() * 0.5f - 3.0f, 6.0f, 6.0f);
+                x -= 8;
+            }
+
+            if (dragOver)
+            {
+                g.setColour (theme::pal().selection);
+                g.drawRect (getLocalBounds(), 2);
+            }
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu())
+                showMenu();
+        }
+
+        // drag the grip to put the parameter on the front panel
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (e.eventComponent != this || e.mods.isPopupMenu() || e.getDistanceFromDragStart() < 6 || param() == nullptr)
+                return;
+
+            if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor (this))
+                if (! container->isDragAndDropActive())
+                    container->startDragging (makeParamDrag (uid, index), this,
+                                              makeSourceDragImage (param()->getName (48), juce::Colour (0xffe8eaed)));
+        }
+
+        bool isInterestedInDragSource (const SourceDetails& d) override { return readSourceDrag (d.description) >= 0 && param() != nullptr; }
+        void itemDragEnter (const SourceDetails&) override { dragOver = true; repaint(); }
+        void itemDragExit (const SourceDetails&) override { dragOver = false; repaint(); }
+
+        void itemDropped (const SourceDetails& d) override
+        {
+            dragOver = false;
+            repaint();
+
+            if (const int slot = readSourceDrag (d.description); slot >= 0)
+                proc.addTarget (slot, uid, index);
+        }
 
     private:
+        static constexpr int kGrip = 14;
+
+        juce::AudioProcessorParameter* param() const
+        {
+            if (auto* pr = proc.getNodeProcessor (uid))
+                if (juce::isPositiveAndBelow (index, pr->getParameters().size()))
+                    return pr->getParameters()[index];
+
+            return nullptr;
+        }
+
+        bool isMappedFrom (int slot) const
+        {
+            for (const auto& m : mappings)
+                if (m.slot == slot)
+                    return true;
+
+            return false;
+        }
+
+        void showMenu()
+        {
+            juce::PopupMenu knobMenu, modMenu;
+            const auto menuColour = getLookAndFeel().findColour (juce::PopupMenu::backgroundColourId);
+
+            for (int k : proc.getShownMacros())
+                knobMenu.addColouredItem (100 + k, proc.getSourceName (k), theme::readableOn (proc.getSourceColour (k), menuColour, 4.5f), true, isMappedFrom (k));
+
+            for (int m : proc.getShownModulators())
+                modMenu.addColouredItem (2000 + m, proc.getSourceName (UltrapatcherProcessor::modSlot (m)),
+                                         theme::readableOn (proc.getSourceColour (UltrapatcherProcessor::modSlot (m)), menuColour, 4.5f), true,
+                                         isMappedFrom (UltrapatcherProcessor::modSlot (m)));
+
+            juce::PopupMenu menu;
+            menu.addSubMenu ("Map to macro", knobMenu);
+            menu.addSubMenu ("Map to modulator", modMenu);
+            menu.addSeparator();
+            menu.addItem (1, "Edit ranges...", ! mappings.empty());
+            menu.addItem (2, "Clear mappings", ! mappings.empty());
+            menu.addItem (3, "Put on the front panel");
+
+            juce::Component::SafePointer<Row> safe (this);
+
+            menu.showMenuAsync (juce::PopupMenu::Options(), [safe] (int result)
+            {
+                if (safe == nullptr || result == 0)
+                    return;
+
+                auto& self = *safe;
+
+                if (result == 1)
+                    juce::CallOutBox::launchAsynchronously (makeParamMappingEditor (self.proc, self.uid, self.index), self.getScreenBounds(), nullptr);
+                else if (result == 2)
+                    self.proc.clearMappingsForParam (self.uid, self.index);
+                else if (result == 3)
+                    self.proc.bindParamToNewWidget (self.uid, self.index, { 40, 40 });
+                else
+                {
+                    const int slot = result >= 2000 ? UltrapatcherProcessor::modSlot (result - 2000) : result - 100;
+
+                    for (const auto& m : self.proc.getMappingsForParam (self.uid, self.index))
+                        if (m.slot == slot)
+                        {
+                            self.proc.removeTarget (m.slot, m.targetIndex);   // picking a mapped source removes it
+                            return;
+                        }
+
+                    self.proc.addTarget (slot, self.uid, self.index);
+                }
+            });
+        }
+
+        UltrapatcherProcessor& proc;
+        NodeUid uid = 0;
+        int index = -1;
+        bool pulling = false, dragOver = false;
+        std::vector<UltrapatcherProcessor::ParamMapping> mappings;
         juce::Slider bar;
-        juce::AudioProcessorParameter* param = nullptr;
-        bool pulling = false;
     };
 
     juce::AudioProcessor* processor() const { return proc.getNodeProcessor (uid); }
@@ -156,10 +305,10 @@ private:
         if (r == nullptr)
         {
             delete existing;
-            r = new Row();
+            r = new Row (proc);
         }
 
-        r->set (pr->getParameters()[shown[(size_t) row]]);
+        r->set (uid, shown[(size_t) row]);
         return r;
     }
 

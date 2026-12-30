@@ -389,6 +389,8 @@ public:
     std::shared_ptr<const juce::XmlElement> getPresetTheme() const { return presetTheme; }
     void setPresetTheme (std::shared_ptr<const juce::XmlElement> t) { presetTheme = std::move (t); }
     int getPresetThemeRevision() const { return presetThemeRevision.load(); }   // bumps when loading a preset sets it
+    // Sizes of node windows, kept with the patch so they come back after a restart (uid -> width, height).
+    std::map<NodeUid, juce::Point<int>> nodeWindowSizes;
     juce::Point<int> getPatchScroll() const { return patchScroll; }
     void setPatchScroll (juce::Point<int> p) { patchScroll = p; }
     int getPatchScrollRevision() const { return patchScrollRevision.load(); }   // bumps when a patch sets it
@@ -518,6 +520,7 @@ private:
         PanelLayout panel;
         bool panelView = false;
         juce::Point<int> scroll;
+        juce::String windowSizes;
         std::shared_ptr<const juce::XmlElement> theme;
     };
     struct RestoreJob;

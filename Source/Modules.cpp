@@ -26,6 +26,8 @@ namespace
         { "sidechain",   "Sidechain compressor", "Filters and dynamics",  "Turns the sound down when the side input (the key) is loud. Good for ducking." },
         { "envfilter",   "Envelope filter", "Filters and dynamics", "A filter that opens when the sound is loud (auto-wah)." },
         { "sampler",     "Sampler",       "Time and generators",   "Plays a sound file from MIDI notes, pitched across the keyboard." },
+        { "ringMod",     "Ring modulator","Time and generators",   "Multiplies the sound by a tone for metallic, bell-like timbres." },
+        { "stepGate",    "Step gate",     "Time and generators",   "A step sequencer for volume: chops the sound with a 16 step pattern." },
         { "transpose",   "Transpose",     "MIDI and control",      "Shifts notes by semitones." },
         { "channelmap",  "Channel map",   "MIDI and control",      "Moves MIDI from one channel to another." },
         { "keyrange",    "Key range",     "MIDI and control",      "Keeps or drops notes by key range." },
@@ -125,6 +127,11 @@ std::vector<ModuleProcessor::Def> ModuleProcessor::defs (Type t)
                                   { "loop", "Loop", 2, 0, 1, 0, "" }, { "release", "Release", 0, 5, 2000, 150, " ms", 200 },
                                   { "pitch", "Follow the key", 2, 0, 1, 1, "" } };
         case bitcrusher: return { { "bits", "Bits", 0, 1, 16, 8, " bit" }, { "down", "Downsample", 3, 1, 64, 1, "x" }, { "mix", "Mix", 0, 0, 1, 1, "" } };
+        case ringMod:    return { { "freq", "Frequency", 0, 1, 5000, 220, " Hz", 300 }, { "shape", "Shape", 1, 0, 2, 0, "", 0, "Sine|Square|Triangle" },
+                                  { "mix", "Mix", 0, 0, 1, 1, "" } };
+        case stepGate:   return { { "rate", "Rate", 0, 0.25f, 32, 4, " Hz", 4 }, { "steps", "Steps", 3, 2, 16, 8, "" },
+                                  { "pattern", "Pattern (bits)", 3, 0, 65535, 43690, "" }, { "smooth", "Smoothing", 0, 0.5f, 50, 5, " ms", 5 },
+                                  { "depth", "Depth", 0, 0, 1, 1, "" } };
         case transpose:  return { { "semi", "Semitones", 3, -48, 48, 0, " st" } };
         case channelMap: return { { "from", "From channel", 1, 0, 16, 0, "", 0, "Any|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16" },
                                   { "to", "To channel", 3, 1, 16, 1, "" } };
@@ -320,6 +327,8 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         case sidechain:  doSidechain (buffer); break;
         case envFilter:  doEnvFilter (buffer); break;
         case sampler:    doSampler (buffer, midi); break;
+        case ringMod:    doRingMod (buffer); break;
+        case stepGate:   doStepGate (buffer); break;
         default: break;
     }
 
@@ -919,6 +928,51 @@ void ModuleProcessor::doNoise (juce::AudioBuffer<float>& b)
 
         l[i] = y * level;
         r[i] = (pinkNoise ? y : rng.nextFloat() * 2.0f - 1.0f) * level;
+    }
+}
+
+void ModuleProcessor::doRingMod (juce::AudioBuffer<float>& b)
+{
+    const double inc = (double) value (0) / juce::jmax (1.0, sampleRate);
+    const int shape = (int) value (1);
+    const float mix = value (2);
+    auto* d0 = b.getWritePointer (0);
+    auto* d1 = b.getWritePointer (1);
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        float m;
+
+        if (shape == 0)      m = std::sin ((float) (rmPhase * juce::MathConstants<double>::twoPi));
+        else if (shape == 1) m = rmPhase < 0.5 ? 1.0f : -1.0f;
+        else                 m = (float) (rmPhase < 0.5 ? 4.0 * rmPhase - 1.0 : 3.0 - 4.0 * rmPhase);
+
+        rmPhase += inc;
+        rmPhase -= std::floor (rmPhase);
+        d0[i] += (d0[i] * m - d0[i]) * mix;
+        d1[i] += (d1[i] * m - d1[i]) * mix;
+    }
+}
+
+void ModuleProcessor::doStepGate (juce::AudioBuffer<float>& b)
+{
+    const int steps = juce::jlimit (2, 16, (int) value (1));
+    const int pattern = (int) value (2);
+    const double inc = (double) value (0) / juce::jmax (1.0, sampleRate);   // rate is whole patterns per second
+    const float coef = 1.0f - std::exp (-1.0f / (juce::jmax (0.1f, value (3)) * 0.001f * (float) sampleRate));
+    const float depth = value (4);
+    auto* d0 = b.getWritePointer (0);
+    auto* d1 = b.getWritePointer (1);
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const int step = juce::jlimit (0, steps - 1, (int) (sgPhase * steps));
+        const float target = ((pattern >> step) & 1) != 0 ? 1.0f : 1.0f - depth;
+        sgGain += (target - sgGain) * coef;
+        sgPhase += inc;
+        sgPhase -= std::floor (sgPhase);
+        d0[i] *= sgGain;
+        d1[i] *= sgGain;
     }
 }
 

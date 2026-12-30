@@ -51,7 +51,13 @@ public:
     int minimumHeight() const { return editorFixed ? editorHeight + stripHeight() : 140 + stripHeight(); }
     NodeUid getNodeUid() const { return nodeUid; }
 
-    static std::map<NodeUid, juce::Point<int>>& rememberedSizes() { static std::map<NodeUid, juce::Point<int>> sizes; return sizes; }
+    // Sizes live in the processor (so they are saved with the patch); this points at them while an editor exists.
+    static std::map<NodeUid, juce::Point<int>>*& sizeStore() { static std::map<NodeUid, juce::Point<int>>* p = nullptr; return p; }
+    static std::map<NodeUid, juce::Point<int>>& rememberedSizes()
+    {
+        static std::map<NodeUid, juce::Point<int>> sizes;
+        return sizeStore() != nullptr ? *sizeStore() : sizes;
+    }
 
     void resized() override
     {
@@ -982,6 +988,7 @@ static bool isPluginPath (const juce::String& path)
 UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
     : proc (p), canvas (p), rackView (p), surface (p), paramBrowser (p), modPanel (p), panelView (p)
 {
+    NodeFrame::sizeStore() = &proc.nodeWindowSizes;
     sharedTheme->load (proc.getThemeFile(), proc.getThemeFolder());
     options = UiOptions::load (proc.getUiFile());
     canvas.setCleanWires (options.cleanWires);
@@ -1132,6 +1139,9 @@ void UltrapatcherEditor::lookAndFeelChanged()
 
 UltrapatcherEditor::~UltrapatcherEditor()
 {
+    if (NodeFrame::sizeStore() == &proc.nodeWindowSizes)
+        NodeFrame::sizeStore() = nullptr;
+
     proc.removeChangeListener (this);
     proc.knownPlugins.removeChangeListener (this);
     sharedTheme->optionsChanged.removeChangeListener (this);

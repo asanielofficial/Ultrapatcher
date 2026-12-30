@@ -14,7 +14,7 @@ public:
     {
         gain, pan, channel, width, crossfade, select, dcBlock,                 // audio utilities
         filter, compressor, limiter, gate, saturator,                          // filters and dynamics
-        delay, oscillator, noise, bitcrusher, sidechain, envFilter, sampler,                                // time and generators
+        delay, oscillator, noise, bitcrusher, sidechain, envFilter, sampler, ringMod, stepGate,                                // time and generators
         transpose, channelMap, keyRange, velocity, arpeggiator,                // MIDI and control
         chord, scaleLock, randomise,
         numTypes
@@ -92,6 +92,8 @@ private:
     void doDelay (juce::AudioBuffer<float>&);
     void doOscillator (juce::AudioBuffer<float>&, juce::MidiBuffer&);
     void doNoise (juce::AudioBuffer<float>&);
+    void doRingMod (juce::AudioBuffer<float>&);
+    void doStepGate (juce::AudioBuffer<float>&);
     void doBitcrusher (juce::AudioBuffer<float>&);
     void doMidi (juce::MidiBuffer&, int numSamples);
 
@@ -133,6 +135,9 @@ private:
     juce::String samplePath;
     juce::MemoryBlock sampleFileBytes;   // the file as loaded, kept so the patch and presets carry the sound
     juce::SpinLock sampleLock;
+    // ring modulator and step gate
+    double rmPhase = 0.0, sgPhase = 0.0;
+    float sgGain = 0.0f;
     // bitcrusher
     float held[2] {};
     int holdCount = 0;

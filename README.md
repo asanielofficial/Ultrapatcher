@@ -149,6 +149,14 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### What is new in 0.25
+
+- **Card parameter bars match the Parameters list.** Each bar has a grip on the left: drag it onto the front panel to add a control for that parameter. Drop a macro or modulator on a bar to map it, and a coloured dot shows each source that moves it. Right-click a bar for *Map to macro*, *Map to modulator*, *Edit ranges...*, *Clear mappings* and *Put on the front panel*.
+- **Two new modules.** *Ring modulator* (sine, square or triangle, with mix) and *Step gate* (a 16-step volume pattern, set as bits, with rate, step count, smoothing and depth).
+- **Window sizes are saved.** Node window sizes are stored in the patch and come back after the app restarts.
+
+Not built in this update: MIDI learn from card bars (map to a macro, then learn the macro), envelope follower to modulation, vocoder, granular, convolution reverb, spectrum analyser, A/B snapshots, patch search and tags, per-module oversampling, latency display, freeze and offline bounce.
+
 ### What is new in 0.24
 
 - **Parameters on every card.** Each rack device and each patch node carries a slim, scrollable parameter list with a search box. Drag a bar to change a value, double-click for the default. The card stays short: the list shows three rows and scrolls. Turn it off in *Settings*.
