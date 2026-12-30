@@ -4,6 +4,7 @@
 #include "Theme.h"
 #include "SourceColours.h"
 #include "MappingEditor.h"
+#include "MidiLearnUi.h"
 
 // A small scrollable parameter list with a search box, for sitting on a rack card or a patch node:
 // one slim bar per parameter showing its name and value, drag to change, double-click for the default.
@@ -190,6 +191,35 @@ private:
             return false;
         }
 
+        // MIDI drives macros, so learning a bar uses the macro already mapped to it, or makes a new one named after it
+        void midiLearn()
+        {
+            int slot = -1;
+
+            for (const auto& m : mappings)
+                if (UltrapatcherProcessor::isMacroSlot (m.slot))
+                {
+                    slot = m.slot;
+                    break;
+                }
+
+            if (slot < 0)
+            {
+                slot = proc.addMacro();
+
+                if (slot < 0)
+                    return;
+
+                if (auto* q = param())
+                    proc.setSlotCustomName (slot, q->getName (32));
+
+                proc.addTarget (slot, uid, index);
+            }
+
+            proc.startMidiLearn (slot);
+            juce::CallOutBox::launchAsynchronously (std::make_unique<MidiBindingEditor> (proc, slot), getScreenBounds(), nullptr);
+        }
+
         void showMenu()
         {
             juce::PopupMenu knobMenu, modMenu;
@@ -210,6 +240,8 @@ private:
             menu.addItem (1, "Edit ranges...", ! mappings.empty());
             menu.addItem (2, "Clear mappings", ! mappings.empty());
             menu.addItem (3, "Put on the front panel");
+            menu.addSeparator();
+            menu.addItem (4, "MIDI learn...");
 
             juce::Component::SafePointer<Row> safe (this);
 
@@ -224,6 +256,8 @@ private:
                     juce::CallOutBox::launchAsynchronously (makeParamMappingEditor (self.proc, self.uid, self.index), self.getScreenBounds(), nullptr);
                 else if (result == 2)
                     self.proc.clearMappingsForParam (self.uid, self.index);
+                else if (result == 4)
+                    self.midiLearn();
                 else if (result == 3)
                     self.proc.bindParamToNewWidget (self.uid, self.index, { 40, 40 });
                 else

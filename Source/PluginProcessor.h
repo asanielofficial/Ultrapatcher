@@ -25,6 +25,7 @@ constexpr NodeUid kModUidBase = 1000000;
 // What the canvas needs to draw one node.
 struct PatchNodeInfo
 {
+    int latency = 0;          // samples this node delays the sound by
     float cpu = -1.0f;        // share of the block time this node used (modules and nested patches); below 0 when not measured
     NodeUid uid = 0;
     juce::String name, subtitle;
@@ -389,6 +390,15 @@ public:
     std::shared_ptr<const juce::XmlElement> getPresetTheme() const { return presetTheme; }
     void setPresetTheme (std::shared_ptr<const juce::XmlElement> t) { presetTheme = std::move (t); }
     int getPresetThemeRevision() const { return presetThemeRevision.load(); }   // bumps when loading a preset sets it
+    // Records what the plugin outputs to a 24-bit WAV file, in real time. Stops by itself when the plugin is closed.
+    bool startRecording (const juce::File&);
+    void stopRecording();
+    bool isRecording() const { return recording.load(); }
+    juce::File getRecordingFile() const { return recFile; }
+    // A/B snapshots: keep two complete states of the patch and flip between them to compare.
+    void captureSnapshot (int which);                // 0 = A, 1 = B
+    void recallSnapshot (int which);
+    bool hasSnapshot (int which) const { return snapshots[(size_t) which] != nullptr; }
     // Sizes of node windows, kept with the patch so they come back after a restart (uid -> width, height).
     std::map<NodeUid, juce::Point<int>> nodeWindowSizes;
     juce::Point<int> getPatchScroll() const { return patchScroll; }
@@ -640,6 +650,7 @@ private:
     PanelLayout panel;
     bool panelViewActive = false;
     juce::Point<int> patchScroll;
+    std::array<std::unique_ptr<juce::XmlElement>, 2> snapshots;
     std::atomic<int> patchScrollRevision { 0 };
     std::shared_ptr<const juce::XmlElement> presetTheme;
     std::atomic<int> presetThemeRevision { 0 };
@@ -693,6 +704,11 @@ private:
     std::atomic<int> learnSlot { -1 };
     int panelPage = 0;
     std::atomic<bool> midiLearned { false };
+    juce::TimeSliceThread recThread { "Ultrapatcher recorder" };
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> recWriter;
+    juce::CriticalSection recLock;
+    std::atomic<bool> recording { false };
+    juce::File recFile;
     juce::String lastMidiText;
     int heldNotes = 0;
 

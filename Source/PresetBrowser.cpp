@@ -34,7 +34,7 @@ PresetBrowser::PresetBrowser (UltrapatcherProcessor& p, Action action)
 
 void PresetBrowser::lookAndFeelChanged()
 {
-    theme::refreshEditor (searchBox, "Search presets...");
+    theme::refreshEditor (searchBox, "Search presets, tags, or type fav...");
 }
 
 void PresetBrowser::setSearchText (const juce::String& text)
@@ -53,7 +53,16 @@ void PresetBrowser::rebuild()
         bool hit = true;
 
         for (const auto& term : terms)
-            hit = hit && (e.name.containsIgnoreCase (term) || e.folder.containsIgnoreCase (term));
+        {
+            // "fav" lists favourites; any other word also matches tags
+            bool tagHit = false;
+
+            for (const auto& t : e.tags)
+                tagHit = tagHit || t.containsIgnoreCase (term);
+
+            const bool favTerm = term.equalsIgnoreCase ("fav") && e.favourite;
+            hit = hit && (e.name.containsIgnoreCase (term) || e.folder.containsIgnoreCase (term) || tagHit || favTerm);
+        }
 
         if (hit)
             shown.push_back (e);
@@ -131,7 +140,19 @@ void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int width, int
         g.fillEllipse ((float) area.getX(), (float) height * 0.5f - 4.0f, 8.0f, 8.0f);
     }
 
-    area.removeFromLeft (16);
+    auto star = area.removeFromLeft (16);
+    g.setColour (e.favourite ? juce::Colour (0xffe6b422) : textColour.withAlpha (0.25f));
+    g.setFont (juce::Font (juce::FontOptions (15.0f)));
+    g.drawText (e.favourite ? juce::String (juce::CharPointer_UTF8 ("\xe2\x98\x85")) : juce::String (juce::CharPointer_UTF8 ("\xe2\x98\x86")),
+                star, juce::Justification::centred);
+
+    if (e.tags.size() > 0)
+    {
+        g.setColour (textColour.withAlpha (0.65f));
+        g.setFont (juce::Font (juce::FontOptions (11.0f)));
+        auto tagArea = area.removeFromBottom (13);
+        g.drawText ("#" + e.tags.joinIntoString (" #"), tagArea, juce::Justification::centredLeft, true);
+    }
 
     g.setColour (textColour);
     g.setFont (juce::Font (juce::FontOptions (14.5f, current ? juce::Font::bold : juce::Font::plain)));
@@ -164,26 +185,76 @@ void PresetBrowser::returnKeyPressed (int row)
 
 void PresetBrowser::listBoxItemClicked (int row, const juce::MouseEvent& e)
 {
-    if (! e.mods.isPopupMenu() || ! juce::isPositiveAndBelow (row, (int) shown.size()))
+    if (! juce::isPositiveAndBelow (row, (int) shown.size()))
         return;
 
+    if (! e.mods.isPopupMenu())
+    {
+        if (e.x < 30)   // the star
+            toggleFavourite (shown[(size_t) row]);
+
+        return;
+    }
+
     const auto file = shown[(size_t) row].file;
+    const auto entry = shown[(size_t) row];
 
     juce::PopupMenu menu;
     menu.addItem (1, "Load");
     menu.addItem (2, "Rename...");
     menu.addItem (3, "Delete...");
     menu.addSeparator();
+    menu.addItem (5, entry.favourite ? "Remove from favourites" : "Add to favourites");
+    menu.addItem (6, "Edit tags...");
+    menu.addSeparator();
     menu.addItem (4, "Show in file manager");
 
     juce::Component::SafePointer<PresetBrowser> safeThis (this);
 
-    menu.showMenuAsync (juce::PopupMenu::Options(), [safeThis, file] (int result)
+    menu.showMenuAsync (juce::PopupMenu::Options(), [safeThis, file, entry] (int result)
     {
         if (safeThis == nullptr || result == 0)
             return;
 
+        if (result == 5) { safeThis->toggleFavourite (entry); return; }
+        if (result == 6) { safeThis->editTags (entry); return; }
+
         static const char* actions[] = { "", "load", "rename", "delete", "reveal" };
         safeThis->report (actions[result], file);
     });
+}
+
+void PresetBrowser::toggleFavourite (const PresetEntry& e)
+{
+    PresetTags store (root);
+    store.set (e, ! e.favourite, e.tags);
+    all = scanPresets (root);
+    rebuild();
+}
+
+void PresetBrowser::editTags (const PresetEntry& e)
+{
+    auto* window = new juce::AlertWindow ("Tags for " + e.name, "Separate tags with spaces or commas.", juce::MessageBoxIconType::NoIcon, this);
+    window->addTextEditor ("tags", e.tags.joinIntoString (" "), "Tags");
+    window->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<PresetBrowser> safe (this);
+
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe, window, e] (int result)
+    {
+        if (result == 1 && safe != nullptr)
+        {
+            auto tags = juce::StringArray::fromTokens (window->getTextEditorContents ("tags").replaceCharacter (',', ' ').replace ("#", ""), " ", "");
+            tags.removeEmptyStrings();
+            tags.trim();
+            tags.removeDuplicates (true);
+            PresetTags store (safe->root);
+            store.set (e, e.favourite, tags);
+            safe->all = scanPresets (safe->root);
+            safe->rebuild();
+        }
+
+        delete window;
+    }), false);
 }

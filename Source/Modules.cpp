@@ -28,6 +28,8 @@ namespace
         { "sampler",     "Sampler",       "Time and generators",   "Plays a sound file from MIDI notes, pitched across the keyboard." },
         { "ringMod",     "Ring modulator","Time and generators",   "Multiplies the sound by a tone for metallic, bell-like timbres." },
         { "stepGate",    "Step gate",     "Time and generators",   "A step sequencer for volume: chops the sound with a 16 step pattern." },
+        { "vocoder",     "Vocoder",       "Filters and dynamics",  "Gives the main sound the shape of the side input (a voice, say). Main input is the carrier, side input the modulator." },
+        { "granular",    "Granular",      "Time and generators",   "Chops the sound into tiny grains and scatters them: clouds, freezes and pitch smears." },
         { "transpose",   "Transpose",     "MIDI and control",      "Shifts notes by semitones." },
         { "channelmap",  "Channel map",   "MIDI and control",      "Moves MIDI from one channel to another." },
         { "keyrange",    "Key range",     "MIDI and control",      "Keeps or drops notes by key range." },
@@ -41,7 +43,7 @@ namespace
     int audioIns (ModuleProcessor::Type t)
     {
         using T = ModuleProcessor;
-        if (t == T::crossfade || t == T::select || t == T::sidechain) return 4;
+        if (t == T::crossfade || t == T::select || t == T::sidechain || t == T::vocoder) return 4;
         if (t == T::oscillator || t == T::noise || t == T::sampler || t >= T::transpose) return 0;
         return 2;
     }
@@ -132,6 +134,12 @@ std::vector<ModuleProcessor::Def> ModuleProcessor::defs (Type t)
         case stepGate:   return { { "rate", "Rate", 0, 0.25f, 32, 4, " Hz", 4 }, { "steps", "Steps", 3, 2, 16, 8, "" },
                                   { "pattern", "Pattern (bits)", 3, 0, 65535, 43690, "" }, { "smooth", "Smoothing", 0, 0.5f, 50, 5, " ms", 5 },
                                   { "depth", "Depth", 0, 0, 1, 1, "" } };
+        case vocoder:    return { { "bands", "Bands", 3, 4, 16, 12, "" }, { "lo", "Low freq", 0, 40, 1000, 100, " Hz", 200 },
+                                  { "hi", "High freq", 0, 2000, 16000, 8000, " Hz", 6000 }, { "release", "Release", 0, 1, 300, 25, " ms", 30 },
+                                  { "q", "Sharpness", 0, 1, 12, 5, "" }, { "gain", "Gain", 0, 0, 30, 12, " dB" } };
+        case granular:   return { { "size", "Grain size", 0, 10, 500, 80, " ms", 80 }, { "density", "Density", 0, 1, 100, 20, " /s", 20 },
+                                  { "pitch", "Pitch", 0, -24, 24, 0, " st" }, { "spread", "Scatter", 0, 0, 1000, 150, " ms", 150 },
+                                  { "mix", "Mix", 0, 0, 1, 1, "" } };
         case transpose:  return { { "semi", "Semitones", 3, -48, 48, 0, " st" } };
         case channelMap: return { { "from", "From channel", 1, 0, 16, 0, "", 0, "Any|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16" },
                                   { "to", "To channel", 3, 1, 16, 1, "" } };
@@ -220,6 +228,29 @@ void ModuleProcessor::prepareToPlay (double rate, int)
     nextStep = offAt = 0.0;
     arpSounding = -1;
     std::memset (sounding, 0, sizeof (sounding));
+
+    if (type == vocoder)
+    {
+        for (int i = 0; i < 16; ++i)
+        {
+            vcMod[i].prepare ({ rate, 512, 1 }); vcCar[i].prepare ({ rate, 512, 1 });
+            vcMod[i].setType (juce::dsp::StateVariableTPTFilterType::bandpass); vcCar[i].setType (juce::dsp::StateVariableTPTFilterType::bandpass);
+            vcMod[i].reset(); vcCar[i].reset();
+            vcEnv[i] = 0.0f;
+        }
+    }
+
+    if (type == granular)
+    {
+        for (auto& b : grBuf)
+            b.assign ((size_t) juce::jmax (4096.0, rate * 3.0), 0.0f);
+
+        grWrite = 0;
+        grNext = 0.0;
+
+        for (auto& g : grains)
+            g.on = false;
+    }
 
     if (type == envFilter)
     {
@@ -327,6 +358,8 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         case sidechain:  doSidechain (buffer); break;
         case envFilter:  doEnvFilter (buffer); break;
         case sampler:    doSampler (buffer, midi); break;
+        case vocoder:    doVocoder (buffer); break;
+        case granular:   doGranular (buffer); break;
         case ringMod:    doRingMod (buffer); break;
         case stepGate:   doStepGate (buffer); break;
         default: break;
@@ -928,6 +961,109 @@ void ModuleProcessor::doNoise (juce::AudioBuffer<float>& b)
 
         l[i] = y * level;
         r[i] = (pinkNoise ? y : rng.nextFloat() * 2.0f - 1.0f) * level;
+    }
+}
+
+void ModuleProcessor::doVocoder (juce::AudioBuffer<float>& b)
+{
+    if (b.getNumChannels() < 4)
+        return;
+
+    const int bands = juce::jlimit (4, 16, (int) value (0));
+    const float lo = value (1), hi = juce::jmax (lo * 1.5f, value (2));
+    const float rel = msToCoef (value (3), sampleRate), q = value (4), gain = dbToGain (value (5));
+    float freq[16];
+
+    for (int k = 0; k < bands; ++k)
+    {
+        freq[k] = lo * std::pow (hi / lo, (float) k / (float) (bands - 1));
+        vcMod[k].setCutoffFrequency (freq[k]); vcCar[k].setCutoffFrequency (freq[k]);
+        vcMod[k].setResonance (q); vcCar[k].setResonance (q);
+    }
+
+    auto* l = b.getWritePointer (0);
+    auto* r = b.getWritePointer (1);
+    auto* ml = b.getReadPointer (2);
+    auto* mr = b.getReadPointer (3);
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const float car = 0.5f * (l[i] + r[i]), mod = 0.5f * (ml[i] + mr[i]);
+        float sum = 0.0f;
+
+        for (int k = 0; k < bands; ++k)
+        {
+            const float e = std::abs (vcMod[k].processSample (0, mod)) / q;
+            vcEnv[k] += (e - vcEnv[k]) * (e > vcEnv[k] ? 0.2f : rel);
+            sum += vcCar[k].processSample (0, car) / q * vcEnv[k];
+        }
+
+        l[i] = r[i] = sum * gain * 2.0f;
+    }
+}
+
+void ModuleProcessor::doGranular (juce::AudioBuffer<float>& b)
+{
+    const int n = (int) grBuf[0].size();
+
+    if (n < 4096)
+        return;
+
+    const double sr = juce::jmax (1.0, sampleRate);
+    const int len = juce::jmax (64, (int) (value (0) * 0.001 * sr));
+    const double interval = sr / juce::jmax (1.0f, value (1));
+    const double inc = std::pow (2.0, (double) value (2) / 12.0);
+    const int scatter = (int) (value (3) * 0.001 * sr);
+    const float mix = value (4);
+    const float norm = 1.0f / juce::jmax (1.0f, std::sqrt (value (1) * value (0) * 0.001f));
+    auto* d0 = b.getWritePointer (0);
+    auto* d1 = b.getWritePointer (1);
+
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        grBuf[0][(size_t) grWrite] = d0[i];
+        grBuf[1][(size_t) grWrite] = d1[i];
+
+        if ((grNext -= 1.0) <= 0.0)
+        {
+            grNext += interval;
+
+            for (auto& g : grains)
+                if (! g.on)
+                {
+                    // start far enough back that a faster read never catches the write head
+                    const int back = juce::jmin (n - 8, (int) (len * juce::jmax (1.0, inc)) + 8 + (int) (grRand.nextFloat() * (float) scatter));
+                    g.pos = (double) (grWrite - back + n);
+                    g.inc = inc;
+                    g.len = len;
+                    g.age = 0;
+                    g.on = true;
+                    break;
+                }
+        }
+
+        float wl = 0.0f, wr = 0.0f;
+
+        for (auto& g : grains)
+        {
+            if (! g.on)
+                continue;
+
+            const double p = std::fmod (g.pos, (double) n);
+            const int i0 = (int) p, i1 = (i0 + 1) % n;
+            const float fr = (float) (p - i0);
+            const float win = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) g.age / (float) g.len);
+            wl += (grBuf[0][(size_t) i0] + (grBuf[0][(size_t) i1] - grBuf[0][(size_t) i0]) * fr) * win;
+            wr += (grBuf[1][(size_t) i0] + (grBuf[1][(size_t) i1] - grBuf[1][(size_t) i0]) * fr) * win;
+            g.pos += g.inc;
+
+            if (++g.age >= g.len)
+                g.on = false;
+        }
+
+        d0[i] += (wl * norm - d0[i]) * mix;
+        d1[i] += (wr * norm - d1[i]) * mix;
+        grWrite = (grWrite + 1) % n;
     }
 }
 

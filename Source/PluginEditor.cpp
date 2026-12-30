@@ -357,7 +357,7 @@ private:
     juce::ToggleButton pinToggle { "Keep plugin window on top (pinned)" };
     juce::ToggleButton stripToggle { "Show a searchable parameter list under module and plugin windows" };
     juce::ToggleButton cardToggle { "Show a searchable parameter list on every rack device and patch node" };
-    juce::ToggleButton cpuToggle { "Show CPU load on the patch and on modules" };
+    juce::ToggleButton cpuToggle { "Show CPU load and delay on the patch and on modules" };
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
@@ -2241,7 +2241,7 @@ void UltrapatcherEditor::updatePresetLabel()
 
     undoButton.setEnabled (proc.canUndo());
     redoButton.setEnabled (proc.canRedo());
-    historyButton.setEnabled (proc.canUndo() || proc.canRedo());
+    historyButton.setEnabled (true);
 }
 
 void UltrapatcherEditor::updateButtonStyles (int style)
@@ -2283,6 +2283,15 @@ void UltrapatcherEditor::showHistoryMenu()
 
     if (undo.size() > 30)
         menu.addItem ("(" + juce::String (undo.size() - 30) + " older steps)", false, false, nullptr);
+
+    menu.addSeparator();
+
+    for (int w = 0; w < 2; ++w)
+    {
+        const juce::String name (w == 0 ? "A" : "B");
+        menu.addItem ("Save snapshot " + name, [safe, w] { if (safe != nullptr) safe->proc.captureSnapshot (w); });
+        menu.addItem ("Recall snapshot " + name, proc.hasSnapshot (w), false, [safe, w] { if (safe != nullptr) safe->proc.recallSnapshot (w); });
+    }
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&historyButton));
 }
@@ -2363,6 +2372,8 @@ void UltrapatcherEditor::showPresetMenu()
     menu.addSeparator();
     menu.addItem (8, "Export bundle to share...");
     menu.addItem (9, "Import bundle...");
+    menu.addSeparator();
+    menu.addItem (10, proc.isRecording() ? "Stop recording the output" : "Record the output to a WAV file...");
 
     juce::Component::SafePointer<UltrapatcherEditor> safeThis (this);
 
@@ -2384,6 +2395,23 @@ void UltrapatcherEditor::showPresetMenu()
             case 7: self.handlePresetAction ("folder", {}); break;
             case 8: self.exportBundleDialog(); break;
             case 9: self.importBundleDialog(); break;
+            case 10:
+                if (self.proc.isRecording())
+                {
+                    self.proc.stopRecording();
+                    self.proc.getRecordingFile().revealToUser();
+                }
+                else
+                {
+                    auto chooser = std::make_shared<juce::FileChooser> ("Record the output to...", self.proc.getPresetFolder().getChildFile ("recording.wav"), "*.wav");
+                    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                                          [safeThis, chooser] (const juce::FileChooser& fc)
+                    {
+                        if (safeThis != nullptr && fc.getResult() != juce::File())
+                            safeThis->proc.startRecording (fc.getResult().withFileExtension ("wav"));
+                    });
+                }
+                break;
             default: break;
         }
     });

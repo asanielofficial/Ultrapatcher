@@ -14,7 +14,7 @@ public:
     {
         gain, pan, channel, width, crossfade, select, dcBlock,                 // audio utilities
         filter, compressor, limiter, gate, saturator,                          // filters and dynamics
-        delay, oscillator, noise, bitcrusher, sidechain, envFilter, sampler, ringMod, stepGate,                                // time and generators
+        delay, oscillator, noise, bitcrusher, sidechain, envFilter, sampler, ringMod, stepGate, vocoder, granular,                                // time and generators
         transpose, channelMap, keyRange, velocity, arpeggiator,                // MIDI and control
         chord, scaleLock, randomise,
         numTypes
@@ -92,6 +92,8 @@ private:
     void doDelay (juce::AudioBuffer<float>&);
     void doOscillator (juce::AudioBuffer<float>&, juce::MidiBuffer&);
     void doNoise (juce::AudioBuffer<float>&);
+    void doVocoder (juce::AudioBuffer<float>&);
+    void doGranular (juce::AudioBuffer<float>&);
     void doRingMod (juce::AudioBuffer<float>&);
     void doStepGate (juce::AudioBuffer<float>&);
     void doBitcrusher (juce::AudioBuffer<float>&);
@@ -135,6 +137,15 @@ private:
     juce::String samplePath;
     juce::MemoryBlock sampleFileBytes;   // the file as loaded, kept so the patch and presets carry the sound
     juce::SpinLock sampleLock;
+    // vocoder and granular
+    juce::dsp::StateVariableTPTFilter<float> vcMod[16], vcCar[16];
+    float vcEnv[16] {};
+    struct Grain { bool on = false; double pos = 0.0, inc = 1.0; int age = 0, len = 1; };
+    std::vector<float> grBuf[2];
+    Grain grains[48];
+    int grWrite = 0;
+    double grNext = 0.0;
+    juce::Random grRand;
     // ring modulator and step gate
     double rmPhase = 0.0, sgPhase = 0.0;
     float sgGain = 0.0f;

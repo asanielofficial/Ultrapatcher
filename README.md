@@ -149,6 +149,17 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### What is new in 0.26
+
+- **MIDI learn from card bars.** Right-click a parameter bar and choose *MIDI learn...*. The bar gets a macro (a new one named after the parameter, or the one already mapped) and the MIDI editor opens, waiting for a controller.
+- **A/B snapshots.** The history menu can save the whole patch as snapshot A or B and recall either one, to compare two versions.
+- **Preset search, tags and favourites.** In the preset browser, click the star to favourite a preset (favourites sort first, and typing `fav` lists them). Right-click for *Edit tags...*; tags show under the name and are searched. They are kept in `preset-tags.json` in the preset folder; renaming a preset outside the app loses its tags.
+- **Two more modules.** *Vocoder* (main input is the carrier, the side input the voice, 4 to 16 bands) and *Granular* (grain size, density, pitch, scatter, mix).
+- **Latency display.** With *Show CPU load and delay* on, nodes that delay the sound show how long, and the patch shows the total latency.
+- **Record the output.** *Record the output to a WAV file...* in the preset menu writes a 24-bit WAV of what the plugin plays, in real time, until you stop it.
+
+Not built: envelope follower to modulation, convolution reverb, spectrum analyser, per-module oversampling, freeze nodes, and offline (faster than real time) bounce.
+
 ### What is new in 0.25
 
 - **Card parameter bars match the Parameters list.** Each bar has a grip on the left: drag it onto the front panel to add a control for that parameter. Drop a macro or modulator on a bar to map it, and a coloured dot shows each source that moves it. Right-click a bar for *Map to macro*, *Map to modulator*, *Edit ranges...*, *Clear mappings* and *Put on the front panel*.

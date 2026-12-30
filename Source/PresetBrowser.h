@@ -39,6 +39,8 @@ public:
 
 private:
     void rebuild();
+    void toggleFavourite (const PresetEntry&);
+    void editTags (const PresetEntry&);
     void report (const juce::String& action, const juce::File& file = {});
 
     UltrapatcherProcessor& proc;

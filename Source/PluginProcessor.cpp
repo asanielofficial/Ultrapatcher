@@ -238,6 +238,7 @@ UltrapatcherProcessor::UltrapatcherProcessor (int inputPairs, int outputPairs)
 
 UltrapatcherProcessor::~UltrapatcherProcessor()
 {
+    stopRecording();
     oscReceiver.removeListener (this);
     oscReceiver.disconnect();
     stopTimer();
@@ -313,6 +314,49 @@ void UltrapatcherProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
 
     if (watched)
         outputTap.push (buffer, getMainBusNumOutputChannels());
+
+    if (recording.load (std::memory_order_relaxed))
+    {
+        const juce::ScopedTryLock lock (recLock);
+
+        if (lock.isLocked() && recWriter != nullptr)
+            recWriter->write (buffer.getArrayOfReadPointers(), buffer.getNumSamples());
+    }
+}
+
+bool UltrapatcherProcessor::startRecording (const juce::File& file)
+{
+    stopRecording();
+    const int channels = juce::jlimit (1, 2, getMainBusNumOutputChannels());
+    file.deleteFile();
+    auto stream = file.createOutputStream();
+
+    if (stream == nullptr || getSampleRate() <= 0.0)
+        return false;
+
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), getSampleRate(), (unsigned int) channels, 24, {}, 0));
+
+    if (writer == nullptr)
+        return false;
+
+    stream.release();
+    recThread.startThread();
+    const juce::ScopedLock lock (recLock);
+    recWriter = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (writer.release(), recThread, 32768);
+    recFile = file;
+    recording = true;
+    return true;
+}
+
+void UltrapatcherProcessor::stopRecording()
+{
+    recording = false;
+    {
+        const juce::ScopedLock lock (recLock);
+        recWriter.reset();   // flushes and closes the file
+    }
+    recThread.stopThread (2000);
 }
 
 juce::AudioProcessorEditor* UltrapatcherProcessor::createEditor()

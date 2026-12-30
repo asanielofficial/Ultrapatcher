@@ -108,6 +108,7 @@ juce::Array<PatchNodeInfo> UltrapatcherProcessor::getPatchNodes() const
         info.subtitle = n.desc.manufacturerName;
         info.missing = n.missing;
         info.isContainer = n.isContainer;
+        info.latency = n.graphNode->getProcessor()->getLatencySamples();
 
         if (auto* mp = dynamic_cast<ModuleProcessor*> (n.graphNode->getProcessor()))
             info.cpu = mp->getCpuMeter().load();
@@ -1349,6 +1350,28 @@ UltrapatcherProcessor::SavedPatch UltrapatcherProcessor::parsePatch (const juce:
     }
 
     return p;
+}
+
+void UltrapatcherProcessor::captureSnapshot (int which)
+{
+    if (which == 0 || which == 1)
+        snapshots[(size_t) which] = createStateXml (true);
+}
+
+void UltrapatcherProcessor::recallSnapshot (int which)
+{
+    if ((which != 0 && which != 1) || snapshots[(size_t) which] == nullptr)
+        return;
+
+    auto patch = parsePatch (*snapshots[(size_t) which]);
+    patch.modified = true;
+    patch.panelView = panelViewActive;
+    patch.scroll = patchScroll;
+    patch.nextUid = (NodeUid) juce::jmax ((int) patch.nextUid, (int) nextUid);
+    patch.nextChainId = juce::jmax (patch.nextChainId, nextChainId);
+    patch.presetName = presetName;
+    patch.presetPath = presetFile.getFullPathName();
+    restorePatch (patch);
 }
 
 void UltrapatcherProcessor::setStateInformation (const void* data, int sizeInBytes)

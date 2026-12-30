@@ -706,6 +706,13 @@ void PatchCanvas::paint (juce::Graphics& g)
         g.setFont (juce::Font (juce::FontOptions (11.0f)));
         auto subtitleRow = inside.removeFromTop (16).reduced (7, 0);
 
+        if (i.latency > 0 && ! i.bypassed && proc.isCpuShown() && proc.getSampleRate() > 0.0)
+        {
+            g.setColour (theme::muted());
+            g.drawText (juce::String (i.latency * 1000.0 / proc.getSampleRate(), 1) + " ms delay",
+                        subtitleRow.removeFromRight (80), juce::Justification::centredRight, false);
+        }
+
         if (i.cpu >= 0.0f && ! i.bypassed && proc.isCpuShown())
         {
             const auto text = i.cpu < 0.001f ? juce::String ("<0.1%") : juce::String (i.cpu * 100.0f, i.cpu < 0.1f ? 1 : 0) + "%";
@@ -812,8 +819,12 @@ void PatchCanvas::paint (juce::Graphics& g)
     if (proc.isCpuShown() && proc.getMode() == RackMode::patcher)
     {
         const float load = proc.getCpuMeter().load();
-        const auto text = "CPU " + juce::String (load * 100.0f, load < 0.1f ? 1 : 0) + "%";
-        const auto area = getLocalBounds().removeFromBottom (22).removeFromRight (110).reduced (6, 2);
+        auto text = "CPU " + juce::String (load * 100.0f, load < 0.1f ? 1 : 0) + "%";
+
+        if (proc.getLatencySamples() > 0 && proc.getSampleRate() > 0.0)
+            text += "   Latency " + juce::String (proc.getLatencySamples() * 1000.0 / proc.getSampleRate(), 1) + " ms";
+
+        const auto area = getLocalBounds().removeFromBottom (22).removeFromRight (230).reduced (6, 2);
         g.setFont (juce::Font (juce::FontOptions (12.0f)));
         g.setColour (load > 0.7f ? juce::Colours::red : load > 0.4f ? juce::Colours::orange : theme::muted());
         g.drawText (text, area, juce::Justification::centredRight, false);

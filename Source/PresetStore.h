@@ -9,6 +9,77 @@ struct PresetEntry
     juce::File file;
     juce::String name;     // file name without the extension
     juce::String folder;   // path relative to the preset folder, "" for the top level
+    bool favourite = false;
+    juce::StringArray tags;
+
+    juce::String key() const { return folder.isEmpty() ? name : folder + "/" + name; }
+};
+
+// Favourites and tags, kept in one small file beside the presets ("preset-tags.json").
+// Keys are the preset's path without the extension, so renaming a preset outside the app loses its tags.
+class PresetTags
+{
+public:
+    explicit PresetTags (const juce::File& root) : file (root.getChildFile ("preset-tags.json"))
+    {
+        const auto parsed = juce::JSON::parse (file);
+
+        if (auto* o = parsed.getDynamicObject())
+            for (const auto& prop : o->getProperties())
+            {
+                Item item;
+                item.favourite = (bool) prop.value.getProperty ("fav", false);
+
+                if (auto* arr = prop.value.getProperty ("tags", {}).getArray())
+                    for (const auto& t : *arr)
+                        item.tags.add (t.toString());
+
+                items[prop.name.toString()] = item;
+            }
+    }
+
+    void apply (PresetEntry& e) const
+    {
+        if (auto it = items.find (e.key()); it != items.end())
+        {
+            e.favourite = it->second.favourite;
+            e.tags = it->second.tags;
+        }
+    }
+
+    void set (const PresetEntry& e, bool favourite, const juce::StringArray& tags)
+    {
+        items[e.key()] = { favourite, tags };
+        save();
+    }
+
+    bool save() const
+    {
+        auto* o = new juce::DynamicObject();
+
+        for (const auto& [k, item] : items)
+        {
+            if (! item.favourite && item.tags.isEmpty())
+                continue;
+
+            auto* entry = new juce::DynamicObject();
+            entry->setProperty ("fav", item.favourite);
+            juce::Array<juce::var> arr;
+
+            for (const auto& t : item.tags)
+                arr.add (t);
+
+            entry->setProperty ("tags", arr);
+            o->setProperty (k, juce::var (entry));
+        }
+
+        return file.replaceWithText (juce::JSON::toString (juce::var (o)));
+    }
+
+private:
+    struct Item { bool favourite = false; juce::StringArray tags; };
+    juce::File file;
+    std::map<juce::String, Item> items;
 };
 
 inline std::vector<PresetEntry> scanPresets (const juce::File& root)
@@ -29,9 +100,17 @@ inline std::vector<PresetEntry> scanPresets (const juce::File& root)
         list.push_back (std::move (e));
     }
 
-    // top level first, then folders alphabetically, then by name
+    const PresetTags tagStore (root);
+
+    for (auto& e : list)
+        tagStore.apply (e);
+
+    // favourites first, then the top level, then folders alphabetically, then by name
     std::sort (list.begin(), list.end(), [] (const PresetEntry& a, const PresetEntry& b)
     {
+        if (a.favourite != b.favourite)
+            return a.favourite;
+
         if (a.folder.isEmpty() != b.folder.isEmpty())
             return a.folder.isEmpty();
 
