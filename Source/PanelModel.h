@@ -83,6 +83,7 @@ struct PanelWidget
 
     // visualizer (its kind is the style)
     bool vizInput = false;   // watch the dry input rather than the output
+    int vizModule = 0;       // or the signal of this visualizer module (a node uid); 0 for none
     int vizSpeed = 1;        // 0 slow, 1 medium, 2 fast
     int vizSmoothing = 50;   // percent
     int vizRange = 72;       // decibels from top to bottom
@@ -111,7 +112,7 @@ struct PanelWidget
             && textColour == o.textColour && textSize == o.textSize && style == o.style && showValue == o.showValue
             && ticks == o.ticks && glow == o.glow && rounded == o.rounded && thickness == o.thickness && momentary == o.momentary && theme == o.theme
             && items == o.items && image == o.image && showLabel == o.showLabel && steps == o.steps
-            && stepNames == o.stepNames && icon == o.icon && vizInput == o.vizInput && vizSpeed == o.vizSpeed
+            && stepNames == o.stepNames && icon == o.icon && vizInput == o.vizInput && vizModule == o.vizModule && vizSpeed == o.vizSpeed
             && vizSmoothing == o.vizSmoothing && vizRange == o.vizRange && keyLow == o.keyLow && keyOctaves == o.keyOctaves
             && keyLink == o.keyLink && keyBar == o.keyBar && meterMode == o.meterMode && meterHold == o.meterHold
             && guiNode == o.guiNode && fontStyle == o.fontStyle && fontName == o.fontName && radius == o.radius
@@ -711,6 +712,10 @@ inline void panelToXml (const PanelLayout& panel, juce::XmlElement& parent)
         if (w.type == WidgetType::visualizer)
         {
             we->setAttribute ("vizInput", w.vizInput);
+
+            if (w.vizModule != 0)
+                we->setAttribute ("vizModule", w.vizModule);
+
             we->setAttribute ("vizSpeed", w.vizSpeed);
             we->setAttribute ("vizSmoothing", w.vizSmoothing);
             we->setAttribute ("vizRange", w.vizRange);
@@ -808,6 +813,7 @@ inline PanelLayout panelFromXml (const juce::XmlElement* e)
         w.steps = juce::jlimit (0, 128, we->getIntAttribute ("steps", 0));
         w.stepNames = we->getStringAttribute ("stepNames");
         w.vizInput = we->getBoolAttribute ("vizInput", false);
+        w.vizModule = we->getIntAttribute ("vizModule", 0);
         w.vizSpeed = juce::jlimit (0, 2, we->getIntAttribute ("vizSpeed", 1));
         w.vizSmoothing = juce::jlimit (0, 100, we->getIntAttribute ("vizSmoothing", 50));
         w.vizRange = juce::jlimit (24, 120, we->getIntAttribute ("vizRange", 72));

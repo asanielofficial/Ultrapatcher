@@ -3,18 +3,19 @@
 #include "BuiltIns.h"
 #include <juce_dsp/juce_dsp.h>
 #include "CpuMeter.h"
+#include "AudioTap.h"
 
 // The native modules: small, single-purpose nodes (gain, filter, delay, arpeggiator...) meant to be wired
 // together, or grouped into a larger module. They are ordinary processors with ordinary parameters, so
 // macros, modulators, MIDI learn and panel controls work on them like on any plugin.
-class ModuleProcessor : public BuiltInProcessor
+class ModuleProcessor : public BuiltInProcessor, public TapProvider
 {
 public:
     enum Type
     {
         gain, pan, channel, width, crossfade, select, dcBlock,                 // audio utilities
         filter, compressor, limiter, gate, saturator,                          // filters and dynamics
-        delay, oscillator, noise, bitcrusher, sidechain, envFilter, sampler, ringMod, stepGate, vocoder, granular, convolver,                                // time and generators
+        delay, oscillator, noise, bitcrusher, sidechain, envFilter, sampler, ringMod, stepGate, vocoder, granular, convolver, visualizer,                                // time and generators
         transpose, channelMap, keyRange, velocity, arpeggiator,                // MIDI and control
         chord, scaleLock, randomise,
         numTypes
@@ -54,6 +55,7 @@ public:
     explicit ModuleProcessor (Type);
 
     Type getType() const { return type; }
+    TapSource* getTapSource() override { return type == visualizer ? &tapSource : nullptr; }
     juce::String kind() const override { return juce::String ("mod.") + info (type).id; }
     const juce::String getName() const override { return info (type).name; }
     bool acceptsMidi() const override { return isMidiModule() || type == sampler; }
@@ -137,6 +139,10 @@ private:
     juce::String samplePath;
     juce::MemoryBlock sampleFileBytes;   // the file as loaded, kept so the patch and presets carry the sound
     juce::SpinLock sampleLock;
+    TapSource tapSource;
+    std::unique_ptr<juce::dsp::Oversampling<float>> satOversampler[2];   // 2x and 4x for the saturator
+    int satMode = 0;
+    void doVisualizer (juce::AudioBuffer<float>&);
     // convolution reverb: a generated room, or an impulse response loaded like a sampler's sound
     juce::dsp::Convolution conv;
     juce::AudioBuffer<float> convDry;

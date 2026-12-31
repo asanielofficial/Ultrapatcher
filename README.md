@@ -77,6 +77,7 @@ Add these from *Add module* or the library (no plugin needed). Each has a window
 | Mixing | Gain, Pan, Channel, Width, Crossfade, Select, DC block |
 | Filters and dynamics | Filter, Compressor, Sidechain compressor, Limiter, Gate, Saturator, Envelope filter, Vocoder |
 | Time and generators | Delay, Oscillator, Noise, Bitcrusher, Sampler, Ring modulator, Step gate, Granular, Convolution reverb |
+| Meters and analysis | Visualizer |
 | MIDI and control | Transpose, Channel map, Key range, Velocity, Arpeggiator, Chord, Scale lock, Randomiser |
 
 Ready-made effects are modules built from modules, so you can open one and change how it works: Chorus, Flanger, Phaser, Tremolo, Auto pan, EQ, Reverb, Lo-fi, Telephone, Tape echo and Ping-pong echo. Each has macros for its main controls.
@@ -173,6 +174,14 @@ Pictures are stored inside the preset, so large ones make larger presets.
 Add a **Modulator** from the panel's control list and pick one of the eight modulators in the inspector. Styles: **Waveform** (the shape with a marker that moves through the cycle), **Trace** (a scrolling history of the output), **Bar**, **Dial** and **Card**. The card shows the waveform and the modulator's own settings (type, shape, rate or sync division, phase, attack and release) and lists what it drives. Any modulator control can be dragged onto a parameter to assign it. Colours, theme, glow, rounded corners and thickness work as on other controls.
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
+
+### What is new in 0.28
+
+- **Visualizer module.** Drop it anywhere in a chain: the sound passes through unchanged and the module shows it as a spectrum, spectrogram, waveform or stereo field (style, speed, smoothing and range in its window). Wire a second signal into its second input to compare the two (drawn in another colour; the spectrogram shows the main signal only). It also draws live inside its rack card and patch node, and a front-panel visualizer can pick it as its source (*Audio: Module: ...* in the inspector). It records only while something is looking at it, so a hidden visualizer costs almost nothing.
+- **Saturator oversampling.** Off, 2x or 4x, to cut the harsh aliasing that hard clipping and folding make. It adds a few samples of delay, shown in the latency display.
+- **Preset browser polish.** Clearer star outlines.
+
+Not built: oversampling on the other modules, freeze nodes, offline (faster than real time) bounce, and a separate spectrum analyser module (the Visualizer covers the basics).
 
 ### What is new in 0.27
 

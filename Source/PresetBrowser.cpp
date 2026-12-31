@@ -141,7 +141,7 @@ void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int width, int
     }
 
     auto star = area.removeFromLeft (16);
-    g.setColour (e.favourite ? juce::Colour (0xffe6b422) : textColour.withAlpha (0.25f));
+    g.setColour (e.favourite ? juce::Colour (0xffe6b422) : textColour.withAlpha (0.5f));
     g.setFont (juce::Font (juce::FontOptions (15.0f)));
     g.drawText (e.favourite ? juce::String (juce::CharPointer_UTF8 ("\xe2\x98\x85")) : juce::String (juce::CharPointer_UTF8 ("\xe2\x98\x86")),
                 star, juce::Justification::centred);

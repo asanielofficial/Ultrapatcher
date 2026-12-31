@@ -3983,7 +3983,12 @@ public:
         };
 
         audioBox.addItemList ({ "Output", "Input (dry)" }, 1);
-        audioBox.onChange = [this] { change ("vizInput", [this] (PanelWidget& w) { w.vizInput = audioBox.getSelectedId() == 2; }); };
+        audioBox.onChange = [this]
+        {
+            const int id = audioBox.getSelectedId();
+            const int module = id >= 10 ? id - 10 : 0;   // ids from 10 are visualizer modules (their node uid + 10)
+            change ("vizInput", [id, module] (PanelWidget& w) { w.vizInput = id == 2; w.vizModule = module; });
+        };
         speedBox.addItemList ({ "Slow", "Medium", "Fast" }, 1);
         speedBox.onChange = [this] { change ("vizSpeed", [this] (PanelWidget& w) { w.vizSpeed = speedBox.getSelectedId() - 1; }); };
 
@@ -4204,7 +4209,15 @@ public:
             ticksButton.setButtonText (current.steps > 1 ? juce::String (current.steps) + " positions..."
                                        : proc.getSlotSteps (current.slot) > 1 ? juce::String ("From the macro...")
                                                                               : juce::String ("Smooth..."));
-            audioBox.setSelectedId (current.vizInput ? 2 : 1, juce::dontSendNotification);
+            audioBox.clear (juce::dontSendNotification);
+            audioBox.addItemList ({ "Output", "Input (dry)" }, 1);
+
+            for (const auto& n : proc.getPatchNodes())
+                if (current.type == WidgetType::visualizer)
+                  if (auto* provider = dynamic_cast<TapProvider*> (proc.getNodeProcessor (n.uid)); provider != nullptr && provider->getTapSource() != nullptr)
+                    audioBox.addItem ("Module: " + n.name, (int) n.uid + 10);
+
+            audioBox.setSelectedId (current.vizModule != 0 ? current.vizModule + 10 : current.vizInput ? 2 : 1, juce::dontSendNotification);
             speedBox.setSelectedId (current.vizSpeed + 1, juce::dontSendNotification);
             smoothingBox.setSelectedId (current.vizSmoothing + 1, juce::dontSendNotification);
             rangeBox.setSelectedId (current.vizRange, juce::dontSendNotification);

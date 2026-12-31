@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_basics/juce_audio_basics.h>
+#include <functional>
 
 // The last stretch of a stereo signal, written by the audio thread and read by
 // the visualizers. Neither side ever waits: a reader may see a block that is
@@ -45,4 +46,28 @@ public:
 private:
     std::array<std::array<std::atomic<float>, kSize>, 2> samples {};
     std::atomic<juce::uint32> written { 0 };
+};
+
+
+// What a visualizer module shows: its main signal (a) and an optional side signal (b), plus the picture
+// settings. The module only records while something has looked at it in the last half second.
+struct TapSource
+{
+    AudioTap a, b;
+    std::atomic<juce::uint32> viewedAt { 0 };
+    std::atomic<int> sideBlocks { 0 };                 // counts down; above zero while the side input carries sound
+    std::atomic<int> style { 0 }, speed { 1 };
+    std::atomic<float> smoothing { 0.5f }, range { 72.0f };
+    std::atomic<double> rate { 44100.0 };
+    std::function<void()> refresh;                       // the module copies its parameters into the fields above
+
+    void markViewed() { viewedAt.store (juce::Time::getMillisecondCounter(), std::memory_order_relaxed); }
+    bool wanted() const { return juce::Time::getMillisecondCounter() - viewedAt.load (std::memory_order_relaxed) < 500; }
+};
+
+// Implemented by modules that have something to draw.
+struct TapProvider
+{
+    virtual ~TapProvider() = default;
+    virtual TapSource* getTapSource() = 0;
 };

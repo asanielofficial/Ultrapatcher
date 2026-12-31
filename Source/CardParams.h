@@ -5,6 +5,7 @@
 #include "SourceColours.h"
 #include "MappingEditor.h"
 #include "MidiLearnUi.h"
+#include "Visualizer.h"
 
 // A small scrollable parameter list with a search box, for sitting on a rack card or a patch node:
 // one slim bar per parameter showing its name and value, drag to change, double-click for the default.
@@ -25,6 +26,20 @@ public:
         list.getVerticalScrollBar().setAutoHide (true);
         addAndMakeVisible (list);
 
+        // a visualizer module shows its picture here instead of a list of parameters
+        if (auto* provider = dynamic_cast<TapProvider*> (proc.getNodeProcessor (uid)); provider != nullptr && provider->getTapSource() != nullptr)
+        {
+            viz = std::make_unique<Visualizer> (nullptr);
+            viz->setSource (provider->getTapSource());
+            viz->useModuleSettings (true);
+            viz->configureColour (theme::pal().selection);
+            addAndMakeVisible (*viz);
+            search.setVisible (false);
+            list.setVisible (false);
+            startTimerHz (20);
+            return;
+        }
+
         rebuild();
         startTimerHz (8);
     }
@@ -36,6 +51,13 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
+
+        if (viz != nullptr)
+        {
+            viz->setBounds (r);
+            return;
+        }
+
         search.setBounds (r.removeFromTop (kSearch));
         r.removeFromTop (2);
         list.setBounds (r);
@@ -351,6 +373,12 @@ private:
         if (! isShowing())
             return;
 
+        if (viz != nullptr)
+        {
+            viz->tick();
+            return;
+        }
+
         if (auto* pr = processor())
             if (pr->getParameters().size() != builtFor)
                 rebuild();
@@ -362,6 +390,7 @@ private:
 
     UltrapatcherProcessor& proc;
     NodeUid uid;
+    std::unique_ptr<Visualizer> viz;
     juce::TextEditor search;
     juce::ListBox list { "cardparams", this };
     std::vector<int> shown;

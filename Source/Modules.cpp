@@ -1,4 +1,5 @@
 #include "Modules.h"
+#include "Visualizer.h"
 #include "Theme.h"
 
 namespace
@@ -31,6 +32,7 @@ namespace
         { "vocoder",     "Vocoder",       "Filters and dynamics",  "Gives the main sound the shape of the side input (a voice, say). Main input is the carrier, side input the modulator." },
         { "granular",    "Granular",      "Time and generators",   "Chops the sound into tiny grains and scatters them: clouds, freezes and pitch smears." },
         { "convolver",   "Convolution reverb", "Time and generators", "Reverb from an impulse response: a generated room, or load a recording of a real space." },
+        { "visualizer",  "Visualizer",    "Meters and analysis",   "Shows the sound passing through: spectrum, spectrogram, waveform or stereo field. A side input can be compared." },
         { "transpose",   "Transpose",     "MIDI and control",      "Shifts notes by semitones." },
         { "channelmap",  "Channel map",   "MIDI and control",      "Moves MIDI from one channel to another." },
         { "keyrange",    "Key range",     "MIDI and control",      "Keeps or drops notes by key range." },
@@ -44,7 +46,7 @@ namespace
     int audioIns (ModuleProcessor::Type t)
     {
         using T = ModuleProcessor;
-        if (t == T::crossfade || t == T::select || t == T::sidechain || t == T::vocoder) return 4;
+        if (t == T::crossfade || t == T::select || t == T::sidechain || t == T::vocoder || t == T::visualizer) return 4;
         if (t == T::oscillator || t == T::noise || t == T::sampler || t >= T::transpose) return 0;
         return 2;
     }
@@ -113,7 +115,8 @@ std::vector<ModuleProcessor::Def> ModuleProcessor::defs (Type t)
         case gate:       return { { "thresh", "Threshold", 0, -80, 0, -50, " dB" }, { "attack", "Attack", 0, 0.1f, 50, 1, " ms", 3 },
                                   { "release", "Release", 0, 5, 1000, 100, " ms", 100 }, { "range", "Range", 0, -80, 0, -80, " dB" } };
         case saturator:  return { { "drive", "Drive", 0, 0, 36, 12, " dB" }, { "mode", "Shape", 1, 0, 2, 0, "", 0, "Soft|Hard clip|Fold" },
-                                  { "mix", "Mix", 0, 0, 1, 1, "" }, { "out", "Output", 0, -24, 12, 0, " dB" } };
+                                  { "mix", "Mix", 0, 0, 1, 1, "" }, { "out", "Output", 0, -24, 12, 0, " dB" },
+                                  { "oversample", "Oversampling", 1, 0, 2, 0, "", 0, "Off|2x|4x" } };
         case delay:      return { { "time", "Time", 0, 1, 2000, 300, " ms", 300 }, { "feedback", "Feedback", 0, 0, 0.95f, 0.35f, "" },
                                   { "mix", "Mix", 0, 0, 1, 0.3f, "" }, { "pingpong", "Ping-pong", 2, 0, 1, 0, "" } };
         case oscillator: return { { "wave", "Waveform", 1, 0, 3, 0, "", 0, "Sine|Triangle|Saw|Square" }, { "freq", "Frequency", 0, 20, 20000, 220, " Hz", 1000 },
@@ -143,6 +146,9 @@ std::vector<ModuleProcessor::Def> ModuleProcessor::defs (Type t)
                                   { "mix", "Mix", 0, 0, 1, 1, "" } };
         case convolver:  return { { "size", "Room size", 0, 0.3f, 4, 1.5f, " s", 1.5f }, { "damping", "Damping", 0, 0, 1, 0.4f, "" },
                                   { "mix", "Mix", 0, 0, 1, 0.3f, "" }, { "trim", "Wet level", 0, -24, 12, 0, " dB" } };
+        case visualizer: return { { "style", "Style", 1, 0, 3, 0, "", 0, "Spectrum|Spectrogram|Waveform|Stereo field" },
+                                  { "speed", "Speed", 1, 0, 2, 1, "", 0, "Slow|Medium|Fast" },
+                                  { "smooth", "Smoothing", 0, 0, 0.9f, 0.5f, "" }, { "range", "Range", 0, 24, 120, 72, " dB" } };
         case transpose:  return { { "semi", "Semitones", 3, -48, 48, 0, " st" } };
         case channelMap: return { { "from", "From channel", 1, 0, 16, 0, "", 0, "Any|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16" },
                                   { "to", "To channel", 3, 1, 16, 1, "" } };
@@ -231,6 +237,29 @@ void ModuleProcessor::prepareToPlay (double rate, int)
     nextStep = offAt = 0.0;
     arpSounding = -1;
     std::memset (sounding, 0, sizeof (sounding));
+
+    if (type == saturator)
+    {
+        for (int k = 0; k < 2; ++k)
+        {
+            satOversampler[k] = std::make_unique<juce::dsp::Oversampling<float>> (2, k + 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false);
+            satOversampler[k]->initProcessing (8192);
+        }
+
+        satMode = -1;   // report the latency again
+    }
+
+    if (type == visualizer)
+    {
+        tapSource.rate = rate;
+        tapSource.refresh = [this]
+        {
+            tapSource.style = (int) value (0);
+            tapSource.speed = (int) value (1);
+            tapSource.smoothing = value (2);
+            tapSource.range = value (3);
+        };
+    }
 
     if (type == convolver)
     {
@@ -375,6 +404,7 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         case sidechain:  doSidechain (buffer); break;
         case envFilter:  doEnvFilter (buffer); break;
         case sampler:    doSampler (buffer, midi); break;
+        case visualizer: doVisualizer (buffer); break;
         case convolver:  doConvolver (buffer); break;
         case vocoder:    doVocoder (buffer); break;
         case granular:   doGranular (buffer); break;
@@ -833,12 +863,11 @@ void ModuleProcessor::doSaturator (juce::AudioBuffer<float>& b)
 {
     const float drive = dbToGain (value (0)), mix = value (2), out = dbToGain (value (3));
     const int shape = (int) value (1);
+    const int mode = juce::jlimit (0, 2, (int) value (4));
 
-    for (int ch = 0; ch < 2; ++ch)
+    auto shapeSamples = [&] (float* d, int n)
     {
-        auto* d = b.getWritePointer (ch);
-
-        for (int i = 0; i < b.getNumSamples(); ++i)
+        for (int i = 0; i < n; ++i)
         {
             const float x = d[i], v = x * drive;
             const float y = shape == 0 ? std::tanh (v)
@@ -846,7 +875,35 @@ void ModuleProcessor::doSaturator (juce::AudioBuffer<float>& b)
                                        : std::asin (std::sin (v * kPi * 0.5f)) * 2.0f / kPi;
             d[i] = (x + (y - x) * mix) * out;
         }
+    };
+
+    if (mode != satMode)   // oversampling delays the sound a little; say so
+    {
+        satMode = mode;
+        setLatencySamples (mode > 0 && satOversampler[mode - 1] != nullptr ? (int) std::lround (satOversampler[mode - 1]->getLatencyInSamples()) : 0);
     }
+
+    if (mode > 0 && satOversampler[mode - 1] != nullptr)
+    {
+        auto& os = *satOversampler[mode - 1];
+
+        for (int start = 0; start < b.getNumSamples(); start += 8192)
+        {
+            const int n = juce::jmin (8192, b.getNumSamples() - start);
+            juce::dsp::AudioBlock<float> block (b.getArrayOfWritePointers(), 2, (size_t) start, (size_t) n);
+            auto up = os.processSamplesUp (block);
+
+            for (size_t ch = 0; ch < 2; ++ch)
+                shapeSamples (up.getChannelPointer (ch), (int) up.getNumSamples());
+
+            os.processSamplesDown (block);
+        }
+
+        return;
+    }
+
+    for (int ch = 0; ch < 2; ++ch)
+        shapeSamples (b.getWritePointer (ch), b.getNumSamples());
 }
 
 void ModuleProcessor::doDelay (juce::AudioBuffer<float>& b)
@@ -983,6 +1040,27 @@ void ModuleProcessor::doNoise (juce::AudioBuffer<float>& b)
 
         l[i] = y * level;
         r[i] = (pinkNoise ? y : rng.nextFloat() * 2.0f - 1.0f) * level;
+    }
+}
+
+// The sound passes through untouched; what the picture needs is copied aside while someone is looking.
+void ModuleProcessor::doVisualizer (juce::AudioBuffer<float>& b)
+{
+    if (! tapSource.wanted())
+        return;
+
+    tapSource.a.push (b, 2);
+
+    if (b.getNumChannels() >= 4)
+    {
+        const float* side[2] = { b.getReadPointer (2), b.getReadPointer (3) };
+        juce::AudioBuffer<float> view (const_cast<float**> (side), 2, b.getNumSamples());
+        tapSource.b.push (view, 2);
+
+        if (view.getMagnitude (0, 0, b.getNumSamples()) > 1.0e-5f || view.getMagnitude (1, 0, b.getNumSamples()) > 1.0e-5f)
+            tapSource.sideBlocks = 60;
+        else if (tapSource.sideBlocks.load() > 0)
+            --tapSource.sideBlocks;
     }
 }
 
@@ -1863,4 +1941,99 @@ namespace
     };
 }
 
-juce::AudioProcessorEditor* ModuleProcessor::createEditor() { return new ModuleEditor (*this); }
+namespace
+{
+    // The visualizer module's window: the picture takes the window, with its few controls in a strip below.
+    class VisualizerEditor : public juce::AudioProcessorEditor, private juce::Timer
+    {
+    public:
+        explicit VisualizerEditor (ModuleProcessor& m) : juce::AudioProcessorEditor (m), module (m), view (nullptr)
+        {
+            view.setSource (m.getTapSource());
+            view.useModuleSettings (true);
+            view.configureColour (theme::pal().selection);
+            addAndMakeVisible (view);
+
+            auto* style = dynamic_cast<juce::AudioParameterChoice*> (m.param (0));
+            auto* speed = dynamic_cast<juce::AudioParameterChoice*> (m.param (1));
+            styleBox.addItemList (style->choices, 1);
+            speedBox.addItemList (speed->choices, 1);
+            styleAttachment = std::make_unique<juce::ComboBoxParameterAttachment> (*style, styleBox);
+            speedAttachment = std::make_unique<juce::ComboBoxParameterAttachment> (*speed, speedBox);
+
+            for (auto* sl : { &smoothSlider, &rangeSlider })
+            {
+                sl->setSliderStyle (juce::Slider::LinearHorizontal);
+                sl->setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 18);
+            }
+
+            smoothAttachment = std::make_unique<juce::SliderParameterAttachment> (*m.param (2), smoothSlider);
+            rangeAttachment = std::make_unique<juce::SliderParameterAttachment> (*m.param (3), rangeSlider);
+            smoothLabel.setText ("Smoothing", juce::dontSendNotification);
+            rangeLabel.setText ("Range", juce::dontSendNotification);
+
+            for (auto* c : std::initializer_list<juce::Component*> { &styleBox, &speedBox, &smoothSlider, &rangeSlider, &smoothLabel, &rangeLabel })
+                addAndMakeVisible (*c);
+
+            getProperties().set ("flexible", true);
+            setResizable (true, false);
+            setResizeLimits (260, 160, 1600, 1200);
+            setSize (520, 320);
+            startTimerHz (30);
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            if (! (bool) getProperties().getWithDefault ("inPanel", false))
+                g.fillAll (theme::pal().face);
+        }
+
+        void resized() override
+        {
+            auto area = getLocalBounds().reduced (6);
+            auto strip = area.removeFromBottom (area.getWidth() > 420 ? 28 : 56);
+            view.setBounds (area.withTrimmedBottom (6));
+
+            if (strip.getHeight() > 30)
+            {
+                auto top = strip.removeFromTop (28);
+                styleBox.setBounds (top.removeFromLeft (top.getWidth() / 2 - 3));
+                top.removeFromLeft (6);
+                speedBox.setBounds (top);
+                auto lower = strip;
+                smoothLabel.setBounds (lower.removeFromLeft (70));
+                smoothSlider.setBounds (lower.removeFromLeft (lower.getWidth() / 2 - 4));
+                rangeLabel.setBounds (lower.removeFromLeft (46));
+                rangeSlider.setBounds (lower);
+            }
+            else
+            {
+                styleBox.setBounds (strip.removeFromLeft (110));
+                speedBox.setBounds (strip.removeFromLeft (84).withTrimmedLeft (4));
+                smoothLabel.setBounds (strip.removeFromLeft (66).withTrimmedLeft (6));
+                smoothSlider.setBounds (strip.removeFromLeft (juce::jmax (60, (strip.getWidth() - 46) / 2)));
+                rangeLabel.setBounds (strip.removeFromLeft (46).withTrimmedLeft (6));
+                rangeSlider.setBounds (strip);
+            }
+        }
+
+    private:
+        void timerCallback() override { view.tick(); }
+
+        ModuleProcessor& module;
+        Visualizer view;
+        juce::ComboBox styleBox, speedBox;
+        juce::Slider smoothSlider, rangeSlider;
+        juce::Label smoothLabel, rangeLabel;
+        std::unique_ptr<juce::ComboBoxParameterAttachment> styleAttachment, speedAttachment;
+        std::unique_ptr<juce::SliderParameterAttachment> smoothAttachment, rangeAttachment;
+    };
+}
+
+juce::AudioProcessorEditor* ModuleProcessor::createEditor()
+{
+    if (type == visualizer)
+        return new VisualizerEditor (*this);
+
+    return new ModuleEditor (*this);
+}

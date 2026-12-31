@@ -3,6 +3,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "PluginProcessor.h"
 #include "Theme.h"
+#include "AudioTap.h"
 
 // A picture of the sound: spectrum, spectrogram, waveform or stereo field of the
 // instance's input or output. The panel calls tick() to move it along.
@@ -11,19 +12,29 @@ class Visualizer : public juce::Component
 public:
     enum Kind { spectrum, spectrogram, waveform, stereoField };
 
-    explicit Visualizer (UltrapatcherProcessor& p) : proc (p)
+    // `p` may be null for a visualizer that only ever shows a module's signal (see setSource).
+    explicit Visualizer (UltrapatcherProcessor* p) : proc (p)
     {
-        ++proc.tapUsers;
+        if (proc != nullptr)
+            ++proc->tapUsers;
+
         setOpaque (false);
     }
 
-    ~Visualizer() override { --proc.tapUsers; }
+    explicit Visualizer (UltrapatcherProcessor& p) : Visualizer (&p) {}
+
+    ~Visualizer() override
+    {
+        if (proc != nullptr)
+            --proc->tapUsers;
+    }
 
     void configure (const PanelWidget& w, juce::Colour c)
     {
-        const bool fresh = kind != w.style || input != w.vizInput;
+        const bool fresh = kind != w.style || input != w.vizInput || moduleUid != w.vizModule;
         kind = w.style;
         input = w.vizInput;
+        moduleUid = w.vizModule;
         speed = w.vizSpeed;
         smoothing = (float) w.vizSmoothing / 100.0f;
         range = (float) w.vizRange;
@@ -38,21 +49,79 @@ public:
         repaint();
     }
 
+    // Show a visualizer module's signal (and its side signal) instead of the plugin's own input or output.
+    void setSource (TapSource* source)
+    {
+        if (source != module)
+        {
+            module = source;
+            levels.fill (0.0f);
+            levelsB.fill (0.0f);
+            history = {};
+        }
+    }
+
+    void configureColour (juce::Colour c) { colour = c; }
+
+    // Used by a module's own window and card, which take their settings from the module.
+    void useModuleSettings (bool on) { ownSettings = on; }
+
     void tick()
     {
         if (! isShowing())
             return;
 
-        const auto& tap = input ? proc.inputTap : proc.outputTap;
+        TapSource* src = module;
+
+        if (src == nullptr && moduleUid != 0 && proc != nullptr)
+            if (auto* p = proc->getNodeProcessor ((NodeUid) moduleUid))
+                if (auto* provider = dynamic_cast<TapProvider*> (p))
+                    src = provider->getTapSource();
+
+        if (src != nullptr)
+        {
+            src->markViewed();
+
+            if (ownSettings)
+            {
+                if (src->refresh)
+                    src->refresh();
+
+                const int newKind = src->style.load();
+
+                if (newKind != kind)
+                {
+                    kind = newKind;
+                    levels.fill (0.0f);
+                    levelsB.fill (0.0f);
+                    history = {};
+                }
+
+                speed = src->speed.load();
+                smoothing = src->smoothing.load();
+                range = src->range.load();
+            }
+        }
+
+        if (src == nullptr && proc == nullptr)
+            return;
+
+        const auto& tap = src != nullptr ? src->a : (input ? proc->inputTap : proc->outputTap);
+        const AudioTap* side = src != nullptr && src->sideBlocks.load() > 0 && kind != spectrogram ? &src->b : nullptr;
+        rate = src != nullptr ? src->rate.load() : proc->getTapSampleRate();
 
         // when the host stops processing, let the picture fall to silence
         const bool moving = tap.position() != seen;
         seen = tap.position();
         idle = moving ? 0 : juce::jmin (idle + 1, 1000);
+        hasSide = side != nullptr;
 
         if (kind == spectrum || kind == spectrogram)
         {
-            analyse (tap);
+            analyse (tap, levels);
+
+            if (side != nullptr)
+                analyse (*side, levelsB);
 
             if (kind == spectrogram)
                 scroll();
@@ -64,10 +133,19 @@ public:
             right.resize ((size_t) count);
             tap.read (left.data(), right.data(), count);
 
+            if (side != nullptr)
+            {
+                leftB.resize ((size_t) count);
+                rightB.resize ((size_t) count);
+                side->read (leftB.data(), rightB.data(), count);
+            }
+
             if (idle > 6)
             {
                 std::fill (left.begin(), left.end(), 0.0f);
                 std::fill (right.begin(), right.end(), 0.0f);
+                std::fill (leftB.begin(), leftB.end(), 0.0f);
+                std::fill (rightB.begin(), rightB.end(), 0.0f);
             }
         }
 
@@ -105,7 +183,7 @@ private:
 
     // levels[i] is 0..1 within the chosen decibel range, on a logarithmic
     // frequency axis from 20 Hz to 20 kHz.
-    void analyse (const AudioTap& tap)
+    void analyse (const AudioTap& tap, std::array<float, kBands>& out)
     {
         std::array<float, kFft> l {}, r {};
         std::array<float, kFft * 2> data {};
@@ -119,7 +197,7 @@ private:
         window.multiplyWithWindowingTable (data.data(), kFft);
         fft.performFrequencyOnlyForwardTransform (data.data());
 
-        const double rate = juce::jmax (8000.0, proc.getTapSampleRate());
+        const double rate = juce::jmax (8000.0, this->rate);
         const double top = juce::jmin (20000.0, rate * 0.5);
         const float fall = speed == 0 ? 0.015f : speed == 1 ? 0.035f : 0.08f;
         auto binAt = [&] (float band) { return (float) (20.0 * std::pow (top / 20.0, (double) band / kBands) * kFft / rate); };
@@ -144,7 +222,7 @@ private:
             // a full scale sine reads 0 dB through the Hann window
             const float db = juce::Decibels::gainToDecibels (peak * 4.0f / (float) kFft, -160.0f);
             const float now = juce::jlimit (0.0f, 1.0f, 1.0f + db / range);
-            auto& held = levels[(size_t) b];
+            auto& held = out[(size_t) b];
 
             if (kind == spectrogram)
                 held += (now - held) * (1.0f - smoothing * 0.85f);
@@ -188,7 +266,7 @@ private:
 
         for (double hz : { 100.0, 1000.0, 10000.0 })
         {
-            const double top = juce::jmin (20000.0, juce::jmax (8000.0, proc.getTapSampleRate()) * 0.5);
+            const double top = juce::jmin (20000.0, juce::jmax (8000.0, rate) * 0.5);
             g.drawVerticalLine ((int) (area.getX() + area.getWidth() * (float) (std::log (hz / 20.0) / std::log (top / 20.0))),
                                 area.getY(), area.getBottom());
         }
@@ -206,7 +284,25 @@ private:
         g.fillPath (curve);
         g.setColour (line);
         g.strokePath (curve, juce::PathStrokeType (1.2f));
+
+        if (hasSide)
+        {
+            juce::Path other;
+
+            for (int b = 0; b < kBands; ++b)
+            {
+                const float x = area.getX() + area.getWidth() * (float) b / (float) (kBands - 1);
+                const float y = area.getBottom() - levelsB[(size_t) b] * area.getHeight();
+
+                if (b == 0) other.startNewSubPath (x, y); else other.lineTo (x, y);
+            }
+
+            g.setColour (sideColour (line));
+            g.strokePath (other, juce::PathStrokeType (1.2f));
+        }
     }
+
+    static juce::Colour sideColour (juce::Colour line) { return line.withRotatedHue (0.5f).withMultipliedSaturation (1.1f); }
 
     void paintWaveform (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour line, juce::Colour grid)
     {
@@ -221,25 +317,37 @@ private:
         // the level range sets how much a quiet signal is magnified
         const float gain = juce::Decibels::decibelsToGain ((range - 72.0f) * 0.5f);
         const int columns = juce::jmax (1, (int) area.getWidth());
-        g.setColour (line);
 
-        for (int x = 0; x < columns; ++x)
+        auto draw = [&] (const std::vector<float>& l, const std::vector<float>& r, juce::Colour c, float alpha)
         {
-            const int from = (int) ((juce::int64) x * count / columns);
-            const int to = juce::jmax (from + 1, (int) ((juce::int64) (x + 1) * count / columns));
-            float low = 1.0f, high = -1.0f;
+            if ((int) l.size() != count)
+                return;
 
-            for (int i = from; i < juce::jmin (to, count); ++i)
+            g.setColour (c.withAlpha (alpha));
+
+            for (int x = 0; x < columns; ++x)
             {
-                const float v = juce::jlimit (-1.0f, 1.0f, 0.5f * (left[(size_t) i] + right[(size_t) i]) * gain);
-                low = juce::jmin (low, v);
-                high = juce::jmax (high, v);
-            }
+                const int from = (int) ((juce::int64) x * count / columns);
+                const int to = juce::jmax (from + 1, (int) ((juce::int64) (x + 1) * count / columns));
+                float low = 1.0f, high = -1.0f;
 
-            const float half = area.getHeight() * 0.48f;
-            const float y = area.getCentreY() - high * half;
-            g.fillRect (area.getX() + (float) x, y, 1.0f, juce::jmax (1.0f, (high - low) * half));
-        }
+                for (int i = from; i < juce::jmin (to, count); ++i)
+                {
+                    const float v = juce::jlimit (-1.0f, 1.0f, 0.5f * (l[(size_t) i] + r[(size_t) i]) * gain);
+                    low = juce::jmin (low, v);
+                    high = juce::jmax (high, v);
+                }
+
+                const float half = area.getHeight() * 0.48f;
+                const float y = area.getCentreY() - high * half;
+                g.fillRect (area.getX() + (float) x, y, 1.0f, juce::jmax (1.0f, (high - low) * half));
+            }
+        };
+
+        draw (left, right, line, 1.0f);
+
+        if (hasSide)
+            draw (leftB, rightB, sideColour (line), 0.8f);
     }
 
     // A goniometer: mono is vertical, out of phase is horizontal.
@@ -269,6 +377,18 @@ private:
             g.fillRect (centre.x + side * radius, centre.y - mid * radius, 1.5f, 1.5f);
         }
 
+        if (hasSide && leftB.size() == left.size())
+        {
+            g.setColour (sideColour (line).withAlpha (0.6f));
+
+            for (size_t i = 0; i < leftB.size(); ++i)
+            {
+                const float side = juce::jlimit (-1.0f, 1.0f, (rightB[i] - leftB[i]) * 0.7071f * gain);
+                const float mid = juce::jlimit (-1.0f, 1.0f, (leftB[i] + rightB[i]) * 0.7071f * gain);
+                g.fillRect (centre.x + side * radius, centre.y - mid * radius, 1.5f, 1.5f);
+            }
+        }
+
         const double power = std::sqrt (ll * rr);
         const float now = power > 1.0e-9 ? (float) juce::jlimit (-1.0, 1.0, lr / power) : 0.0f;
         correlation += (now - correlation) * (1.0f - smoothing * 0.9f);
@@ -280,17 +400,20 @@ private:
         g.fillRect (meter.getCentreX() + correlation * meter.getWidth() * 0.5f - 2.0f, meter.getY(), 4.0f, meter.getHeight());
     }
 
-    UltrapatcherProcessor& proc;
+    UltrapatcherProcessor* proc = nullptr;
     int kind = spectrum, speed = 1, idle = 1000;
-    bool input = false;
+    bool input = false, ownSettings = false, hasSide = false;
+    int moduleUid = 0;
+    TapSource* module = nullptr;
+    double rate = 44100.0;
     float smoothing = 0.5f, range = 72.0f, correlation = 0.0f;
     juce::Colour colour;
     juce::uint32 seen = 0;
 
     juce::dsp::FFT fft { kOrder };
     juce::dsp::WindowingFunction<float> window { kFft, juce::dsp::WindowingFunction<float>::hann, false };
-    std::array<float, kBands> levels {};
-    std::vector<float> left, right;
+    std::array<float, kBands> levels {}, levelsB {};
+    std::vector<float> left, right, leftB, rightB;
     juce::Image history;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Visualizer)
