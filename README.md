@@ -68,6 +68,31 @@ result. Builds as a VST3 and as a standalone application.
 
 All mixer settings can be mapped to knobs like any parameter.
 
+## Built-in modules and ready-made effects
+
+Add these from *Add module* or the library (no plugin needed). Each has a window with its controls, a *Presets* button, and a search for parameters.
+
+| Group | Modules |
+| --- | --- |
+| Mixing | Gain, Pan, Channel, Width, Crossfade, Select, DC block |
+| Filters and dynamics | Filter, Compressor, Sidechain compressor, Limiter, Gate, Saturator, Envelope filter, Vocoder |
+| Time and generators | Delay, Oscillator, Noise, Bitcrusher, Sampler, Ring modulator, Step gate, Granular, Convolution reverb |
+| MIDI and control | Transpose, Channel map, Key range, Velocity, Arpeggiator, Chord, Scale lock, Randomiser |
+
+Ready-made effects are modules built from modules, so you can open one and change how it works: Chorus, Flanger, Phaser, Tremolo, Auto pan, EQ, Reverb, Lo-fi, Telephone, Tape echo and Ping-pong echo. Each has macros for its main controls.
+
+**Convolution reverb** makes a room of its own (size and damping) until you press *Load impulse...* and pick a sound file, such as a recording of a real space. The file travels inside the patch, up to 16 MB.
+
+**Vocoder**: the main input is the carrier (a synth, say) and the second input port is the voice (the modulator). Wire the voice to that second input.
+
+## Mapping a parameter, quickly
+
+Every device card and patch node has a searchable parameter list. For any bar:
+
+1. Drag the grip on the left to put the control on the front panel.
+2. Drop a macro or modulator on the bar to map it. A coloured dot shows each mapped source.
+3. Right-click for *Map to macro*, *Map to modulator*, *Edit ranges...*, *Clear mappings*, *Put on the front panel* and *MIDI learn...*.
+
 ## Ticks and icons
 
 Press the button under a macro (or right-click its frame):
@@ -148,6 +173,16 @@ Pictures are stored inside the preset, so large ones make larger presets.
 Add a **Modulator** from the panel's control list and pick one of the eight modulators in the inspector. Styles: **Waveform** (the shape with a marker that moves through the cycle), **Trace** (a scrolling history of the output), **Bar**, **Dial** and **Card**. The card shows the waveform and the modulator's own settings (type, shape, rate or sync division, phase, attack and release) and lists what it drives. Any modulator control can be dragged onto a parameter to assign it. Colours, theme, glow, rounded corners and thickness work as on other controls.
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
+
+### What is new in 0.27
+
+- **Convolution reverb module.** A generated room (size, damping, mix, wet level) or your own impulse response file.
+- **Four more ready-made effects:** Lo-fi, Telephone, Tape echo and Ping-pong echo.
+- **A guide in this file:** *Built-in modules and ready-made effects* and *Mapping a parameter, quickly*.
+
+The envelope follower already exists as a modulator type (*Envelope* and *Follower*), so it is not a separate module.
+
+Not built: spectrum analyser, per-module oversampling, freeze nodes, and offline (faster than real time) bounce. Loading an impulse cannot be undone from the module (make a new module for the built-in room).
 
 ### What is new in 0.26
 

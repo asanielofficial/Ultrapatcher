@@ -30,6 +30,7 @@ namespace
         { "stepGate",    "Step gate",     "Time and generators",   "A step sequencer for volume: chops the sound with a 16 step pattern." },
         { "vocoder",     "Vocoder",       "Filters and dynamics",  "Gives the main sound the shape of the side input (a voice, say). Main input is the carrier, side input the modulator." },
         { "granular",    "Granular",      "Time and generators",   "Chops the sound into tiny grains and scatters them: clouds, freezes and pitch smears." },
+        { "convolver",   "Convolution reverb", "Time and generators", "Reverb from an impulse response: a generated room, or load a recording of a real space." },
         { "transpose",   "Transpose",     "MIDI and control",      "Shifts notes by semitones." },
         { "channelmap",  "Channel map",   "MIDI and control",      "Moves MIDI from one channel to another." },
         { "keyrange",    "Key range",     "MIDI and control",      "Keeps or drops notes by key range." },
@@ -140,6 +141,8 @@ std::vector<ModuleProcessor::Def> ModuleProcessor::defs (Type t)
         case granular:   return { { "size", "Grain size", 0, 10, 500, 80, " ms", 80 }, { "density", "Density", 0, 1, 100, 20, " /s", 20 },
                                   { "pitch", "Pitch", 0, -24, 24, 0, " st" }, { "spread", "Scatter", 0, 0, 1000, 150, " ms", 150 },
                                   { "mix", "Mix", 0, 0, 1, 1, "" } };
+        case convolver:  return { { "size", "Room size", 0, 0.3f, 4, 1.5f, " s", 1.5f }, { "damping", "Damping", 0, 0, 1, 0.4f, "" },
+                                  { "mix", "Mix", 0, 0, 1, 0.3f, "" }, { "trim", "Wet level", 0, -24, 12, 0, " dB" } };
         case transpose:  return { { "semi", "Semitones", 3, -48, 48, 0, " st" } };
         case channelMap: return { { "from", "From channel", 1, 0, 16, 0, "", 0, "Any|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16" },
                                   { "to", "To channel", 3, 1, 16, 1, "" } };
@@ -229,6 +232,20 @@ void ModuleProcessor::prepareToPlay (double rate, int)
     arpSounding = -1;
     std::memset (sounding, 0, sizeof (sounding));
 
+    if (type == convolver)
+    {
+        conv.prepare ({ rate, 8192, 2 });
+        convDry.setSize (2, 8192);
+        convLastSize = convLastDamp = -1.0f;
+
+        if (convFromFile)
+            convUseSample();
+        else
+            convBuildGenerated();
+
+        convTimer.startTimer (120);
+    }
+
     if (type == vocoder)
     {
         for (int i = 0; i < 16; ++i)
@@ -279,7 +296,7 @@ void ModuleProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     juce::XmlElement xml ("MODULE");
 
-    if (type == sampler && samplePath.isNotEmpty())
+    if ((type == sampler || type == convolver) && samplePath.isNotEmpty())
     {
         xml.setAttribute ("file", samplePath);
 
@@ -300,7 +317,7 @@ void ModuleProcessor::getStateInformation (juce::MemoryBlock& dest)
 void ModuleProcessor::setStateInformation (const void* data, int size)
 {
     if (auto xml = getXmlFromBinary (data, size))
-        if (type == sampler && xml->getStringAttribute ("file").isNotEmpty())
+        if ((type == sampler || type == convolver) && xml->getStringAttribute ("file").isNotEmpty())
         {
             const auto path = xml->getStringAttribute ("file");
             juce::MemoryBlock bytes;
@@ -358,6 +375,7 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         case sidechain:  doSidechain (buffer); break;
         case envFilter:  doEnvFilter (buffer); break;
         case sampler:    doSampler (buffer, midi); break;
+        case convolver:  doConvolver (buffer); break;
         case vocoder:    doVocoder (buffer); break;
         case granular:   doGranular (buffer); break;
         case ringMod:    doRingMod (buffer); break;
@@ -654,6 +672,10 @@ bool ModuleProcessor::loadSampleFromMemory (const juce::MemoryBlock& bytes, cons
     }
 
     sampleFileBytes = bytes;
+
+    if (type == convolver)
+        convUseSample();
+
     return true;
 }
 
@@ -961,6 +983,105 @@ void ModuleProcessor::doNoise (juce::AudioBuffer<float>& b)
 
         l[i] = y * level;
         r[i] = (pinkNoise ? y : rng.nextFloat() * 2.0f - 1.0f) * level;
+    }
+}
+
+// scales an impulse response so that noise comes out as loud as it went in
+static void unitEnergy (juce::AudioBuffer<float>& ir)
+{
+    double sum = 0.0;
+
+    for (int ch = 0; ch < ir.getNumChannels(); ++ch)
+        sum += std::pow (ir.getRMSLevel (ch, 0, ir.getNumSamples()), 2.0) * ir.getNumSamples();
+
+    sum /= juce::jmax (1, ir.getNumChannels());
+
+    if (sum > 1.0e-12)
+        ir.applyGain ((float) (1.0 / std::sqrt (sum)));
+}
+
+void ModuleProcessor::convBuildGenerated()
+{
+    const double sr = sampleRate > 0.0 ? sampleRate : 44100.0;
+    const float size = value (0), damp = value (1);
+    const int len = juce::jmax (256, (int) (size * sr));
+    const float fc = 16000.0f * std::pow (0.1f, damp);
+    const float a = std::exp (-juce::MathConstants<float>::twoPi * fc / (float) sr);
+    juce::AudioBuffer<float> ir (2, len);
+
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        juce::Random rnd (1234 + ch * 77);
+        float y = 0.0f;
+        auto* d = ir.getWritePointer (ch);
+
+        for (int i = 0; i < len; ++i)
+        {
+            const float t = (float) i / (float) sr;
+            const float env = std::exp (-6.9078f * t / size) * juce::jmin (1.0f, (float) i / (0.003f * (float) sr));   // -60 dB at the set time, 3 ms fade in
+            y = (1.0f - a) * (rnd.nextFloat() * 2.0f - 1.0f) * env + a * y;
+            d[i] = y;
+        }
+    }
+
+    convLastSize = size;
+    convLastDamp = damp;
+    unitEnergy (ir);
+    conv.loadImpulseResponse (std::move (ir), sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+}
+
+void ModuleProcessor::convUseSample()
+{
+    std::shared_ptr<juce::AudioBuffer<float>> data;
+    double fileRate;
+
+    {
+        const juce::SpinLock::ScopedLockType lock (sampleLock);
+        data = sampleData;
+        fileRate = sampleRateOfFile;
+    }
+
+    if (data == nullptr || data->getNumSamples() == 0)
+        return;
+
+    convFromFile = true;
+    juce::AudioBuffer<float> ir (*data);
+    unitEnergy (ir);
+    conv.loadImpulseResponse (std::move (ir), fileRate, juce::dsp::Convolution::Stereo::yes,
+                              juce::dsp::Convolution::Trim::yes, juce::dsp::Convolution::Normalise::no);
+}
+
+void ModuleProcessor::convPoll()   // on the message thread: rebuild the generated room when its knobs move
+{
+    if (type != convolver || convFromFile || sampleRate <= 0.0)
+        return;
+
+    if (std::abs (value (0) - convLastSize) > 0.01f || std::abs (value (1) - convLastDamp) > 0.005f)
+        convBuildGenerated();
+}
+
+void ModuleProcessor::doConvolver (juce::AudioBuffer<float>& b)
+{
+    const float mix = value (2), wetGain = dbToGain (value (3));
+
+    for (int start = 0; start < b.getNumSamples(); start += 8192)
+    {
+        const int n = juce::jmin (8192, b.getNumSamples() - start);
+
+        for (int ch = 0; ch < 2; ++ch)
+            convDry.copyFrom (ch, 0, b, ch, start, n);
+
+        juce::dsp::AudioBlock<float> block (b.getArrayOfWritePointers(), 2, (size_t) start, (size_t) n);
+        conv.process (juce::dsp::ProcessContextReplacing<float> (block));
+
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            auto* w = b.getWritePointer (ch) + start;
+            const auto* d = convDry.getReadPointer (ch);
+
+            for (int i = 0; i < n; ++i)
+                w[i] = d[i] * (1.0f - mix) + w[i] * wetGain * mix;
+        }
     }
 }
 
@@ -1508,6 +1629,10 @@ namespace
             content.addAndMakeVisible (blurb);
             content.addAndMakeVisible (presetsButton);
             content.addAndMakeVisible (sampleButton);
+
+            if (module.getType() == ModuleProcessor::convolver)
+                sampleButton.setButtonText ("Load impulse...");
+
             sampleButton.onClick = [this]
             {
                 chooser = std::make_shared<juce::FileChooser> ("Choose a sound file", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
@@ -1704,7 +1829,7 @@ namespace
         {
             presetsButton.setBounds (content.getWidth() - 88, 8, 80, 22);
             const bool sampler = module.getType() == ModuleProcessor::sampler;
-            sampleButton.setVisible (sampler);
+            sampleButton.setVisible (sampler || module.getType() == ModuleProcessor::convolver);
             sampleButton.setBounds (content.getWidth() - 208, 8, 112, 22);
             blurb.setBounds (8, 8, content.getWidth() - (sampler ? 220 : 100), 22);
 

@@ -14,7 +14,7 @@ public:
     {
         gain, pan, channel, width, crossfade, select, dcBlock,                 // audio utilities
         filter, compressor, limiter, gate, saturator,                          // filters and dynamics
-        delay, oscillator, noise, bitcrusher, sidechain, envFilter, sampler, ringMod, stepGate, vocoder, granular,                                // time and generators
+        delay, oscillator, noise, bitcrusher, sidechain, envFilter, sampler, ringMod, stepGate, vocoder, granular, convolver,                                // time and generators
         transpose, channelMap, keyRange, velocity, arpeggiator,                // MIDI and control
         chord, scaleLock, randomise,
         numTypes
@@ -137,6 +137,17 @@ private:
     juce::String samplePath;
     juce::MemoryBlock sampleFileBytes;   // the file as loaded, kept so the patch and presets carry the sound
     juce::SpinLock sampleLock;
+    // convolution reverb: a generated room, or an impulse response loaded like a sampler's sound
+    juce::dsp::Convolution conv;
+    juce::AudioBuffer<float> convDry;
+    float convLastSize = -1.0f, convLastDamp = -1.0f;
+    bool convFromFile = false;
+    struct ConvTimer : juce::Timer { ModuleProcessor& owner; explicit ConvTimer (ModuleProcessor& o) : owner (o) {} void timerCallback() override { owner.convPoll(); } };
+    ConvTimer convTimer { *this };
+    void convPoll();
+    void convBuildGenerated();
+    void convUseSample();
+    void doConvolver (juce::AudioBuffer<float>&);
     // vocoder and granular
     juce::dsp::StateVariableTPTFilter<float> vcMod[16], vcCar[16];
     float vcEnv[16] {};
