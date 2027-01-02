@@ -179,7 +179,11 @@ public:
     NodeUid getKeyboardUid (int link) const;
     std::shared_ptr<KeyboardBus> getKeyboardBus (int link) const;
     std::vector<NodeUid> getKeyboardNodes() const;
-    bool addCord (const Cord&);
+    // A cord that would close a loop is refused unless allowFeedback is set (the UI asks the person first).
+    // Loops work through a hidden one-block delay, so the signal comes back a moment later.
+    bool addCord (const Cord&, bool allowFeedback = false);
+    bool cordWouldLoop (const Cord&) const;
+    bool isFeedbackCord (const Cord&) const;
     void removeCord (const Cord&);
     bool insertNodeOnCord (NodeUid, const Cord&);
     void setNodeBypassed (NodeUid, bool);
@@ -188,9 +192,10 @@ public:
     // Copies nodes with their settings. In a patch each copy is wired in series straight after its
     // original (the original's outgoing cords now leave the copy); in a rack it joins the chain
     // right after the original. `where` gives each copy's position in a patch (x < 0: beside the
-    // original). `done` receives the copies' ids, in the same order (0 for one that could not be made).
+    // original). With `keepMappings` the macros and modulators that move an original's parameters move
+    // the copy's too. `done` receives the copies' ids, in the same order (0 for one that could not be made).
     void duplicateNodes (std::vector<NodeUid> originals, std::vector<juce::Point<float>> where,
-                         std::function<void (std::vector<NodeUid>)> done = {});
+                         std::function<void (std::vector<NodeUid>)> done = {}, bool keepMappings = false);
 
     // Turns the chosen nodes into one Patcher node: they and the cords between them move inside, the
     // cords that crossed the edge now reach the new node, and macros mapped to them are dropped.
@@ -291,7 +296,8 @@ public:
     AudioTap inputTap, outputTap;
     std::atomic<int> tapUsers { 0 };
     double getTapSampleRate() const { return currentSampleRate; }
-    bool addTarget (int slot, NodeUid, int paramIndex);
+    // A modulator starts with a narrow swing around the parameter's value; fullRange (Ctrl held) covers 0 to 100% instead.
+    bool addTarget (int slot, NodeUid, int paramIndex, bool fullRange = false);
     void removeTarget (int slot, int targetIndex);
     void setTargetRange (int slot, int targetIndex, float rangeMin, float rangeMax);
     void setTargetCurve (int slot, int targetIndex, float curve);
@@ -556,8 +562,12 @@ private:
     bool midiOutOf (NodeUid) const;
     juce::AudioProcessorGraph::NodeID graphIdFor (NodeUid, bool midi) const;
     std::vector<Conn> connectionsFor (const Cord&) const;
-    bool cordIsValid (const Cord&, juce::String& why) const;
-    bool addCordInternal (const Cord&);
+    bool cordIsValid (const Cord&, juce::String& why, bool allowFeedback = false) const;
+    bool addCordInternal (const Cord&, bool allowFeedback = false);
+    bool closesLoop (const Cord&) const;   // would this cord lead back into its own source through ordinary cords
+    void removeFeedbackLink (const Cord&);
+    struct FeedbackLink { Cord cord; juce::AudioProcessorGraph::NodeID sink, source; };
+    std::vector<FeedbackLink> feedbackLinks;
     static void enableAllBuses (juce::AudioProcessor&);
     void removeCordInternal (const Cord&);
     NodeUid installNode (std::unique_ptr<juce::AudioProcessor>, const juce::PluginDescription&,
@@ -565,7 +575,8 @@ private:
     void autoWireNode (NodeUid);
     void doAddPlugin (const juce::PluginDescription&, const juce::MemoryBlock&);
     void convertPatchToRack();
-    void duplicateOne (NodeUid, juce::Point<float>, std::function<void (NodeUid)>);
+    void duplicateOne (NodeUid, juce::Point<float>, bool keepMappings, std::function<void (NodeUid)>);
+    void copyMappings (NodeUid original, NodeUid copy);
     void wireCopyAfter (NodeUid original, NodeUid copy);
     void doLoadFromFile (const juce::File&);
     void clearPatch (bool addDefaultCords);

@@ -198,7 +198,47 @@ std::vector<UltrapatcherProcessor::Conn> UltrapatcherProcessor::connectionsFor (
     return out;
 }
 
-bool UltrapatcherProcessor::cordIsValid (const Cord& c, juce::String& why) const
+bool UltrapatcherProcessor::closesLoop (const Cord& c) const
+{
+    std::vector<NodeUid> pending { c.dst }, seen;
+
+    while (! pending.empty())
+    {
+        const auto current = pending.back();
+        pending.pop_back();
+
+        if (current == c.src)
+            return true;
+
+        if (std::find (seen.begin(), seen.end(), current) != seen.end())
+            continue;
+
+        seen.push_back (current);
+
+        for (const auto& existing : cords)
+            if (existing.src == current && ! isFeedbackCord (existing))
+                pending.push_back (existing.dst);
+    }
+
+    return false;
+}
+
+bool UltrapatcherProcessor::isFeedbackCord (const Cord& c) const
+{
+    for (const auto& f : feedbackLinks)
+        if (f.cord == c)
+            return true;
+
+    return false;
+}
+
+bool UltrapatcherProcessor::cordWouldLoop (const Cord& c) const
+{
+    juce::String why;
+    return cordIsValid (c, why, true) && closesLoop (c) && ! c.midi;
+}
+
+bool UltrapatcherProcessor::cordIsValid (const Cord& c, juce::String& why, bool allowFeedback) const
 {
     if (c.src == c.dst)
     {
@@ -224,32 +264,11 @@ bool UltrapatcherProcessor::cordIsValid (const Cord& c, juce::String& why) const
         return false;
     }
 
-    // JUCE's graph does not reject loops itself, so direct feedback is refused
-    // here, as the Grid does: if the destination already leads back to the
-    // source, this cord would close a loop.
+    // Loops are only made by ordinary cords; a feedback cord already goes around through its hidden delay.
+    if (closesLoop (c) && (! allowFeedback || c.midi))
     {
-        std::vector<NodeUid> pending { c.dst }, seen;
-
-        while (! pending.empty())
-        {
-            const auto current = pending.back();
-            pending.pop_back();
-
-            if (current == c.src)
-            {
-                why = "That connection would create a feedback loop";
-                return false;
-            }
-
-            if (std::find (seen.begin(), seen.end(), current) != seen.end())
-                continue;
-
-            seen.push_back (current);
-
-            for (const auto& existing : cords)
-                if (existing.src == current)
-                    pending.push_back (existing.dst);
-        }
+        why = c.midi ? "MIDI cords cannot form a feedback loop" : "That connection would create a feedback loop";
+        return false;
     }
 
     if (c.midi)
@@ -270,14 +289,43 @@ bool UltrapatcherProcessor::cordIsValid (const Cord& c, juce::String& why) const
     return true;
 }
 
-bool UltrapatcherProcessor::addCordInternal (const Cord& c)
+bool UltrapatcherProcessor::addCordInternal (const Cord& c, bool allowFeedback)
 {
     juce::String why;
 
-    if (! cordIsValid (c, why))
+    if (! cordIsValid (c, why, allowFeedback))
     {
         lastError = why;
         return false;
+    }
+
+    if (closesLoop (c))   // allowed above only for audio when feedback was asked for
+    {
+        auto channel = std::make_shared<FeedbackChannel>();
+        auto sink = graph.addNode (std::make_unique<FeedbackSinkProcessor> (channel), std::nullopt, UpdateKind::none);
+        auto source = graph.addNode (std::make_unique<FeedbackSourceProcessor> (channel), std::nullopt, UpdateKind::none);
+        bool ok = sink != nullptr && source != nullptr;
+        int k = 0;
+
+        if (ok)
+            for (const auto& conn : connectionsFor (c))
+            {
+                ok = graph.addConnection ({ conn.source, { sink->nodeID, k } }, UpdateKind::none)
+                  && graph.addConnection ({ { source->nodeID, k }, conn.destination }, UpdateKind::none) && ok;
+                ++k;
+            }
+
+        if (! ok || k == 0)
+        {
+            if (sink != nullptr) graph.removeNode (sink->nodeID, UpdateKind::none);
+            if (source != nullptr) graph.removeNode (source->nodeID, UpdateKind::none);
+            lastError = "That connection would create a feedback loop";
+            return false;
+        }
+
+        feedbackLinks.push_back ({ c, sink->nodeID, source->nodeID });
+        cords.push_back (c);
+        return true;
     }
 
     std::vector<Conn> added;
@@ -315,10 +363,25 @@ void UltrapatcherProcessor::removeCordInternal (const Cord& c)
     if (it == cords.end())
         return;
 
-    for (const auto& conn : connectionsFor (c))
-        graph.removeConnection (conn, UpdateKind::none);
+    if (isFeedbackCord (c))
+        removeFeedbackLink (c);
+    else
+        for (const auto& conn : connectionsFor (c))
+            graph.removeConnection (conn, UpdateKind::none);
 
     cords.erase (it);
+}
+
+void UltrapatcherProcessor::removeFeedbackLink (const Cord& c)
+{
+    for (auto it = feedbackLinks.begin(); it != feedbackLinks.end(); ++it)
+        if (it->cord == c)
+        {
+            graph.removeNode (it->sink, UpdateKind::none);      // their connections go with them
+            graph.removeNode (it->source, UpdateKind::none);
+            feedbackLinks.erase (it);
+            return;
+        }
 }
 
 void UltrapatcherProcessor::createDefaultCords()
@@ -363,7 +426,7 @@ void UltrapatcherProcessor::endStructureChange()
 
 //==============================================================================
 // Public cord editing.
-bool UltrapatcherProcessor::addCord (const Cord& c)
+bool UltrapatcherProcessor::addCord (const Cord& c, bool allowFeedback)
 {
     lastError.clear();
 
@@ -373,7 +436,7 @@ bool UltrapatcherProcessor::addCord (const Cord& c)
         return false;
     }
 
-    if (addCordInternal (c))
+    if (addCordInternal (c, allowFeedback))
     {
         patchChanged();
         return true;
@@ -612,7 +675,7 @@ void UltrapatcherProcessor::doAddPlugin (const juce::PluginDescription& desc, co
 }
 
 void UltrapatcherProcessor::duplicateNodes (std::vector<NodeUid> originals, std::vector<juce::Point<float>> where,
-                                            std::function<void (std::vector<NodeUid>)> done)
+                                            std::function<void (std::vector<NodeUid>)> done, bool keepMappings)
 {
     struct Run
     {
@@ -621,6 +684,7 @@ void UltrapatcherProcessor::duplicateNodes (std::vector<NodeUid> originals, std:
         std::function<void (std::vector<NodeUid>)> done;
         juce::WeakReference<UltrapatcherProcessor> self;
         std::function<void (size_t)> next;
+        bool keepMappings = false;
     };
 
     auto run = std::make_shared<Run>();
@@ -628,6 +692,7 @@ void UltrapatcherProcessor::duplicateNodes (std::vector<NodeUid> originals, std:
     run->where = std::move (where);
     run->done = std::move (done);
     run->self = this;
+    run->keepMappings = keepMappings;
 
     run->next = [run] (size_t index)
     {
@@ -648,7 +713,7 @@ void UltrapatcherProcessor::duplicateNodes (std::vector<NodeUid> originals, std:
 
         const auto pos = index < run->where.size() ? run->where[index] : juce::Point<float> (-1.0f, -1.0f);
 
-        run->self->duplicateOne (run->originals[index], pos, [run, index] (NodeUid copy)
+        run->self->duplicateOne (run->originals[index], pos, run->keepMappings, [run, index] (NodeUid copy)
         {
             run->copies.push_back (copy);
 
@@ -696,7 +761,26 @@ void UltrapatcherProcessor::wireCopyAfter (NodeUid original, NodeUid copy)
     lastError.clear();
 }
 
-void UltrapatcherProcessor::duplicateOne (NodeUid uid, juce::Point<float> pos, std::function<void (NodeUid)> done)
+// Gives the copy the same macro and modulator mappings as the original (same parameter, range and curve).
+void UltrapatcherProcessor::copyMappings (NodeUid original, NodeUid copy)
+{
+    for (int slot = 0; slot < kTotalSlots; ++slot)
+        for (const auto& t : getSlotTargets (slot))
+            if (t.uid == original && addTarget (slot, copy, t.paramIndex))
+            {
+                const auto now = getSlotTargets (slot);
+
+                for (int i = (int) now.size() - 1; i >= 0; --i)
+                    if (now[(size_t) i].uid == copy && now[(size_t) i].paramIndex == t.paramIndex)
+                    {
+                        setTargetRange (slot, i, t.rangeMin, t.rangeMax);
+                        setTargetCurve (slot, i, t.curve);
+                        break;
+                    }
+            }
+}
+
+void UltrapatcherProcessor::duplicateOne (NodeUid uid, juce::Point<float> pos, bool keepMappings, std::function<void (NodeUid)> done)
 {
     const auto* rec = findNode (uid);
 
@@ -729,7 +813,7 @@ void UltrapatcherProcessor::duplicateOne (NodeUid uid, juce::Point<float> pos, s
 
     juce::WeakReference<UltrapatcherProcessor> weak (this);
 
-    auto finish = [weak, uid, chainId, after, bypassed, done] (NodeUid copy)
+    auto finish = [weak, uid, chainId, after, bypassed, keepMappings, done] (NodeUid copy)
     {
         if (weak == nullptr)
             return;
@@ -743,6 +827,9 @@ void UltrapatcherProcessor::duplicateOne (NodeUid uid, juce::Point<float> pos, s
 
             if (bypassed)
                 weak->setNodeBypassed (copy, true);
+
+            if (keepMappings)
+                weak->copyMappings (uid, copy);
 
             weak->patchChanged();
         }
@@ -1427,6 +1514,13 @@ void UltrapatcherProcessor::clearCords()
     for (const auto& conn : graph.getConnections())
         graph.removeConnection (conn, UpdateKind::none);
 
+    for (const auto& f : feedbackLinks)
+    {
+        graph.removeNode (f.sink, UpdateKind::none);
+        graph.removeNode (f.source, UpdateKind::none);
+    }
+
+    feedbackLinks.clear();
     cords.clear();
     chains.clear();
 }
@@ -1570,7 +1664,7 @@ void UltrapatcherProcessor::applyWiring (SavedPatch& patch)
     else
     {
         for (const auto& c : patch.cords)
-            addCordInternal (c);
+            addCordInternal (c, true);
     }
 
     {

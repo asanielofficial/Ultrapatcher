@@ -172,7 +172,7 @@ public:
         setDragOver (false);
 
         if (const int slot = readSourceDrag (details.description); slot >= 0)
-            proc.addTarget (slot, uid, index);
+            proc.addTarget (slot, uid, index, juce::ModifierKeys::currentModifiers.isCommandDown());
     }
 
 private:
@@ -257,7 +257,7 @@ private:
                     }
 
                 if (! removed)
-                    self.proc.addTarget (slot, self.uid, self.index);
+                    self.proc.addTarget (slot, self.uid, self.index, juce::ModifierKeys::currentModifiers.isCommandDown());
             }
         });
     }

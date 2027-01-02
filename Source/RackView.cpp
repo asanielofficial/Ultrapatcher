@@ -1,4 +1,5 @@
 #include "RackView.h"
+#include "Keybinds.h"
 #include "BuiltInViews.h"
 
 //==============================================================================
@@ -648,7 +649,7 @@ void RackView::mouseDrag (const juce::MouseEvent& e)
             self.dragUid = self.mouseHeld ? copy : 0;
             self.dragging = self.mouseHeld;
             self.repaint();
-        });
+        }, ! juce::ModifierKeys::currentModifiers.isShiftDown());
 
         return;
     }
@@ -697,7 +698,7 @@ void RackView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDe
     repaint();
 }
 
-void RackView::duplicateSelected()
+void RackView::duplicateSelected (bool keepMappings)
 {
     if (selectedDevice == 0)
         return;
@@ -716,19 +717,17 @@ void RackView::duplicateSelected()
                 chainId = c.id;
 
         safeThis->select (copies.front(), chainId);
-    });
+    }, keepMappings);
 }
 
 bool RackView::keyPressed (const juce::KeyPress& key)
 {
-    if (key == juce::KeyPress ('d', juce::ModifierKeys::commandModifier, 0)
-        || key == juce::KeyPress ('d', juce::ModifierKeys::ctrlModifier, 0))
-    {
-        duplicateSelected();
-        return true;
-    }
+    const auto& kb = keys::Bindings::get();
 
-    if ((key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) && selectedDevice != 0)
+    if (kb.matches ("duplicate", key))      { duplicateSelected (true);  return true; }
+    if (kb.matches ("duplicatePlain", key)) { duplicateSelected (false); return true; }
+
+    if ((kb.matches ("delete", key) || kb.matches ("deleteAlt", key)) && selectedDevice != 0)
     {
         const auto uid = selectedDevice;
         selectedDevice = 0;
@@ -786,7 +785,7 @@ void RackView::showDeviceMenu (NodeUid uid)
         if (result == 1 && safeThis->onOpenDevice)  safeThis->onOpenDevice (uid);
         else if (result == 2)                        safeThis->proc.setNodeBypassed (uid, ! bypassed);
         else if (result == 3)                        safeThis->proc.removeNode (uid);
-        else if (result == 4)                        safeThis->duplicateSelected();
+        else if (result == 4)                        safeThis->duplicateSelected (true);
         else if (result == 5 && myIndex >= 0)        safeThis->proc.groupRackDevices ({ uid, chainDevices[(size_t) myIndex + 1] }, "Group");
         else if (result == 6)                        safeThis->proc.groupRackDevices (chainDevices, "Chain");
         else if (result == 7)                        safeThis->proc.ungroupNode (uid);

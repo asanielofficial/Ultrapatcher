@@ -6,6 +6,7 @@
 #include "PluginSearch.h"
 #include "PoolParameter.h"
 #include "MappingsPage.h"
+#include "KeybindsPage.h"
 
 static juce::Font makeFont (float height, int styleFlags = juce::Font::plain)
 {
@@ -945,6 +946,7 @@ public:
         tabs->addTab ("General", theme::pal().face, new SettingsComponent (p), true);
         tabs->addTab ("Options", theme::pal().face, new OptionsPage (p), true);
         tabs->addTab ("Mappings", theme::pal().face, new MappingsPage (p), true);
+        tabs->addTab ("Keybinds", theme::pal().face, new KeybindsPage (p), true);
         tabs->addTab ("Themes", theme::pal().face, new ThemesPage (p), true);
         tabs->addTab ("Colours", theme::pal().face, new TweaksPage (p), true);
         tabs->setSize (580, 660);
@@ -992,6 +994,7 @@ UltrapatcherEditor::UltrapatcherEditor (UltrapatcherProcessor& p)
     NodeFrame::sizeStore() = &proc.nodeWindowSizes;
     sharedTheme->load (proc.getThemeFile(), proc.getThemeFolder());
     options = UiOptions::load (proc.getUiFile());
+    keys::Bindings::get().load (proc.getUiFile());
     canvas.setCleanWires (options.cleanWires);
     sharedTheme->presetThemeEdited.addChangeListener (this);
     applyPresetTheme();
@@ -2318,7 +2321,9 @@ void UltrapatcherEditor::setInterfaceMode (bool on)
 
 bool UltrapatcherEditor::keyPressed (const juce::KeyPress& key)
 {
-    if (key == juce::KeyPress::F11Key)
+    const auto& kb = keys::Bindings::get();
+
+    if (kb.matches ("interface", key))
     {
         setInterfaceMode (! interfaceMode);
         return true;
@@ -2330,15 +2335,9 @@ bool UltrapatcherEditor::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
-    const auto mods = key.getModifiers();
+    if (kb.matches ("undo", key))                            { proc.undo(); return true; }
+    if (kb.matches ("redo", key) || kb.matches ("redoAlt", key)) { proc.redo(); return true; }
 
-    if (! mods.isCommandDown() && ! mods.isCtrlDown())
-        return false;
-
-    const auto c = juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) key.getKeyCode());
-
-    if (c == 'Z')  { if (mods.isShiftDown()) proc.redo(); else proc.undo(); return true; }
-    if (c == 'Y')  { proc.redo(); return true; }
     return false;
 }
 

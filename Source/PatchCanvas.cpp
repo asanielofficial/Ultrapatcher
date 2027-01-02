@@ -1,6 +1,7 @@
 #include <numeric>
 #include <functional>
 #include "PatchCanvas.h"
+#include "Keybinds.h"
 
 namespace
 {
@@ -669,7 +670,19 @@ void PatchCanvas::paint (juce::Graphics& g)
             colour = p.text;
 
         g.setColour (colour.withAlpha (cordSelected || hinted ? 1.0f : 0.8f));
-        g.strokePath (path, juce::PathStrokeType ((cord.midi ? 1.8f : 2.6f) + (cordSelected || hinted ? 1.6f : 0.0f)));
+        const float width = (cord.midi ? 1.8f : 2.6f) + (cordSelected || hinted ? 1.6f : 0.0f);
+
+        if (proc.isFeedbackCord (cord))   // a feedback loop is drawn dashed
+        {
+            juce::Path dashedCord;
+            const float dashes[] = { 9.0f, 5.0f };
+            juce::PathStrokeType (width).createDashedStroke (dashedCord, path, dashes, 2);
+            g.fillPath (dashedCord);
+        }
+        else
+        {
+            g.strokePath (path, juce::PathStrokeType (width));
+        }
     }
 
     // cord being dragged
@@ -1024,7 +1037,7 @@ void PatchCanvas::mouseDrag (const juce::MouseEvent& e)
                 self.copyPending = false;
                 self.selectionChanged();
                 self.refresh();
-            });
+            }, ! juce::ModifierKeys::currentModifiers.isShiftDown());
         }
 
         if (copyPending)
@@ -1100,7 +1113,37 @@ void PatchCanvas::mouseUp (const juce::MouseEvent& e)
         cordFrom = {};
 
         if (targetUid != 0 && targetUid != from.uid)
-            proc.addCord ({ from.uid, targetUid, from.midi, targetPort, from.midi ? 0 : from.port });
+        {
+            const Cord cord { from.uid, targetUid, from.midi, targetPort, from.midi ? 0 : from.port };
+
+            if (proc.cordWouldLoop (cord))
+            {
+                // A loop feeds the sound back into itself; ask before making one.
+                juce::Component::SafePointer<PatchCanvas> safe (this);
+                juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                                  .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                                  .withTitle ("Create a feedback loop?")
+                                                  .withMessage ("This cord leads back into its own source, so the sound will feed back on itself. "
+                                                                "Each trip around the loop is delayed by one audio block, and the level is limited, "
+                                                                "but a loop with more than unity gain still gets loud very quickly. "
+                                                                "Turn your volume down before you try it.")
+                                                  .withButton ("Create loop")
+                                                  .withButton ("Cancel")
+                                                  .withAssociatedComponent (this),
+                                              [safe, cord] (int result)
+                {
+                    if (result == 1 && safe != nullptr)
+                    {
+                        safe->proc.addCord (cord, true);
+                        safe->refresh();
+                    }
+                });
+            }
+            else
+            {
+                proc.addCord (cord);
+            }
+        }
 
         refresh();
         return;
@@ -1180,7 +1223,9 @@ void PatchCanvas::mouseDoubleClick (const juce::MouseEvent& e)
 
 bool PatchCanvas::keyPressed (const juce::KeyPress& key)
 {
-    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+    const auto& kb = keys::Bindings::get();
+
+    if (kb.matches ("delete", key) || kb.matches ("deleteAlt", key))
     {
         if (selectedCord >= 0 && selectedCord < (int) cords.size())
         {
@@ -1197,33 +1242,11 @@ bool PatchCanvas::keyPressed (const juce::KeyPress& key)
         }
     }
 
-    if (key == juce::KeyPress ('t', juce::ModifierKeys::commandModifier, 0)
-        || key == juce::KeyPress ('t', juce::ModifierKeys::ctrlModifier, 0))
-    {
-        tidyNodes();
-        return true;
-    }
-
-    if (key == juce::KeyPress ('d', juce::ModifierKeys::commandModifier, 0)
-        || key == juce::KeyPress ('d', juce::ModifierKeys::ctrlModifier, 0))
-    {
-        duplicateSelection();
-        return true;
-    }
-
-    if (key == juce::KeyPress ('g', juce::ModifierKeys::commandModifier, 0)
-        || key == juce::KeyPress ('g', juce::ModifierKeys::ctrlModifier, 0))
-    {
-        groupSelection();
-        return true;
-    }
-
-    if (key == juce::KeyPress ('a', juce::ModifierKeys::commandModifier, 0)
-        || key == juce::KeyPress ('a', juce::ModifierKeys::ctrlModifier, 0))
-    {
-        selectAll();
-        return true;
-    }
+    if (kb.matches ("tidy", key))           { tidyNodes();               return true; }
+    if (kb.matches ("duplicate", key))      { duplicateSelection (true);  return true; }
+    if (kb.matches ("duplicatePlain", key)) { duplicateSelection (false); return true; }
+    if (kb.matches ("group", key))          { groupSelection();          return true; }
+    if (kb.matches ("selectAll", key))      { selectAll();               return true; }
 
     if (key == juce::KeyPress::escapeKey)
     {
@@ -1345,7 +1368,7 @@ void PatchCanvas::saveSelectionAsModule()
     }));
 }
 
-void PatchCanvas::duplicateSelection()
+void PatchCanvas::duplicateSelection (bool keepMappings)
 {
     std::vector<NodeUid> originals;
 
@@ -1380,7 +1403,7 @@ void PatchCanvas::duplicateSelection()
 
         self.selectionChanged();
         self.refresh();
-    });
+    }, keepMappings);
 }
 
 void PatchCanvas::showNodeMenu (NodeUid)
@@ -1439,7 +1462,7 @@ void PatchCanvas::showNodeMenu (NodeUid)
             else if (result == 3)
                 safeThis->deleteSelection();
             else if (result == 5)
-                safeThis->duplicateSelection();
+                safeThis->duplicateSelection (true);
             else if (result == 6)
                 safeThis->groupSelection();
             else if (result == 7)

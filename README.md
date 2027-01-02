@@ -175,6 +175,13 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### What is new in 0.29
+
+- **Ctrl while mapping covers the whole range.** Hold Ctrl (Cmd on a Mac) when you drop a parameter on a macro or modulator, or when you pick it in a Map menu, and the mapping runs from 0 to 100 percent. Without Ctrl, modulators still swing a quarter either side of where the parameter is now.
+- **Keybinds tab in Settings.** Every shortcut is listed (undo, redo, select all, delete, duplicate, group, tidy, copy, paste, zoom and more). Click a key, press the new one; Escape cancels. If the key is already taken you are asked before it moves. *Reset* restores one row, *Reset all* restores everything. Arrow-key nudging, Escape and Enter are fixed.
+- **Feedback loops.** Drag a cord that would close a loop and a pop-up asks you to confirm. The loop adds one block of delay, and the signal inside it is cleaned of bad values and limited to plus or minus 4. Loop cords are drawn dashed. Only audio cords can loop; MIDI loops are still refused.
+- **Duplicate keeps mappings.** Ctrl+D copies a node together with the macro and modulator mappings that move its parameters (same range and curve). Ctrl+Shift+D copies it without them. Dragging a copy out keeps the mappings unless Shift is held. Mappings that reach into a grouped module are not copied.
+
 ### What is new in 0.28.1
 
 - **One history step per gesture.** Moving a node in the patcher or a control on the panel now records a single undo step when you let go of the mouse button, however long you pause while dragging. (The undo button's status check used to settle the history mid-drag.)

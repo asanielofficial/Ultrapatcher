@@ -53,7 +53,7 @@ public:
     void saveSelectionAsModule();
     void ungroupSelection();
     void editModulePorts();
-    void duplicateSelection();                                        // Ctrl+D: copies go in series right after their originals
+    void duplicateSelection (bool keepMappings = true);                                        // Ctrl+D: copies go in series right after their originals
 
     void refresh();   // re-read the patch from the processor and repaint
     void fitToContent();   // the canvas is as big as its nodes need, and never smaller than the view

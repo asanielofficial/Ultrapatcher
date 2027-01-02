@@ -1,4 +1,5 @@
 #include "BuiltInViews.h"
+#include "Keybinds.h"
 #include "PanelView.h"
 #include "SourceColours.h"
 #include "Visualizer.h"
@@ -3625,41 +3626,26 @@ public:
         if (! editing)
             return false;
 
-        if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+        const auto& kb = keys::Bindings::get();
+
+        if (kb.matches ("delete", key) || kb.matches ("deleteAlt", key))
         {
             deleteSelection();
             return true;
         }
 
-        const bool command = key.getModifiers().isCommandDown() || key.getModifiers().isCtrlDown();
-
-        const auto letter = juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) key.getKeyCode());
-
-        if (command && (key.getTextCharacter() == '=' || key.getTextCharacter() == '+')) { if (onZoomKey) onZoomKey (1); return true; }
-        if (command && key.getTextCharacter() == '-') { if (onZoomKey) onZoomKey (-1); return true; }
-        if (command && key.getTextCharacter() == '0') { if (onZoomKey) onZoomKey (0); return true; }
-        if (command && letter == 'A') { selectAll(); return true; }
-        if (command && letter == 'D') { duplicateSelection(); return true; }
-        if (command && letter == 'C') { copySelection(); return true; }
-        if (command && letter == 'X') { cutSelection(); return true; }
-        if (command && letter == 'V') { paste(); return true; }
-        if (command && letter == 'Y') { proc.redoPanel(); return true; }
-
-        if (command && letter == 'G')
-        {
-            if (key.getModifiers().isShiftDown()) ungroupSelection();
-            else                                  groupSelection();
-
-            return true;
-        }
-
-        if (command && letter == 'Z')
-        {
-            if (key.getModifiers().isShiftDown()) proc.redoPanel();
-            else                                  proc.undoPanel();
-
-            return true;
-        }
+        if (kb.matches ("zoomIn", key))    { if (onZoomKey) onZoomKey (1);  return true; }
+        if (kb.matches ("zoomOut", key))   { if (onZoomKey) onZoomKey (-1); return true; }
+        if (kb.matches ("zoomReset", key)) { if (onZoomKey) onZoomKey (0);  return true; }
+        if (kb.matches ("selectAll", key)) { selectAll();          return true; }
+        if (kb.matches ("duplicate", key) || kb.matches ("duplicatePlain", key)) { duplicateSelection(); return true; }
+        if (kb.matches ("copy", key))      { copySelection();      return true; }
+        if (kb.matches ("cut", key))       { cutSelection();       return true; }
+        if (kb.matches ("paste", key))     { paste();              return true; }
+        if (kb.matches ("redo", key) || kb.matches ("redoAlt", key)) { proc.redoPanel(); return true; }
+        if (kb.matches ("undo", key))      { proc.undoPanel();     return true; }
+        if (kb.matches ("group", key))     { groupSelection();     return true; }
+        if (kb.matches ("ungroup", key))   { ungroupSelection();   return true; }
 
         if (key == juce::KeyPress::escapeKey)
         {

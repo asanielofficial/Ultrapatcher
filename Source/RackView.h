@@ -24,7 +24,7 @@ public:
     void releaseRows();   // must run before nodes are destroyed (rows hold parameter attachments)
 
     NodeUid getSelectedDevice() const { return selectedDevice; }
-    void duplicateSelected();   // Ctrl+D: the copy joins the chain right after the original
+    void duplicateSelected (bool keepMappings = true);   // Ctrl+D: the copy joins the chain right after the original
     bool isMixerShown() const { return mixerButton.getToggleState(); }
     void showMixer (bool);
 

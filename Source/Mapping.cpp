@@ -220,7 +220,7 @@ void UltrapatcherProcessor::rebuildSlot (int slot)
     // the old vector is freed here, outside the lock
 }
 
-bool UltrapatcherProcessor::addTarget (int slot, NodeUid uid, int paramIndex)
+bool UltrapatcherProcessor::addTarget (int slot, NodeUid uid, int paramIndex, bool fullRange)
 {
     if (! juce::isPositiveAndBelow (slot, kTotalSlots))
         return false;
@@ -258,8 +258,8 @@ bool UltrapatcherProcessor::addTarget (int slot, NodeUid uid, int paramIndex)
     t.paramName = param->getName (64);
 
     // A modulator swings the parameter around where it is now, not across its
-    // whole range.
-    if (! isKnob)
+    // whole range (unless asked to: Ctrl while mapping).
+    if (! isKnob && ! fullRange)
     {
         const float v = param->getValue();
         t.rangeMin = juce::jlimit (0.0f, 1.0f, v - 0.25f);

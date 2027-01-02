@@ -236,3 +236,79 @@ public:
 
     std::shared_ptr<KeyboardBus> bus = std::make_shared<KeyboardBus>();
 };
+
+
+//==============================================================================
+// A feedback loop in the patcher: the cord that would close the loop goes into a hidden "sink", and a
+// hidden "source" plays the sound back one block later into the cord's destination. Neither node has
+// both an input and an output, so the graph stays free of cycles.
+struct FeedbackChannel
+{
+    juce::AudioBuffer<float> slot[2] { juce::AudioBuffer<float> (2, 16384), juce::AudioBuffer<float> (2, 16384) };
+    int length[2] { 0, 0 };
+};
+
+class FeedbackSinkProcessor : public BuiltInProcessor
+{
+public:
+    explicit FeedbackSinkProcessor (std::shared_ptr<FeedbackChannel> c)
+        : BuiltInProcessor (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo(), true)), channel (std::move (c)) {}
+
+    juce::String kind() const override { return "feedback.sink"; }
+    const juce::String getName() const override { return "Feedback in"; }
+    bool hasEditor() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    {
+        auto& s = channel->slot[count & 1];
+        const int n = juce::jmin (b.getNumSamples(), s.getNumSamples());
+
+        for (int ch = 0; ch < juce::jmin (2, b.getNumChannels()); ++ch)
+            s.copyFrom (ch, 0, b, ch, 0, n);
+
+        channel->length[count & 1] = n;
+        ++count;
+    }
+
+private:
+    std::shared_ptr<FeedbackChannel> channel;
+    unsigned count = 0;
+};
+
+class FeedbackSourceProcessor : public BuiltInProcessor
+{
+public:
+    explicit FeedbackSourceProcessor (std::shared_ptr<FeedbackChannel> c)
+        : BuiltInProcessor (BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo(), true)), channel (std::move (c)) {}
+
+    juce::String kind() const override { return "feedback.source"; }
+    const juce::String getName() const override { return "Feedback out"; }
+    bool hasEditor() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    {
+        const int slotIndex = (int) ((count + 1) & 1);   // the block the sink wrote last time round
+        auto& s = channel->slot[slotIndex];
+        const int have = juce::jmin (channel->length[slotIndex], b.getNumSamples());
+
+        for (int ch = 0; ch < b.getNumChannels(); ++ch)
+        {
+            auto* d = b.getWritePointer (ch);
+            const auto* r = s.getReadPointer (juce::jmin (ch, 1));
+
+            for (int i = 0; i < b.getNumSamples(); ++i)
+            {
+                const float v = i < have ? r[i] : 0.0f;
+                d[i] = std::isfinite (v) ? juce::jlimit (-4.0f, 4.0f, v) : 0.0f;   // a loop may get loud, never endless or broken
+            }
+        }
+
+        ++count;
+    }
+
+private:
+    std::shared_ptr<FeedbackChannel> channel;
+    unsigned count = 0;
+};

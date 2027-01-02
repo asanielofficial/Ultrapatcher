@@ -196,7 +196,7 @@ private:
             repaint();
 
             if (const int slot = readSourceDrag (d.description); slot >= 0)
-                proc.addTarget (slot, uid, index);
+                proc.addTarget (slot, uid, index, juce::ModifierKeys::currentModifiers.isCommandDown());
         }
 
     private:
@@ -242,7 +242,7 @@ private:
                 if (auto* q = param())
                     proc.setSlotCustomName (slot, q->getName (32));
 
-                proc.addTarget (slot, uid, index);
+                proc.addTarget (slot, uid, index, juce::ModifierKeys::currentModifiers.isCommandDown());
             }
 
             proc.startMidiLearn (slot);
@@ -300,7 +300,7 @@ private:
                             return;
                         }
 
-                    self.proc.addTarget (slot, self.uid, self.index);
+                    self.proc.addTarget (slot, self.uid, self.index, juce::ModifierKeys::currentModifiers.isCommandDown());
                 }
             });
         }
