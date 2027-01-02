@@ -175,6 +175,12 @@ Add a **Modulator** from the panel's control list and pick one of the eight modu
 
 Knobs, sliders, switches, buttons and dropdowns can also be bound to a single modulator setting: in the inspector, open **Modulator N setting** in the Source list (type, shape, rate, sync, division, phase, attack, release). Depth and offset are set per assignment, as before.
 
+### What is new in 0.28.1
+
+- **One history step per gesture.** Moving a node in the patcher or a control on the panel now records a single undo step when you let go of the mouse button, however long you pause while dragging. (The undo button's status check used to settle the history mid-drag.)
+- **The mouse wheel edits a knob without scrolling the list.** Over a knob or slider on a macro or modulator card, the wheel changes the value only; the strip stays where it is. The same goes for the parameter bars on rack devices and patch nodes.
+- **Settings, General tab.** The window is larger and the layout has room for every row; the preset folder row and the last options were being cut off.
+
 ### What is new in 0.28
 
 - **Visualizer module.** Drop it anywhere in a chain: the sound passes through unchanged and the module shows it as a spectrum, spectrogram, waveform or stereo field (style, speed, smoothing and range in its window). Wire a second signal into its second input to compare the two (drawn in another colour; the spectrogram shows the main signal only). It also draws live inside its rack card and patch node, and a front-panel visualizer can pick it as its source (*Audio: Module: ...* in the inspector). It records only while something is looking at it, so a hidden visualizer costs almost nothing.

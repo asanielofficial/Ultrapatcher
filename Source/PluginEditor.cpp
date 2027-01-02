@@ -229,7 +229,7 @@ public:
 
         proc.addChangeListener (this);
         refresh();
-        setSize (500, 450);
+        setSize (580, 560);
     }
 
     ~SettingsComponent() override { proc.removeChangeListener (this); }
@@ -247,7 +247,8 @@ public:
         foldersTitle.setBounds (area.removeFromTop (22));
         area.removeFromTop (4);
 
-        auto bottom = area.removeFromBottom (134 + 10 + 22 + 4 + 28 + 30);
+        // everything below the folder list: buttons, hint, window toggles (4), preset folder row
+        auto bottom = area.removeFromBottom (28 + 8 + 36 + 10 + 22 + 4 + 4 * 26 + 10 + 22 + 4 + 28);
         folderList.setBounds (area.withTrimmedBottom (8));
 
         auto row = bottom.removeFromTop (28);
@@ -946,7 +947,7 @@ public:
         tabs->addTab ("Mappings", theme::pal().face, new MappingsPage (p), true);
         tabs->addTab ("Themes", theme::pal().face, new ThemesPage (p), true);
         tabs->addTab ("Colours", theme::pal().face, new TweaksPage (p), true);
-        tabs->setSize (500, 622);
+        tabs->setSize (580, 660);
 
         // Sized before it goes on screen: added at zero size, a window with its
         // own caption bar can stay collapsed on some window managers.

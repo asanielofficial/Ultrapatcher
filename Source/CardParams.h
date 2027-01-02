@@ -167,6 +167,13 @@ private:
                 showMenu();
         }
 
+        // the bar takes the wheel; it must not also scroll the list behind it
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+        {
+            if (e.originalComponent != &bar)
+                juce::Component::mouseWheelMove (e, wheel);
+        }
+
         // drag the grip to put the parameter on the front panel
         void mouseDrag (const juce::MouseEvent& e) override
         {

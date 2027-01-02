@@ -190,16 +190,16 @@ void UltrapatcherProcessor::settleHistory()
 
 bool UltrapatcherProcessor::canUndo()
 {
-    if (historyPending)
-        settleHistory();
+    if (historyPending && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
+        settleHistory();   // not while a node or control is still being dragged
 
     return ! undoStack.empty();
 }
 
 juce::StringArray UltrapatcherProcessor::getUndoLabels()
 {
-    if (historyPending)
-        settleHistory();
+    if (historyPending && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
+        settleHistory();   // not while a node or control is still being dragged
 
     juce::StringArray labels;
 
@@ -211,16 +211,16 @@ juce::StringArray UltrapatcherProcessor::getUndoLabels()
 
 bool UltrapatcherProcessor::canRedo()
 {
-    if (historyPending)
-        settleHistory();
+    if (historyPending && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
+        settleHistory();   // not while a node or control is still being dragged
 
     return ! redoStack.empty();
 }
 
 juce::StringArray UltrapatcherProcessor::getRedoLabels()
 {
-    if (historyPending)
-        settleHistory();
+    if (historyPending && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
+        settleHistory();   // not while a node or control is still being dragged
 
     juce::StringArray labels;
 

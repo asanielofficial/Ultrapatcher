@@ -633,7 +633,10 @@ void UltrapatcherProcessor::timerCallback()
         sendChangeMessage();
     }
 
-    if (historyPending && juce::Time::getMillisecondCounter() - historyTouched.load() > 450)
+    // one step per finished gesture: wait while a mouse button is held (dragging a node or a panel control),
+    // and settle shortly after it is let go
+    if (historyPending && juce::Time::getMillisecondCounter() - historyTouched.load() > 450
+        && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
         settleHistory();
 
     std::vector<std::pair<int, float>> updates;

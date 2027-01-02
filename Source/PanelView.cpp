@@ -970,6 +970,16 @@ public:
         addMouseListener (this, true);   // right-click on a finished panel control: MIDI learn
     }
 
+    // This view listens to its children (above), which would also pass their mouse wheel turns up to the
+    // scroll view around it. A knob or slider that takes the wheel keeps it; anything else scrolls as before.
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+    {
+        if (! editing && dynamic_cast<juce::Slider*> (e.originalComponent) != nullptr)
+            return;
+
+        juce::Component::mouseWheelMove (e, wheel);
+    }
+
     // A control bound to a macro offers MIDI learn from the finished panel too.
     void mouseDown (const juce::MouseEvent& e) override
     {
